@@ -1,0 +1,4 @@
+item,type,monthly_amount,account_debit,account_credit
+Rent Accrual,accrual,3200,Rent Expense,Rent Payable
+Prepaid Insurance,prepaid,450,Insurance Expense,Prepaid Insurance
+Laptop Depreciation,depreciation,125,Depreciation Expense,Accumulated Depreciation

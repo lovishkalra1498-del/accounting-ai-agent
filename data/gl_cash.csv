@@ -1,0 +1,11 @@
+date,description,debit,credit,account
+2026-10-02,Customer Receipt - ABC Retail,12500.00,0,Cash
+2026-10-03,ACH Payment - Office Rent,0,3200.00,Cash
+2026-10-05,Check 1041 - Supplies Co,0,845.50,Cash
+2026-10-09,Customer Receipt - XYZ Labs,7800.00,0,Cash
+2026-10-12,Payroll - Net Pay,0,9650.00,Cash
+2026-10-18,ACH Payment - Cloud Software,0,299.00,Cash
+2026-10-21,Customer Receipt - ABC Retail,5400.00,0,Cash
+2026-10-29,Deposit - Unknown Source,1500.00,0,Cash
+2026-10-30,Check 1042 - Outstanding Check,0,600.00,Cash
+2026-10-31,Deposit - In Transit,2000.00,0,Cash

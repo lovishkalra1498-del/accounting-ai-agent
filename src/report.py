@@ -1,0 +1,25 @@
+import pandas as pd
+from src.clean import load_bank, load_gl
+from src.match import match_exact
+from src.recurring import make_journals
+
+def make_report():
+    bank = load_bank("data/bank.csv")
+    gl = load_gl("data/gl_cash.csv")
+    matched, unmatched = match_exact(bank, gl)
+    journals = make_journals()
+    summary = pd.DataFrame([
+        {"item": "Bank lines", "value": len(bank)},
+        {"item": "GL lines", "value": len(gl)},
+        {"item": "Matched lines", "value": len(matched)},
+        {"item": "Unmatched lines", "value": len(unmatched)},
+    ])
+    with pd.ExcelWriter("output/close_pack.xlsx", engine="openpyxl") as writer:
+        summary.to_excel(writer, sheet_name="Summary", index=False)
+        matched.to_excel(writer, sheet_name="Matched", index=False)
+        unmatched.to_excel(writer, sheet_name="Unmatched", index=False)
+        journals.to_excel(writer, sheet_name="Draft Journals", index=False)
+    print("Saved: output/close_pack.xlsx")
+
+if __name__ == "__main__":
+    make_report()
