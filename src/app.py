@@ -1,18 +1,78 @@
+import io
+import pandas as pd
 import streamlit as st
 from src.clean import load_bank, load_gl
 from src.match import match_exact
 from src.recurring import make_journals
+from src.smart_match import smart_match
+from src.reconcile import tie_out, aging
 
 st.title("Accounting AI Agent")
-st.write("Uses bank.csv and gl_cash.csv from the data folder.")
+st.write("Upload your bank file and GL cash file, then click Run. "
+         "The agent matches the lines, proves the tie-out, and drafts your recurring journals. "
+         "All journals are drafts - the accountant reviews and approves.")
+
+bank_file = st.file_uploader("1. Bank file (bank.csv)", type="csv")
+gl_file = st.file_uploader("2. GL cash file (gl_cash.csv)", type="csv")
+recurring_file = st.file_uploader("3. Recurring tasks file (recurring.csv) - optional", type="csv")
 
 if st.button("Run"):
-    bank = load_bank("data/bank.csv")
-    gl = load_gl("data/gl_cash.csv")
-    matched, unmatched = match_exact(bank, gl)
-    st.write("Matched lines:", len(matched))
-    st.write("Unmatched lines:", len(unmatched))
-    st.subheader("Unmatched - please check these")
-    st.dataframe(unmatched)
-    st.subheader("Draft journals - please review")
-    st.dataframe(make_journals())
+    if bank_file is None or gl_file is None:
+        st.warning("Please upload at least the bank file and the GL file.")
+    else:
+        with open("data/bank.csv", "wb") as f:
+            f.write(bank_file.getbuffer())
+        with open("data/gl_cash.csv", "wb") as f:
+            f.write(gl_file.getbuffer())
+        if recurring_file is not None:
+            with open("data/recurring.csv", "wb") as f:
+                f.write(recurring_file.getbuffer())
+
+        bank = load_bank("data/bank.csv")
+        gl = load_gl("data/gl_cash.csv")
+        matched, unmatched = match_exact(bank, gl)
+        journals = make_journals()
+        smart_matched, unmatched_bank, unmatched_gl = smart_match(bank, gl)
+        proof = tie_out(bank, gl, unmatched_bank, unmatched_gl)
+        statement_date = max(bank["date"].max(), gl["date"].max())
+        age = aging(unmatched_bank, unmatched_gl, statement_date)
+        summary = pd.DataFrame([
+            {"item": "Bank lines", "value": len(bank)},
+            {"item": "GL lines", "value": len(gl)},
+            {"item": "Matched lines", "value": len(matched)},
+            {"item": "Unmatched lines", "value": len(unmatched)},
+        ])
+
+        buffer = io.BytesIO()
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            summary.to_excel(writer, sheet_name="Summary", index=False)
+            matched.to_excel(writer, sheet_name="Matched", index=False)
+            unmatched.to_excel(writer, sheet_name="Unmatched", index=False)
+            journals.to_excel(writer, sheet_name="Draft Journals", index=False)
+            proof.to_excel(writer, sheet_name="Tie-Out", index=False)
+            age.to_excel(writer, sheet_name="Aging", index=False)
+
+        st.session_state["result"] = {
+            "matched": matched, "unmatched": unmatched, "journals": journals,
+            "smart": smart_matched, "proof": proof, "age": age,
+            "excel": buffer.getvalue(),
+        }
+
+if "result" in st.session_state:
+    r = st.session_state["result"]
+    st.success("Done - here are your results.")
+    st.write("Matched lines:", len(r["matched"]))
+    st.write("Unmatched lines:", len(r["unmatched"]))
+    st.subheader("Smart matches (Exact and Likely)")
+    st.dataframe(r["smart"])
+    st.subheader("Tie-Out proof")
+    st.dataframe(r["proof"])
+    st.subheader("Unmatched lines")
+    st.dataframe(r["unmatched"])
+    st.subheader("Aging of unmatched items")
+    st.dataframe(r["age"])
+    st.subheader("Draft journals - please review before posting")
+    st.dataframe(r["journals"])
+    st.download_button("Download the Excel close pack", data=r["excel"],
+                       file_name="close_pack.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
