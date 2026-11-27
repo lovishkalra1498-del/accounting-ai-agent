@@ -1,3 +1,4 @@
+from src.importer import import_bank, import_gl
 import io
 import pandas as pd
 import streamlit as st
@@ -20,10 +21,12 @@ if st.button("Run"):
     if bank_file is None or gl_file is None:
         st.warning("Please upload at least the bank file and the GL file.")
     else:
-        with open("data/bank.csv", "wb") as f:
-            f.write(bank_file.getbuffer())
-        with open("data/gl_cash.csv", "wb") as f:
-            f.write(gl_file.getbuffer())
+        try:
+            import_bank(io.BytesIO(bank_file.getbuffer())).to_csv("data/bank.csv", index=False)
+            import_gl(io.BytesIO(gl_file.getbuffer())).to_csv("data/gl_cash.csv", index=False)
+        except Exception as e:
+            st.error("Sorry, I could not read one of those files. " + str(e))
+            st.stop()
         if recurring_file is not None:
             with open("data/recurring.csv", "wb") as f:
                 f.write(recurring_file.getbuffer())
