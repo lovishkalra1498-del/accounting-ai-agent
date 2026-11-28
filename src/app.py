@@ -1,3 +1,4 @@
+from src.explain import explain_unmatched, find_near_misses
 from src.importer import import_bank, import_gl
 import io
 import pandas as pd
@@ -39,6 +40,19 @@ if st.button("Run"):
         proof = tie_out(bank, gl, unmatched_bank, unmatched_gl)
         statement_date = max(bank["date"].max(), gl["date"].max())
         age = aging(unmatched_bank, unmatched_gl, statement_date)
+        why = explain_unmatched(unmatched_bank, unmatched_gl)
+        near = find_near_misses(unmatched_bank, unmatched_gl)
+        signoff = pd.DataFrame([
+            {"item": "Reconciliation run for period ending", "value": str(statement_date.date())},
+            {"item": "Bank lines", "value": len(bank)},
+            {"item": "GL lines", "value": len(gl)},
+            {"item": "Matched lines", "value": len(smart_matched)},
+            {"item": "Unmatched lines", "value": len(unmatched_bank) + len(unmatched_gl)},
+            {"item": "Unexplained difference (must be 0)", "value": float(proof["amount"].iloc[-1])},
+            {"item": "Prepared by", "value": ""},
+            {"item": "Reviewed and approved by", "value": ""},
+            {"item": "Sign-off date", "value": ""},
+        ])
         summary = pd.DataFrame([
             {"item": "Bank lines", "value": len(bank)},
             {"item": "GL lines", "value": len(gl)},
@@ -54,10 +68,14 @@ if st.button("Run"):
             journals.to_excel(writer, sheet_name="Draft Journals", index=False)
             proof.to_excel(writer, sheet_name="Tie-Out", index=False)
             age.to_excel(writer, sheet_name="Aging", index=False)
+            why.to_excel(writer, sheet_name="Why Unmatched", index=False)
+            near.to_excel(writer, sheet_name="Near Misses", index=False)
+            signoff.to_excel(writer, sheet_name="Review and Sign-Off", index=False)
 
         st.session_state["result"] = {
             "matched": matched, "unmatched": unmatched, "journals": journals,
             "smart": smart_matched, "proof": proof, "age": age,
+        "why": why, "near": near,
             "excel": buffer.getvalue(),
         }
 
@@ -74,6 +92,13 @@ if "result" in st.session_state:
     st.dataframe(r["unmatched"])
     st.subheader("Aging of unmatched items")
     st.dataframe(r["age"])
+    st.subheader("Why these items are unmatched")
+    st.dataframe(r["why"])
+    st.subheader("Possible near misses - check these")
+    if len(r["near"]):
+        st.dataframe(r["near"])
+    else:
+        st.write("No near misses found - no two unmatched items look like the same item with a small mistake.")
     st.subheader("Draft journals - please review before posting")
     st.dataframe(r["journals"])
     st.download_button("Download the Excel close pack", data=r["excel"],
