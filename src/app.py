@@ -104,3 +104,15 @@ if "result" in st.session_state:
     st.download_button("Download the Excel close pack", data=r["excel"],
                        file_name="close_pack.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# --- Part 10: chat assistant (appended to src/app.py) ---
+from src.chat import ask_chat
+
+st.divider()
+st.subheader("Ask the assistant")
+st.caption("Stuck on an error or an unmatched item? Paste it here and ask.")
+chat_question = st.chat_input("Ask about an error or an unmatched item...")
+if chat_question:
+    with st.spinner("Thinking..."):
+        st.write(ask_chat(chat_question))
