@@ -9,7 +9,17 @@ from src.recurring import make_journals
 from src.smart_match import smart_match
 from src.reconcile import tie_out, aging
 
-st.title("Accounting AI Agent")
+st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="centered")
+
+st.markdown(
+    """
+    <div style="background: linear-gradient(135deg, #14665a, #0d4d44); padding: 28px 32px; border-radius: 12px; margin-bottom: 20px;">
+        <div style="color: #ffffff; font-size: 2.3rem; font-weight: 700; line-height: 1.2;">Accounting AI Agent</div>
+        <div style="color: #cfe8e2; font-size: 1.05rem; margin-top: 8px;">Bank reconciliation &amp; month-end close, without the headache.<br/>AI drafts - you review and decide.</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 st.write("Upload your bank file and GL cash file, then click Run. "
          "The agent matches the lines, proves the tie-out, and drafts your recurring journals. "
          "All journals are drafts - the accountant reviews and approves.")
