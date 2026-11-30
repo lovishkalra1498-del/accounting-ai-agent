@@ -288,3 +288,80 @@ if _pdf_file is not None:
                 file_name="bank_from_pdf.csv",
                 key="pdf_download",
             )
+
+
+# --- v1.2 power-up 4: Learn recurring tasks (appended) ---
+# Upload several months of bank transactions (CSV with date,
+# description, amount). The learner finds items that repeat
+# month after month and suggests them as recurring tasks.
+# The accountant reviews and decides - nothing is added or
+# posted automatically.
+import io as _learn_io
+
+import pandas as _learn_pd
+import streamlit as _learn_st
+
+from src.learn_recurring import learn_recurring as _learn_run
+
+_learn_st.divider()
+_learn_st.header("Learn recurring tasks")
+_learn_st.caption(
+    "Upload a bank history CSV (date, description, amount) covering "
+    "several months. The tool finds items that repeat month after "
+    "month - rent, bank charges, subscriptions, payroll - and "
+    "suggests them as recurring tasks. You review the suggestions "
+    "and decide which ones to add; nothing is added automatically."
+)
+
+_learn_file = _learn_st.file_uploader(
+    "Bank history (CSV)", type="csv", key="learn_file"
+)
+
+if _learn_file is not None:
+    _learn_id = _learn_file.name + ":" + str(_learn_file.size)
+    _learn_cached = _learn_st.session_state.get("learn_result")
+    if not _learn_cached or _learn_cached["id"] != _learn_id:
+        try:
+            _learn_bank = _learn_pd.read_csv(
+                _learn_io.BytesIO(_learn_file.getvalue())
+            )
+            _learn_found = _learn_run(_learn_bank)
+            _learn_st.session_state["learn_result"] = {
+                "id": _learn_id,
+                "scanned": len(_learn_bank),
+                "frame": _learn_found,
+                "csv": _learn_found.to_csv(index=False).encode("utf-8"),
+            }
+        except Exception as _learn_exc:
+            _learn_st.session_state["learn_result"] = {
+                "id": _learn_id, "scanned": 0, "frame": None,
+                "csv": None,
+            }
+            _learn_st.error(
+                "Could not read this CSV: " + str(_learn_exc)
+            )
+    _learn_r = _learn_st.session_state.get("learn_result") or {}
+    _learn_f = _learn_r.get("frame")
+    if _learn_f is not None:
+        if len(_learn_f) == 0:
+            _learn_st.info(
+                "No repeating items found. An item has to appear in "
+                "at least 2 different months to count as recurring - "
+                "try uploading more months of history."
+            )
+        else:
+            _learn_high = int(
+                (_learn_f["confidence"] == "High").sum()
+            )
+            _learn_c1, _learn_c2, _learn_c3 = _learn_st.columns(3)
+            _learn_c1.metric("Transactions scanned",
+                             _learn_r["scanned"])
+            _learn_c2.metric("Recurring items found", len(_learn_f))
+            _learn_c3.metric("High confidence", _learn_high)
+            _learn_st.dataframe(_learn_f)
+            _learn_st.download_button(
+                "Download suggestions (CSV)",
+                data=_learn_r["csv"],
+                file_name="suggested_recurring.csv",
+                key="learn_download",
+            )
