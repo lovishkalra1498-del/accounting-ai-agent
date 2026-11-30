@@ -224,3 +224,67 @@ if "apar_result" in _apar_st.session_state:
         file_name="ap_ar_reconciliation.xlsx",
         key="apar_download",
     )
+
+
+# --- v1.2 power-up 3: PDF bank statement import (appended) ---
+# Upload a statement PDF; the extractor pulls the transactions
+# out as date / description / amount. Preview them here, then
+# download bank_from_pdf.csv and upload it in the Bank file box
+# above to reconcile. Nothing is posted or changed.
+import streamlit as _pdf_st
+
+from src.pdf_import import extract_bank_pdf as _pdf_extract
+
+_pdf_st.divider()
+_pdf_st.header("Import a PDF bank statement")
+_pdf_st.caption(
+    "Upload a bank statement PDF and the tool reads the transactions "
+    "out of it (date, description, amount — money in positive, money "
+    "out negative). Download them as a CSV, then upload that CSV in "
+    "the Bank file box at the top to reconcile."
+)
+
+_pdf_file = _pdf_st.file_uploader(
+    "Bank statement (PDF)", type="pdf", key="pdf_stmt_file"
+)
+
+if _pdf_file is not None:
+    _pdf_id = _pdf_file.name + ":" + str(_pdf_file.size)
+    _pdf_cached = _pdf_st.session_state.get("pdf_result")
+    if not _pdf_cached or _pdf_cached["id"] != _pdf_id:
+        try:
+            _pdf_frame = _pdf_extract(_pdf_file.getvalue())
+            _pdf_st.session_state["pdf_result"] = {
+                "id": _pdf_id,
+                "frame": _pdf_frame,
+                "csv": _pdf_frame.to_csv(index=False).encode("utf-8"),
+            }
+        except Exception as _pdf_exc:
+            _pdf_st.session_state["pdf_result"] = {
+                "id": _pdf_id, "frame": None, "csv": None,
+            }
+            _pdf_st.error("Could not read this PDF: " + str(_pdf_exc))
+    _pdf_r = _pdf_st.session_state.get("pdf_result") or {}
+    _pdf_f = _pdf_r.get("frame")
+    if _pdf_f is not None:
+        if len(_pdf_f) == 0:
+            _pdf_st.warning(
+                "No transactions could be read from this PDF. It may be "
+                "a scanned image rather than a text statement, or use a "
+                "layout this tool does not know yet."
+            )
+        else:
+            _pdf_in = float(_pdf_f.loc[_pdf_f["amount"] > 0, "amount"].sum())
+            _pdf_out = float(-_pdf_f.loc[_pdf_f["amount"] < 0, "amount"].sum())
+            _pdf_c1, _pdf_c2, _pdf_c3, _pdf_c4 = _pdf_st.columns(4)
+            _pdf_c1.metric("Transactions", len(_pdf_f))
+            _pdf_c2.metric("Money in", round(_pdf_in, 2))
+            _pdf_c3.metric("Money out", round(_pdf_out, 2))
+            _pdf_c4.metric("Net", round(_pdf_in - _pdf_out, 2))
+            _pdf_st.dataframe(_pdf_f)
+            _pdf_st.download_button(
+                "Download as bank.csv",
+                data=_pdf_r["csv"],
+                file_name="bank_from_pdf.csv",
+                key="pdf_download",
+            )
