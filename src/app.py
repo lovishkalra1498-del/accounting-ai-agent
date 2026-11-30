@@ -126,3 +126,101 @@ chat_question = st.chat_input("Ask about an error or an unmatched item...")
 if chat_question:
     with st.spinner("Thinking..."):
         st.write(ask_chat(chat_question))
+
+
+# --- v1.2 power-up 2: AP/AR reconciliation section (appended) ---
+# One combined tool: the AP/AR choice only changes the words on
+# screen (Vendor/Customer, Bill/Invoice). The engine is the same.
+# Results get their own Excel download (3 tabs), separate from
+# the month-end close pack.
+import io as _apar_io
+
+import pandas as _apar_pd
+import streamlit as _apar_st
+
+from src.ap_ar import reconcile_ap_ar as _apar_reconcile
+
+_apar_st.divider()
+_apar_st.header("AP/AR Reconciliation")
+_apar_st.caption(
+    "Upload an invoices/bills file (date, party, invoice_no, amount) "
+    "and a payments file (date, party, reference, amount). "
+    "The tool reports what is paid, what is still open, and which "
+    "payments have no invoice. It never posts anything."
+)
+
+_apar_side = _apar_st.radio(
+    "Which side are you reconciling?",
+    ["Accounts Payable", "Accounts Receivable"],
+    horizontal=True,
+    key="apar_side",
+)
+if _apar_side == "Accounts Payable":
+    _apar_party_word = "Vendor"
+    _apar_doc_word = "Bill"
+else:
+    _apar_party_word = "Customer"
+    _apar_doc_word = "Invoice"
+
+_apar_inv_file = _apar_st.file_uploader(
+    _apar_doc_word + "s file (CSV)", type="csv", key="apar_inv_file"
+)
+_apar_pay_file = _apar_st.file_uploader(
+    "Payments file (CSV)", type="csv", key="apar_pay_file"
+)
+
+if _apar_st.button("Run AP/AR reconciliation", key="apar_run"):
+    if _apar_inv_file is None or _apar_pay_file is None:
+        _apar_st.error("Please upload both files first.")
+    else:
+        try:
+            _apar_inv = _apar_pd.read_csv(_apar_inv_file)
+            _apar_pay = _apar_pd.read_csv(_apar_pay_file)
+            _apar_inv.columns = [str(c).strip().lower() for c in _apar_inv.columns]
+            _apar_pay.columns = [str(c).strip().lower() for c in _apar_pay.columns]
+            _apar_detail, _apar_open, _apar_unmatched = _apar_reconcile(
+                _apar_inv, _apar_pay
+            )
+            _apar_buf = _apar_io.BytesIO()
+            with _apar_pd.ExcelWriter(_apar_buf, engine="openpyxl") as _w:
+                _apar_detail.to_excel(_w, sheet_name="All Invoices", index=False)
+                _apar_open.to_excel(_w, sheet_name="Open Items", index=False)
+                _apar_unmatched.to_excel(
+                    _w, sheet_name="Unmatched Payments", index=False
+                )
+            _apar_st.session_state["apar_result"] = {
+                "detail": _apar_detail,
+                "open": _apar_open,
+                "unmatched": _apar_unmatched,
+                "xlsx": _apar_buf.getvalue(),
+            }
+        except Exception as _apar_exc:
+            _apar_st.error("AP/AR run failed: " + str(_apar_exc))
+
+if "apar_result" in _apar_st.session_state:
+    _apar_r = _apar_st.session_state["apar_result"]
+    _apar_d = _apar_r["detail"]
+    _apar_o = _apar_r["open"]
+    _apar_u = _apar_r["unmatched"]
+    _apar_c1, _apar_c2, _apar_c3, _apar_c4 = _apar_st.columns(4)
+    _apar_c1.metric(_apar_doc_word + "s", len(_apar_d))
+    _apar_c2.metric(
+        "Total amount",
+        round(float(_apar_d["invoice_amount"].sum()), 2),
+    )
+    _apar_c3.metric(
+        "Still open", round(float(_apar_o["remaining"].sum()), 2) if len(_apar_o) else 0.0
+    )
+    _apar_c4.metric("Payments with no " + _apar_doc_word.lower(), len(_apar_u))
+    _apar_st.subheader("All " + _apar_doc_word.lower() + "s — paid, partial, unpaid")
+    _apar_st.dataframe(_apar_d)
+    _apar_st.subheader("Open items — who still owes / is still owed")
+    _apar_st.dataframe(_apar_o)
+    _apar_st.subheader("Payments with no " + _apar_doc_word.lower())
+    _apar_st.dataframe(_apar_u)
+    _apar_st.download_button(
+        "Download AP/AR reconciliation (Excel)",
+        data=_apar_r["xlsx"],
+        file_name="ap_ar_reconciliation.xlsx",
+        key="apar_download",
+    )
