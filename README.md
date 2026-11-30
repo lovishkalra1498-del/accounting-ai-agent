@@ -10,6 +10,7 @@ A bank reconciliation and month-end close agent built with Python (pandas, Strea
 - Proves the reconciliation ties out: the bank-vs-GL difference is explained exactly by the unmatched items, with an unexplained difference of $0.00
 - Saves everything in one Excel close pack with 9 tabs: Summary, Matched, Unmatched, Draft Journals, Tie-Out, Aging, Why Unmatched, Near Misses, Review and Sign-Off
 - Has a simple screen with upload boxes and one Run button — no coding needed to use it
+- Includes an AI assistant built into the screen (Claude API) — ask it about any error or unmatched item and it explains it in plain English with steps to fix it
 
 **Screenshots**
 
