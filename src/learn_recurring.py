@@ -5,8 +5,15 @@ after month - rent, bank charges, subscriptions, payroll - and
 suggests them as recurring tasks. The accountant reviews the
 suggestions and decides which ones to add; nothing is added or
 posted automatically.
+
+v1.3 adds the approve flow: build_recurring_rows() turns the
+items the accountant approved (with the debit and credit
+accounts they chose) into recurring-list rows, and
+append_to_recurring() writes them into the recurring list CSV
+that src/recurring.py reads, skipping items already listed.
 """
 
+import os
 import re
 
 import pandas as pd
@@ -98,3 +105,82 @@ def learn_recurring(bank):
     )
     out = out.drop(columns=["_rank", "_size"]).reset_index(drop=True)
     return out
+
+
+def build_recurring_rows(selections):
+    """Turn approved selections into recurring-list rows.
+
+    selections: a list of dicts with item, monthly_amount,
+    account_debit and account_credit - the accounts the
+    accountant chose on screen. Returns a DataFrame with
+    columns item, monthly_amount, account_debit,
+    account_credit, the format src/recurring.py reads.
+    The amount is stored positive; the direction lives in
+    the debit and credit accounts.
+    """
+    rows = []
+    for sel in selections:
+        rows.append({
+            "item": str(sel["item"]).strip(),
+            "monthly_amount": round(
+                abs(float(sel["monthly_amount"])), 2
+            ),
+            "account_debit": str(sel["account_debit"]).strip(),
+            "account_credit": str(sel["account_credit"]).strip(),
+        })
+    return pd.DataFrame(rows, columns=[
+        "item", "monthly_amount", "account_debit",
+        "account_credit",
+    ])
+
+
+def append_to_recurring(new_rows, path):
+    """Append approved rows to the recurring list CSV.
+
+    The new rows are matched to the columns of the existing
+    file; when the file has a "type" column it is filled with
+    "Learned". An item already in the list (same name,
+    ignoring case, digits and punctuation) is skipped, never
+    duplicated. Returns (added_df, skipped_items).
+    """
+    base_columns = [
+        "item", "monthly_amount", "account_debit",
+        "account_credit",
+    ]
+    existing = None
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        try:
+            existing = pd.read_csv(path)
+        except Exception:
+            existing = None
+    if existing is None or "item" not in existing.columns:
+        existing = pd.DataFrame(columns=base_columns)
+        columns = base_columns
+    else:
+        columns = list(existing.columns)
+    have = set()
+    if len(existing):
+        have = {_normalise(name) for name in existing["item"]}
+    added = []
+    skipped = []
+    for _, row in new_rows.iterrows():
+        if _normalise(row["item"]) in have:
+            skipped.append(str(row["item"]))
+            continue
+        record = {}
+        for col in columns:
+            if col == "type":
+                record[col] = "Learned"
+            elif col in row:
+                record[col] = row[col]
+            else:
+                record[col] = ""
+        added.append(record)
+        have.add(_normalise(row["item"]))
+    added_df = pd.DataFrame(added, columns=columns)
+    if len(added_df):
+        combined = pd.concat(
+            [existing, added_df], ignore_index=True
+        )
+        combined.to_csv(path, index=False)
+    return added_df, skipped

@@ -290,17 +290,24 @@ if _pdf_file is not None:
             )
 
 
-# --- v1.2 power-up 4: Learn recurring tasks (appended) ---
+
+
+# --- Learn recurring tasks (v1.3: approve flow) ---
 # Upload several months of bank transactions (CSV with date,
 # description, amount). The learner finds items that repeat
 # month after month and suggests them as recurring tasks.
-# The accountant reviews and decides - nothing is added or
-# posted automatically.
+# The accountant ticks the ones they want, fills in the
+# debit and credit accounts, and presses Approve - only
+# then are items written into the recurring list
+# (data/recurring.csv), and the next Run drafts their
+# journals. Nothing is added or posted automatically.
 import io as _learn_io
 
 import pandas as _learn_pd
 import streamlit as _learn_st
 
+from src.learn_recurring import append_to_recurring as _learn_append
+from src.learn_recurring import build_recurring_rows as _learn_build
 from src.learn_recurring import learn_recurring as _learn_run
 
 _learn_st.divider()
@@ -365,3 +372,102 @@ if _learn_file is not None:
                 file_name="suggested_recurring.csv",
                 key="learn_download",
             )
+            _learn_st.subheader(
+                "Approve items into your recurring list"
+            )
+            _learn_st.caption(
+                "Tick the items you want to add, fill in the debit "
+                "and credit accounts for each one, then press "
+                "Approve. Approved items are written into your "
+                "recurring list (data/recurring.csv), and the next "
+                "Run drafts their journals into the close pack."
+            )
+            _learn_picks = []
+            for _learn_i, _learn_row in _learn_f.iterrows():
+                _learn_amt = abs(float(_learn_row["avg_amount"]))
+                _learn_label = (
+                    str(_learn_row["item"]) + " - "
+                    + format(_learn_amt, ",.2f") + " per month ("
+                    + str(_learn_row["confidence"]) + " confidence)"
+                )
+                _learn_pick = _learn_st.checkbox(
+                    _learn_label, key="learn_pick_" + str(_learn_i)
+                )
+                if _learn_pick:
+                    _learn_a1, _learn_a2, _learn_a3 = (
+                        _learn_st.columns(3)
+                    )
+                    _learn_amount = _learn_a1.number_input(
+                        "Monthly amount",
+                        min_value=0.0,
+                        value=float(_learn_amt),
+                        step=0.01,
+                        key="learn_amt_" + str(_learn_i),
+                    )
+                    if float(_learn_row["avg_amount"]) < 0:
+                        _learn_dr_default = ""
+                        _learn_cr_default = "Cash"
+                    else:
+                        _learn_dr_default = "Cash"
+                        _learn_cr_default = ""
+                    _learn_dr = _learn_a2.text_input(
+                        "Debit account",
+                        value=_learn_dr_default,
+                        placeholder="e.g. Rent Expense",
+                        key="learn_dr_" + str(_learn_i),
+                    )
+                    _learn_cr = _learn_a3.text_input(
+                        "Credit account",
+                        value=_learn_cr_default,
+                        placeholder="e.g. Cash",
+                        key="learn_cr_" + str(_learn_i),
+                    )
+                    _learn_picks.append({
+                        "item": str(_learn_row["item"]),
+                        "monthly_amount": _learn_amount,
+                        "account_debit": _learn_dr,
+                        "account_credit": _learn_cr,
+                    })
+            if _learn_st.button(
+                "Approve selected items", key="learn_approve"
+            ):
+                _learn_missing = [
+                    p["item"] for p in _learn_picks
+                    if not str(p["account_debit"]).strip()
+                    or not str(p["account_credit"]).strip()
+                ]
+                if not _learn_picks:
+                    _learn_st.warning(
+                        "Tick at least one item first, "
+                        "then approve."
+                    )
+                elif _learn_missing:
+                    _learn_st.error(
+                        "These items still need a debit and a "
+                        "credit account: "
+                        + ", ".join(_learn_missing)
+                        + ". Nothing was added."
+                    )
+                else:
+                    _learn_rows = _learn_build(_learn_picks)
+                    _learn_added, _learn_skipped = _learn_append(
+                        _learn_rows, "data/recurring.csv"
+                    )
+                    if len(_learn_added):
+                        _learn_st.success(
+                            "Added " + str(len(_learn_added))
+                            + " item(s) to your recurring list: "
+                            + ", ".join(
+                                _learn_added["item"].astype(str)
+                            )
+                            + ". Run the reconciliation above "
+                            "and their draft journals will be in "
+                            "the close pack."
+                        )
+                    if _learn_skipped:
+                        _learn_st.info(
+                            "Already in your recurring list, so "
+                            "skipped: " + ", ".join(_learn_skipped)
+                        )
+                    if not len(_learn_added) and not _learn_skipped:
+                        _learn_st.warning("Nothing was added.")
