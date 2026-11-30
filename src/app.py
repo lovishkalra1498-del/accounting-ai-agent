@@ -61,6 +61,11 @@ if st.button("Run"):
         ])
 
         buffer = io.BytesIO()
+        from src.advisor import advise
+        try:
+            advisor = advise(unmatched, why)
+        except Exception as e:
+            advisor = pd.DataFrame([{'item': 'Advisor unavailable', 'suggestion': str(e)[:200], 'confidence': 'Low', 'what_to_check': 'Check the API key and credit, then run again.'}])
         with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
             summary.to_excel(writer, sheet_name="Summary", index=False)
             matched.to_excel(writer, sheet_name="Matched", index=False)
@@ -71,11 +76,13 @@ if st.button("Run"):
             why.to_excel(writer, sheet_name="Why Unmatched", index=False)
             near.to_excel(writer, sheet_name="Near Misses", index=False)
             signoff.to_excel(writer, sheet_name="Review and Sign-Off", index=False)
+            advisor.to_excel(writer, sheet_name="Advisor Suggestions", index=False)
 
         st.session_state["result"] = {
             "matched": matched, "unmatched": unmatched, "journals": journals,
             "smart": smart_matched, "proof": proof, "age": age,
         "why": why, "near": near,
+        "advisor": advisor,
             "excel": buffer.getvalue(),
         }
 
@@ -94,6 +101,9 @@ if "result" in st.session_state:
     st.dataframe(r["age"])
     st.subheader("Why these items are unmatched")
     st.dataframe(r["why"])
+    if "advisor" in r:
+        st.subheader("Advisor suggestions")
+        st.dataframe(r["advisor"])
     st.subheader("Possible near misses - check these")
     if len(r["near"]):
         st.dataframe(r["near"])
