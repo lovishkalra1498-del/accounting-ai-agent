@@ -1,3 +1,8 @@
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from src.explain import explain_unmatched, find_near_misses
 from src.importer import import_bank, import_gl
 import io
