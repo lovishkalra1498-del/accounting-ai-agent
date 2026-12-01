@@ -20,6 +20,18 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def _api_key():
+    key = _api_key()
+    if key:
+        return key
+    try:
+        import streamlit as st
+
+        return st.secrets["ANTHROPIC_API_KEY"]
+    except Exception:
+        return None
+
 RULES = (
     "You are a helpful assistant inside an accounting agent. "
     "Always answer in simple, plain language. "

@@ -24,6 +24,18 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def _api_key():
+    key = _api_key()
+    if key:
+        return key
+    try:
+        import streamlit as st
+
+        return st.secrets["ANTHROPIC_API_KEY"]
+    except Exception:
+        return None
+
 ADVISOR_RULES = (
     "You are an accounting advisor inside a bank reconciliation agent. "
     "You will receive a numbered list of unmatched items, each with a "
