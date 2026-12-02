@@ -29,23 +29,123 @@ st.write("Upload your bank file and GL cash file, then click Run. "
          "The agent matches the lines, proves the tie-out, and drafts your recurring journals. "
          "All journals are drafts - the accountant reviews and approves.")
 
-bank_file = st.file_uploader("1. Bank file (bank.csv)", type="csv")
-gl_file = st.file_uploader("2. GL cash file (gl_cash.csv)", type="csv")
-recurring_file = st.file_uploader("3. Recurring tasks file (recurring.csv) - optional", type="csv")
+# --- Flexible upload for the three boxes below: CSV as before, or a
+# PDF / photo, read into the same table and shown as a preview. ---
+from src.flex_import import extract_gl_pdf as _top_gl_pdf
+from src.flex_import import extract_gl_photo as _top_gl_photo
+from src.flex_import import extract_recurring_pdf as _top_rec_pdf
+from src.flex_import import extract_recurring_photo as _top_rec_photo
+from src.pdf_import import extract_bank_pdf as _top_bank_pdf
+from src.photo_import import extract_bank_photo as _top_bank_photo
+
+_TOP_EXTRACTORS = {
+    ("bank", "pdf"): _top_bank_pdf,
+    ("bank", "photo"): _top_bank_photo,
+    ("gl", "pdf"): _top_gl_pdf,
+    ("gl", "photo"): _top_gl_photo,
+    ("recurring", "pdf"): _top_rec_pdf,
+    ("recurring", "photo"): _top_rec_photo,
+}
+_TOP_COLUMNS = {
+    "bank": ["date", "description", "amount"],
+    "gl": ["date", "description", "debit", "credit", "account"],
+    "recurring": ["item", "type", "monthly_amount",
+                  "account_debit", "account_credit"],
+}
+
+
+def _top_kind(uploaded):
+    ext = uploaded.name.rsplit(".", 1)[-1].lower() if "." in uploaded.name else ""
+    if ext == "csv":
+        return "csv"
+    if ext == "pdf":
+        return "pdf"
+    return "photo"
+
+
+def _top_frame(uploaded, kind):
+    """Photo/PDF upload -> (frame, error), extracted once and cached.
+    CSV upload or no upload -> (None, None): the raw file is used
+    exactly as before."""
+    if uploaded is None or _top_kind(uploaded) == "csv":
+        return None, None
+    key = "topflex_" + kind
+    fid = uploaded.name + ":" + str(uploaded.size)
+    cached = st.session_state.get(key)
+    if cached and cached["id"] == fid:
+        return cached["frame"], cached["error"]
+    try:
+        extractor = _TOP_EXTRACTORS[(kind, _top_kind(uploaded))]
+        if _top_kind(uploaded) == "photo":
+            frame = extractor(uploaded)
+        else:
+            frame = extractor(uploaded.getvalue())
+        frame = frame[_TOP_COLUMNS[kind]].copy()
+        error = None
+    except Exception as e:
+        frame, error = None, str(e)
+    st.session_state[key] = {"id": fid, "frame": frame, "error": error}
+    return frame, error
+
+
+def _top_bytes(uploaded, kind):
+    """The CSV bytes Run should use for this upload."""
+    frame, error = _top_frame(uploaded, kind)
+    if error:
+        raise ValueError(error)
+    if frame is None:
+        return uploaded.getvalue()
+    return frame.to_csv(index=False).encode("utf-8")
+
+
+def _top_preview(uploaded, kind, label):
+    if uploaded is None or _top_kind(uploaded) == "csv":
+        return
+    frame, error = _top_frame(uploaded, kind)
+    if error:
+        st.error("I could not read that " + label + ": " + error)
+    else:
+        st.caption("I read " + str(len(frame)) + " rows from your "
+                   + _top_kind(uploaded) + " - please check them, "
+                   "then click Run.")
+        st.dataframe(frame)
+
+
+bank_file = st.file_uploader("1. Bank file (bank.csv, PDF or photo)",
+                             type=["csv", "pdf", "png", "jpg", "jpeg"])
+_top_preview(bank_file, "bank", "bank file")
+gl_file = st.file_uploader("2. GL cash file (gl_cash.csv, PDF or photo)",
+                           type=["csv", "pdf", "png", "jpg", "jpeg"])
+_top_preview(gl_file, "gl", "GL file")
+recurring_file = st.file_uploader(
+    "3. Recurring tasks file (recurring.csv, PDF or photo) - optional",
+    type=["csv", "pdf", "png", "jpg", "jpeg"])
+_top_preview(recurring_file, "recurring", "recurring tasks file")
 
 if st.button("Run"):
     if bank_file is None or gl_file is None:
         st.warning("Please upload at least the bank file and the GL file.")
     else:
+        _top_bad = None
+        for _top_up, _top_k in ((bank_file, "bank"), (gl_file, "gl"),
+                                (recurring_file, "recurring")):
+            if _top_up is not None:
+                _, _top_err = _top_frame(_top_up, _top_k)
+                if _top_err:
+                    _top_bad = _top_err
+                    break
+        if _top_bad:
+            st.error("Sorry, I could not read one of those files. " + _top_bad)
+            st.stop()
         try:
-            import_bank(io.BytesIO(bank_file.getbuffer())).to_csv("data/bank.csv", index=False)
-            import_gl(io.BytesIO(gl_file.getbuffer())).to_csv("data/gl_cash.csv", index=False)
+            import_bank(io.BytesIO(_top_bytes(bank_file, "bank"))).to_csv("data/bank.csv", index=False)
+            import_gl(io.BytesIO(_top_bytes(gl_file, "gl"))).to_csv("data/gl_cash.csv", index=False)
         except Exception as e:
             st.error("Sorry, I could not read one of those files. " + str(e))
             st.stop()
         if recurring_file is not None:
             with open("data/recurring.csv", "wb") as f:
-                f.write(recurring_file.getbuffer())
+                f.write(_top_bytes(recurring_file, "recurring"))
 
         bank = load_bank("data/bank.csv")
         gl = load_gl("data/gl_cash.csv")
