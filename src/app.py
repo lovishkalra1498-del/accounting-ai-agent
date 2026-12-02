@@ -241,16 +241,10 @@ if "result" in st.session_state:
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
-# --- Part 10: chat assistant (appended to src/app.py) ---
-from src.chat import ask_chat
-
-st.divider()
-st.subheader("Ask the assistant")
-st.caption("Stuck on an error or an unmatched item? Paste it here and ask.")
-chat_question = st.chat_input("Ask about an error or an unmatched item...")
-if chat_question:
-    with st.spinner("Thinking..."):
-        st.write(ask_chat(chat_question))
+# --- Part 10: chat assistant ---
+# The assistant now lives in the floating panel at the end of
+# this file (round button, bottom-right). It still uses
+# src/chat.py ask_chat as its brain.
 
 
 # --- v1.2 power-up 2: AP/AR reconciliation section (appended) ---
@@ -700,3 +694,73 @@ if _stmt_file is not None:
                     file_name="bank_from_statement.csv",
                     key="stmt_download",
                 )
+
+
+# --- Floating assistant panel (v1.6 step 1: text chat) ---
+# A round button fixed at the bottom-right opens a chat panel
+# docked on the right side: header on top, chat in the middle,
+# type-and-Send box at the bottom. Brain: src/chat.py ask_chat.
+from src.chat import ask_chat as _panel_ask
+
+st.markdown(
+    """
+    <style>
+    .st-key-panel_open_btn { position: fixed; right: 1.2rem;
+        bottom: 1.2rem; z-index: 1001; }
+    .st-key-panel_open_btn button { width: 3.6rem; height: 3.6rem;
+        border-radius: 50%; font-size: 1.5rem;
+        background-color: #14665a; color: #ffffff; border: none;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+    .st-key-assistant_panel { position: fixed; top: 0; right: 0;
+        z-index: 1000; width: min(380px, 94vw);
+        height: 100vh; height: 100dvh; overflow-y: auto;
+        background-color: #ffffff; color: #1a1a1a;
+        border-left: 1px solid #dddddd;
+        box-shadow: -6px 0 18px rgba(0, 0, 0, 0.18);
+        padding: 0.8rem 1rem 1rem 1rem; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+if "panel_open" not in st.session_state:
+    st.session_state["panel_open"] = False
+if "panel_msgs" not in st.session_state:
+    st.session_state["panel_msgs"] = []
+
+if not st.session_state["panel_open"]:
+    if st.button("\U0001F4AC", key="panel_open_btn",
+                 help="Open the AI assistant"):
+        st.session_state["panel_open"] = True
+        st.rerun()
+else:
+    with st.container(key="assistant_panel"):
+        _head_l, _head_r = st.columns([5, 1])
+        with _head_l:
+            st.markdown("**\U0001F9FE AI Assistant**")
+            st.caption("\U0001F7E2 Ready to help")
+        with _head_r:
+            if st.button("\u2715", key="panel_close_btn"):
+                st.session_state["panel_open"] = False
+                st.rerun()
+        st.divider()
+        if not st.session_state["panel_msgs"]:
+            st.caption("Ask about an error, an unmatched item, "
+                       "or a draft journal. I draft the answer - "
+                       "you review and decide.")
+        for _msg in st.session_state["panel_msgs"]:
+            with st.chat_message(_msg["role"]):
+                st.write(_msg["text"])
+        with st.form("panel_form", clear_on_submit=True):
+            _typed = st.text_input(
+                "Message", label_visibility="collapsed",
+                placeholder="Type your question...")
+            _sent = st.form_submit_button("Send")
+        if _sent and _typed and _typed.strip():
+            st.session_state["panel_msgs"].append(
+                {"role": "user", "text": _typed.strip()})
+            with st.spinner("Thinking..."):
+                _reply = _panel_ask(_typed.strip())
+            st.session_state["panel_msgs"].append(
+                {"role": "assistant", "text": _reply})
+            st.rerun()
