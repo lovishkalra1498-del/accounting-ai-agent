@@ -35,6 +35,10 @@ from src.flex_import import extract_gl_pdf as _top_gl_pdf
 from src.flex_import import extract_gl_photo as _top_gl_photo
 from src.flex_import import extract_recurring_pdf as _top_rec_pdf
 from src.flex_import import extract_recurring_photo as _top_rec_photo
+from src.flex_import import extract_bills_pdf as _top_bills_pdf
+from src.flex_import import extract_bills_photo as _top_bills_photo
+from src.flex_import import extract_payments_pdf as _top_pay_pdf
+from src.flex_import import extract_payments_photo as _top_pay_photo
 from src.pdf_import import extract_bank_pdf as _top_bank_pdf
 from src.photo_import import extract_bank_photo as _top_bank_photo
 
@@ -45,12 +49,18 @@ _TOP_EXTRACTORS = {
     ("gl", "photo"): _top_gl_photo,
     ("recurring", "pdf"): _top_rec_pdf,
     ("recurring", "photo"): _top_rec_photo,
+    ("bills", "pdf"): _top_bills_pdf,
+    ("bills", "photo"): _top_bills_photo,
+    ("payments", "pdf"): _top_pay_pdf,
+    ("payments", "photo"): _top_pay_photo,
 }
 _TOP_COLUMNS = {
     "bank": ["date", "description", "amount"],
     "gl": ["date", "description", "debit", "credit", "account"],
     "recurring": ["item", "type", "monthly_amount",
                   "account_debit", "account_credit"],
+    "bills": ["date", "party", "invoice_no", "amount"],
+    "payments": ["date", "party", "reference", "amount"],
 }
 
 
@@ -258,7 +268,7 @@ from src.ap_ar import reconcile_ap_ar as _apar_reconcile
 _apar_st.divider()
 _apar_st.header("AP/AR Reconciliation")
 _apar_st.caption(
-    "Upload an invoices/bills file (date, party, invoice_no, amount) "
+    "Upload an invoices/bills file - CSV, PDF or a photo of the list (date, party, invoice_no, amount) "
     "and a payments file (date, party, reference, amount). "
     "The tool reports what is paid, what is still open, and which "
     "payments have no invoice. It never posts anything."
@@ -278,19 +288,27 @@ else:
     _apar_doc_word = "Invoice"
 
 _apar_inv_file = _apar_st.file_uploader(
-    _apar_doc_word + "s file (CSV)", type="csv", key="apar_inv_file"
+    _apar_doc_word + "s file (CSV, PDF or photo)",
+    type=["csv", "pdf", "png", "jpg", "jpeg"], key="apar_inv_file"
 )
 _apar_pay_file = _apar_st.file_uploader(
-    "Payments file (CSV)", type="csv", key="apar_pay_file"
+    "Payments file (CSV, PDF or photo)",
+    type=["csv", "pdf", "png", "jpg", "jpeg"], key="apar_pay_file"
 )
+_top_preview(_apar_inv_file, "bills", "bills file")
+_top_preview(_apar_pay_file, "payments", "payments file")
 
 if _apar_st.button("Run AP/AR reconciliation", key="apar_run"):
     if _apar_inv_file is None or _apar_pay_file is None:
         _apar_st.error("Please upload both files first.")
     else:
         try:
-            _apar_inv = _apar_pd.read_csv(_apar_inv_file)
-            _apar_pay = _apar_pd.read_csv(_apar_pay_file)
+            _apar_inv = _apar_pd.read_csv(
+                _apar_io.BytesIO(_top_bytes(_apar_inv_file, "bills"))
+            )
+            _apar_pay = _apar_pd.read_csv(
+                _apar_io.BytesIO(_top_bytes(_apar_pay_file, "payments"))
+            )
             _apar_inv.columns = [str(c).strip().lower() for c in _apar_inv.columns]
             _apar_pay.columns = [str(c).strip().lower() for c in _apar_pay.columns]
             _apar_detail, _apar_open, _apar_unmatched = _apar_reconcile(
@@ -362,7 +380,7 @@ from src.learn_recurring import learn_recurring as _learn_run
 _learn_st.divider()
 _learn_st.header("Learn recurring tasks")
 _learn_st.caption(
-    "Upload a bank history CSV (date, description, amount) covering "
+    "Upload a bank history file - CSV, PDF or a photo (date, description, amount) covering "
     "several months. The tool finds items that repeat month after "
     "month - rent, bank charges, subscriptions, payroll - and "
     "suggests them as recurring tasks. You review the suggestions "
@@ -370,7 +388,8 @@ _learn_st.caption(
 )
 
 _learn_file = _learn_st.file_uploader(
-    "Bank history (CSV)", type="csv", key="learn_file"
+    "Bank history (CSV, PDF or photo)",
+    type=["csv", "pdf", "png", "jpg", "jpeg"], key="learn_file"
 )
 
 if _learn_file is not None:
@@ -379,7 +398,7 @@ if _learn_file is not None:
     if not _learn_cached or _learn_cached["id"] != _learn_id:
         try:
             _learn_bank = _learn_pd.read_csv(
-                _learn_io.BytesIO(_learn_file.getvalue())
+                _learn_io.BytesIO(_top_bytes(_learn_file, "bank"))
             )
             _learn_found = _learn_run(_learn_bank)
             _learn_st.session_state["learn_result"] = {

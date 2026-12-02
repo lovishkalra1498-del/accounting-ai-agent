@@ -3,6 +3,8 @@
 # returns the standard tables the rest of the app already uses -
 #   GL:        date, description, debit, credit, account
 #   Recurring: item, type, monthly_amount, account_debit, account_credit
+#   Bills:     date, party, invoice_no, amount
+#   Payments:  date, party, reference, amount
 # The bank file does not need this module: its photo/PDF readers are
 # src/photo_import.py and src/pdf_import.py.
 #
@@ -549,3 +551,242 @@ def extract_recurring_pdf(source):
         raise ValueError("I could not find any recurring tasks in that PDF. "
                          "A PDF with a clear table works best, or upload the CSV instead.")
     return frame.reset_index(drop=True)
+
+# ------------------------------------------------------------------
+# AP/AR lists: bills / invoices (date, party, invoice_no, amount)
+# and payments (date, party, reference, amount). A photo or PDF of
+# either list becomes the same table the CSV would have given.
+# ------------------------------------------------------------------
+
+_BILLS_PROMPT = (
+    "This image shows a list of bills or invoices (accounts payable / "
+    "receivable). Read EVERY row and reply with CSV text only - no "
+    "explanations, no markdown fences. Use exactly this header line "
+    "first:\n"
+    "date,party,invoice_no,amount\n"
+    "Rules:\n"
+    "- date as YYYY-MM-DD.\n"
+    "- party is the vendor or customer name, copied exactly; remove "
+    "any comma inside a name.\n"
+    "- invoice_no is the invoice or bill number exactly as shown "
+    "(keep letters and dashes, e.g. INV-1001). If a row shows no "
+    "number, leave it empty.\n"
+    "- amount is the bill total as a plain number: no currency "
+    "symbols, no commas (write 1200 or 845.50).\n"
+    "- One line per bill, in the order shown. If you cannot read a "
+    "value, leave it empty rather than guessing."
+)
+
+_PAYMENTS_PROMPT = (
+    "This image shows a list of payments. Read EVERY row and reply "
+    "with CSV text only - no explanations, no markdown fences. Use "
+    "exactly this header line first:\n"
+    "date,party,reference,amount\n"
+    "Rules:\n"
+    "- date as YYYY-MM-DD.\n"
+    "- party is the vendor or customer name, copied exactly; remove "
+    "any comma inside a name.\n"
+    "- reference is the invoice number the payment was applied to, "
+    "exactly as shown (e.g. INV-1001 or PAY-2211). If a payment shows "
+    "no invoice reference, leave it empty.\n"
+    "- amount is the amount paid as a plain number: no currency "
+    "symbols, no commas (write 1200 or 845.50).\n"
+    "- One line per payment, in the order shown. If you cannot read "
+    "a value, leave it empty rather than guessing."
+)
+
+
+def _clean_no(value):
+    """Invoice numbers read from a PDF table can arrive as 1001.0 -
+    hand back the plain number. Letters and dashes are kept."""
+    text = str(value or "").strip()
+    if re.fullmatch(r"\d+\.0", text):
+        text = text[:-2]
+    return text
+
+
+def _parse_apar_reply(text, number_col):
+    csv_text = _csv_block(text, ["date", "party", number_col, "amount"])
+    if csv_text is None:
+        raise ValueError(
+            "I could not read that photo. Please try a clearer, "
+            "straight-on photo of the list."
+        )
+    df = pd.read_csv(io.StringIO(csv_text), dtype=str)
+    df.columns = [str(c).strip().lower() for c in df.columns]
+    if ("date" not in df.columns or number_col not in df.columns
+            or "amount" not in df.columns):
+        raise ValueError(
+            "I could not read that photo cleanly. Please try a "
+            "clearer, straight-on photo of the list."
+        )
+    out = pd.DataFrame()
+    out["date"] = df["date"].map(_parse_date)
+    if "party" in df.columns:
+        out["party"] = df["party"].astype(str).str.strip()
+        out["party"] = out["party"].replace("nan", "")
+    else:
+        out["party"] = ""
+    out[number_col] = df[number_col].map(_clean_no)
+    out["amount"] = df["amount"].map(_parse_money)
+    out = out.dropna(subset=["date", "amount"])
+    out["amount"] = out["amount"].abs()
+    out = out.sort_values("date").reset_index(drop=True)
+    if out.empty:
+        raise ValueError(
+            "I could not read any rows from that photo. Please try a "
+            "clearer, straight-on photo of the list."
+        )
+    return out
+
+
+def extract_bills_photo(source):
+    """Photo of a bills / invoices list -> DataFrame with columns
+    date, party, invoice_no, amount."""
+    return _parse_apar_reply(_vision_reply(source, _BILLS_PROMPT),
+                             "invoice_no")
+
+
+def extract_payments_photo(source):
+    """Photo of a payments list -> DataFrame with columns
+    date, party, reference, amount."""
+    return _parse_apar_reply(_vision_reply(source, _PAYMENTS_PROMPT),
+                             "reference")
+
+
+_BILLS_HEAD = {
+    "date": ("date", "txn date", "bill date", "invoice date"),
+    "party": ("party", "vendor", "customer", "name", "supplier",
+              "payee", "client"),
+    "invoice_no": ("invoice_no", "invoice no", "invoice",
+                   "invoice number", "bill_no", "bill no", "bill",
+                   "number", "no", "doc no"),
+    "amount": ("amount", "total", "amount due", "balance",
+               "invoice amount", "bill amount"),
+}
+
+_PAYMENTS_HEAD = {
+    "date": ("date", "txn date", "payment date"),
+    "party": ("party", "vendor", "customer", "name", "supplier",
+              "payee", "client"),
+    "reference": ("reference", "ref", "invoice_no", "invoice no",
+                  "invoice", "invoice number", "applied to",
+                  "payment ref", "doc no"),
+    "amount": ("amount", "total", "paid", "payment", "amount paid"),
+}
+
+
+def _apar_records_from_tables(pdf, aliases, number_col):
+    records = []
+    for page in pdf.pages:
+        for table in page.extract_tables() or []:
+            rows = [[("" if c is None else str(c)) for c in row]
+                    for row in table]
+            header_at = None
+            mapping = None
+            for i, row in enumerate(rows[:3]):
+                m = _map_header(row, aliases)
+                if "date" in m and "amount" in m and number_col in m:
+                    header_at, mapping = i, m
+                    break
+            if mapping is None:
+                continue
+            for row in rows[header_at + 1:]:
+                date = _parse_date(_cell(row, mapping.get("date")))
+                amount = _parse_money(_cell(row, mapping.get("amount")))
+                if date is None or amount is None:
+                    continue
+                records.append({
+                    "date": date,
+                    "party": _cell(row, mapping.get("party")) or "",
+                    number_col: _clean_no(
+                        _cell(row, mapping.get(number_col))),
+                    "amount": abs(amount),
+                })
+    return records
+
+
+def _apar_records_from_lines(pdf, number_col):
+    records = []
+    for page in pdf.pages:
+        for line in (page.extract_text() or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            if line.count(",") >= 3:
+                first, _, rest = line.partition(",")
+                date = _parse_date(first)
+                if date is None:
+                    continue
+                head, _, tail = rest.rpartition(",")
+                amount = _parse_money(tail)
+                if amount is None:
+                    continue
+                party, _, number = head.rpartition(",")
+                records.append({
+                    "date": date,
+                    "party": party.strip(),
+                    number_col: _clean_no(number),
+                    "amount": abs(amount),
+                })
+                continue
+            m = _GL_LINE_RE.match(line)
+            if not m:
+                continue
+            date = _parse_date(m.group(1))
+            rest = m.group(2).strip()
+            if date is None or not rest:
+                continue
+            tail = _MONEY_TAIL_RE.search(rest)
+            if not tail:
+                continue
+            amount = _parse_money(tail.group(0))
+            if amount is None:
+                continue
+            middle = rest[:tail.start()].strip(" ,")
+            number = ""
+            no_match = re.search(r"\b[A-Za-z]{2,}-?\d[\w-]*\b", middle)
+            if no_match:
+                number = no_match.group(0)
+                party = (middle[:no_match.start()] + " "
+                         + middle[no_match.end():]).strip(" ,")
+            else:
+                party = middle
+            records.append({
+                "date": date,
+                "party": " ".join(party.split()),
+                number_col: _clean_no(number),
+                "amount": abs(amount),
+            })
+    return records
+
+
+def _extract_apar_pdf(source, aliases, number_col, label):
+    if isinstance(source, (bytes, bytearray)):
+        source = io.BytesIO(source)
+    with pdfplumber.open(source) as pdf:
+        records = _apar_records_from_tables(pdf, aliases, number_col)
+        if not records:
+            records = _apar_records_from_lines(pdf, number_col)
+    frame = pd.DataFrame(
+        records, columns=["date", "party", number_col, "amount"])
+    if frame.empty:
+        raise ValueError(
+            "I could not find a " + label + " table (date, party, "
+            + number_col + ", amount) in that PDF. A PDF with a "
+            "clear table works best, or upload the CSV instead."
+        )
+    return frame.sort_values("date").reset_index(drop=True)
+
+
+def extract_bills_pdf(source):
+    """PDF of a bills / invoices list -> DataFrame with columns
+    date, party, invoice_no, amount."""
+    return _extract_apar_pdf(source, _BILLS_HEAD, "invoice_no", "bills")
+
+
+def extract_payments_pdf(source):
+    """PDF of a payments list -> DataFrame with columns
+    date, party, reference, amount."""
+    return _extract_apar_pdf(source, _PAYMENTS_HEAD, "reference",
+                             "payments")
