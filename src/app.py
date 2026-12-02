@@ -241,72 +241,6 @@ if "apar_result" in _apar_st.session_state:
     )
 
 
-# --- v1.2 power-up 3: PDF bank statement import (appended) ---
-# Upload a statement PDF; the extractor pulls the transactions
-# out as date / description / amount. Preview them here, then
-# download bank_from_pdf.csv and upload it in the Bank file box
-# above to reconcile. Nothing is posted or changed.
-import streamlit as _pdf_st
-
-from src.pdf_import import extract_bank_pdf as _pdf_extract
-
-_pdf_st.divider()
-_pdf_st.header("Import a PDF bank statement")
-_pdf_st.caption(
-    "Upload a bank statement PDF and the tool reads the transactions "
-    "out of it (date, description, amount — money in positive, money "
-    "out negative). Download them as a CSV, then upload that CSV in "
-    "the Bank file box at the top to reconcile."
-)
-
-_pdf_file = _pdf_st.file_uploader(
-    "Bank statement (PDF)", type="pdf", key="pdf_stmt_file"
-)
-
-if _pdf_file is not None:
-    _pdf_id = _pdf_file.name + ":" + str(_pdf_file.size)
-    _pdf_cached = _pdf_st.session_state.get("pdf_result")
-    if not _pdf_cached or _pdf_cached["id"] != _pdf_id:
-        try:
-            _pdf_frame = _pdf_extract(_pdf_file.getvalue())
-            _pdf_st.session_state["pdf_result"] = {
-                "id": _pdf_id,
-                "frame": _pdf_frame,
-                "csv": _pdf_frame.to_csv(index=False).encode("utf-8"),
-            }
-        except Exception as _pdf_exc:
-            _pdf_st.session_state["pdf_result"] = {
-                "id": _pdf_id, "frame": None, "csv": None,
-            }
-            _pdf_st.error("Could not read this PDF: " + str(_pdf_exc))
-    _pdf_r = _pdf_st.session_state.get("pdf_result") or {}
-    _pdf_f = _pdf_r.get("frame")
-    if _pdf_f is not None:
-        if len(_pdf_f) == 0:
-            _pdf_st.warning(
-                "No transactions could be read from this PDF. It may be "
-                "a scanned image rather than a text statement, or use a "
-                "layout this tool does not know yet."
-            )
-        else:
-            _pdf_in = float(_pdf_f.loc[_pdf_f["amount"] > 0, "amount"].sum())
-            _pdf_out = float(-_pdf_f.loc[_pdf_f["amount"] < 0, "amount"].sum())
-            _pdf_c1, _pdf_c2, _pdf_c3, _pdf_c4 = _pdf_st.columns(4)
-            _pdf_c1.metric("Transactions", len(_pdf_f))
-            _pdf_c2.metric("Money in", round(_pdf_in, 2))
-            _pdf_c3.metric("Money out", round(_pdf_out, 2))
-            _pdf_c4.metric("Net", round(_pdf_in - _pdf_out, 2))
-            _pdf_st.dataframe(_pdf_f)
-            _pdf_st.download_button(
-                "Download as bank.csv",
-                data=_pdf_r["csv"],
-                file_name="bank_from_pdf.csv",
-                key="pdf_download",
-            )
-
-
-
-
 # --- Learn recurring tasks (v1.3: approve flow) ---
 # Upload several months of bank transactions (CSV with date,
 # description, amount). The learner finds items that repeat
@@ -486,3 +420,164 @@ if _learn_file is not None:
                         )
                     if not len(_learn_added) and not _learn_skipped:
                         _learn_st.warning("Nothing was added.")
+
+
+
+
+# --- v1.3 step 2: One bank statement import + review (appended) ---
+# ONE place to bring in a bank statement, however it arrives:
+# a photo of a paper statement (Claude vision), a PDF statement, or
+# a CSV file. Every route lands in the same review screen: the
+# accountant checks and fixes every line, sees the built-in checks
+# (rows the reader was unsure about, possible duplicates, totals to
+# match against the statement), can add a note/tag per row, and
+# presses Confirm before downloading bank.csv. AI drafts, the
+# accountant decides - nothing is used until it is confirmed.
+import io as _stmt_io
+
+import pandas as _stmt_pd
+import streamlit as _stmt_st
+
+from src.pdf_import import extract_bank_pdf as _stmt_pdf_extract
+from src.photo_import import extract_bank_photo as _stmt_photo_extract
+
+
+def _stmt_read_csv(_data):
+    """Read an uploaded bank CSV into the standard table."""
+    _df = _stmt_pd.read_csv(_stmt_io.BytesIO(_data))
+    _df.columns = [str(c).strip().lower() for c in _df.columns]
+    _df = _df.rename(columns={"desc": "description", "details": "description",
+                              "narration": "description",
+                              "particulars": "description"})
+    if not {"date", "description", "amount"}.issubset(_df.columns):
+        raise ValueError(
+            "This CSV needs date, description and amount columns. "
+            "Other bank CSV layouts can be uploaded in the Bank file "
+            "box at the top instead.")
+    _df = _df[["date", "description", "amount"]].copy()
+    _amt = _df["amount"].astype(str).str.strip()
+    _neg = _amt.str.startswith("(") & _amt.str.endswith(")")
+    _amt = _amt.str.replace(r"[$,()]", "", regex=True)
+    _df["amount"] = _stmt_pd.to_numeric(_amt, errors="coerce")
+    _df.loc[_neg, "amount"] = -_df.loc[_neg, "amount"].abs()
+    _df["date"] = _stmt_pd.to_datetime(_df["date"], errors="coerce")
+    _df = _df.dropna(subset=["date", "amount"])
+    _df["date"] = _df["date"].dt.strftime("%Y-%m-%d")
+    _df["description"] = _df["description"].astype(str).str.strip()
+    return _df.sort_values("date").reset_index(drop=True)
+
+
+_stmt_st.divider()
+_stmt_st.header("Import a bank statement")
+_stmt_st.caption(
+    "One place for every bank statement: upload a photo of a paper "
+    "statement, a PDF statement, or a CSV file. The tool reads the "
+    "transactions out of it, then you review and confirm them below "
+    "before downloading them as a CSV for the Bank file box at the top."
+)
+
+_stmt_file = _stmt_st.file_uploader(
+    "Bank statement (photo, PDF or CSV)",
+    type=["png", "jpg", "jpeg", "pdf", "csv"],
+    key="stmt_file",
+)
+
+if _stmt_file is not None:
+    _stmt_id = _stmt_file.name + ":" + str(_stmt_file.size)
+    _stmt_cached = _stmt_st.session_state.get("stmt_result")
+    if not _stmt_cached or _stmt_cached["id"] != _stmt_id:
+        try:
+            _stmt_ext = _stmt_file.name.rsplit(".", 1)[-1].lower()
+            if _stmt_ext == "pdf":
+                _stmt_frame = _stmt_pdf_extract(_stmt_file.getvalue())
+            elif _stmt_ext == "csv":
+                _stmt_frame = _stmt_read_csv(_stmt_file.getvalue())
+            else:
+                _stmt_frame = _stmt_photo_extract(_stmt_file)
+            if "confidence" not in _stmt_frame.columns:
+                _stmt_frame = _stmt_frame.copy()
+                _stmt_frame["confidence"] = "sure"
+            _stmt_st.session_state["stmt_result"] = {
+                "id": _stmt_id, "frame": _stmt_frame,
+            }
+        except Exception as _stmt_exc:
+            _stmt_st.session_state["stmt_result"] = {
+                "id": _stmt_id, "frame": None,
+            }
+            _stmt_st.error("Could not read this file: " + str(_stmt_exc))
+    _stmt_r = _stmt_st.session_state.get("stmt_result") or {}
+    _stmt_f = _stmt_r.get("frame")
+    if _stmt_f is not None:
+        if len(_stmt_f) == 0:
+            _stmt_st.warning(
+                "No transactions could be read from this file. For a "
+                "photo, try a clearer, straight-on picture in good light."
+            )
+        else:
+            _stmt_st.subheader("Review - check every line against the statement")
+            _stmt_unsure = _stmt_f[_stmt_f["confidence"] == "unsure"]
+            if len(_stmt_unsure) > 0:
+                _stmt_lines = "; ".join(
+                    str(_u["date"]) + " " + str(_u["description"]) + " "
+                    + str(_u["amount"])
+                    for _, _u in _stmt_unsure.iterrows()
+                )
+                _stmt_st.warning(
+                    "The reader was UNSURE about " + str(len(_stmt_unsure))
+                    + " row(s) - check these against the statement first: "
+                    + _stmt_lines
+                )
+            _stmt_show = _stmt_f.copy()
+            _stmt_show["note / tag"] = ""
+            _stmt_edited = _stmt_st.data_editor(
+                _stmt_show,
+                key="stmt_editor_" + str(abs(hash(_stmt_id)) % 100000000),
+                num_rows="fixed",
+                disabled=["confidence"],
+            )
+            _stmt_in = float(
+                _stmt_edited.loc[_stmt_edited["amount"] > 0, "amount"].sum())
+            _stmt_out = float(
+                -_stmt_edited.loc[_stmt_edited["amount"] < 0, "amount"].sum())
+            _stmt_c1, _stmt_c2, _stmt_c3, _stmt_c4 = _stmt_st.columns(4)
+            _stmt_c1.metric("Transactions", len(_stmt_edited))
+            _stmt_c2.metric("Money in", round(_stmt_in, 2))
+            _stmt_c3.metric("Money out", round(_stmt_out, 2))
+            _stmt_c4.metric("Net", round(_stmt_in - _stmt_out, 2))
+            _stmt_st.caption(
+                "Check these totals against the totals printed on the "
+                "statement before you confirm."
+            )
+            _stmt_dupes = _stmt_edited[
+                _stmt_edited.duplicated(subset=["date", "amount"], keep=False)
+            ].sort_values(["date", "amount"])
+            if len(_stmt_dupes) > 0:
+                _stmt_dlines = "; ".join(
+                    str(_d["date"]) + " " + str(_d["description"]) + " "
+                    + str(_d["amount"])
+                    for _, _d in _stmt_dupes.iterrows()
+                )
+                _stmt_st.warning(
+                    "Possible duplicates - same date and amount appears "
+                    "more than once: " + _stmt_dlines
+                )
+            else:
+                _stmt_st.success("No duplicate date + amount rows found.")
+            if _stmt_st.button(
+                "Confirm - I have checked these against the statement",
+                key="stmt_confirm",
+            ):
+                _stmt_st.session_state["stmt_confirmed_id"] = _stmt_id
+            if _stmt_st.session_state.get("stmt_confirmed_id") == _stmt_id:
+                _stmt_st.success(
+                    "Confirmed. Download the checked table as bank.csv, "
+                    "then upload it in the Bank file box at the top to "
+                    "reconcile."
+                )
+                _stmt_st.download_button(
+                    "Download as bank.csv",
+                    data=_stmt_edited[["date", "description", "amount"]]
+                    .to_csv(index=False).encode("utf-8"),
+                    file_name="bank_from_statement.csv",
+                    key="stmt_download",
+                )
