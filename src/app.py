@@ -725,6 +725,93 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# --- Soft 3D theme (v1.7): neumorphic skin, teal identity kept. ---
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stAppViewContainer"] { background: #e9f0ec; }
+    [data-testid="stHeader"] { background: transparent; }
+    .stApp h1, .stApp h2, .stApp h3 { color: #0e3a31; }
+    .stApp hr { border-color: #cfded8; }
+    .stButton > button, .stDownloadButton > button,
+    .stFormSubmitButton > button,
+    [data-testid="stFormSubmitButton"] > button {
+        background: #e9f0ec; color: #0e3a31; border: none;
+        border-radius: 999px; font-weight: 600; padding: 0.45rem 1.5rem;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff;
+        transition: box-shadow .15s ease, transform .15s ease; }
+    .stButton > button:hover, .stDownloadButton > button:hover,
+    .stFormSubmitButton > button:hover,
+    [data-testid="stFormSubmitButton"] > button:hover {
+        color: #14665a;
+        box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
+    .stButton > button:active, .stDownloadButton > button:active,
+    .stFormSubmitButton > button:active,
+    [data-testid="stFormSubmitButton"] > button:active {
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff;
+        transform: translateY(1px); }
+    [data-testid="stFileUploaderDropzone"] {
+        background: #e9f0ec; border: none; border-radius: 20px;
+        box-shadow: inset 6px 6px 12px #c2d2ca,
+            inset -6px -6px 12px #ffffff; }
+    [data-testid="stTextInput"] [data-baseweb="input"],
+    [data-testid="stNumberInput"] [data-baseweb="input"] {
+        background: #eef4f0; border: none; border-radius: 12px;
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff; }
+    [data-testid="stTextInput"] input,
+    [data-testid="stNumberInput"] input { background: transparent; }
+    [data-baseweb="select"] > div {
+        background: #eef4f0; border: none; border-radius: 12px;
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff; }
+    [data-testid="stMetric"] {
+        background: #e9f0ec; border-radius: 18px;
+        padding: 0.9rem 1.1rem;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
+    [data-testid="stTabs"] [data-baseweb="tab-list"] {
+        background: #e9f0ec; border-radius: 999px; padding: 0.3rem;
+        border-bottom: none; gap: 0.25rem;
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff; }
+    [data-testid="stTabs"] [data-baseweb="tab"] {
+        border-radius: 999px; padding: 0.35rem 1rem; }
+    [data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] {
+        background: #14665a; color: #ffffff;
+        box-shadow: 4px 4px 8px #b7c9c0, -2px -2px 6px #ffffff; }
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+        background-color: transparent; }
+    [data-testid="stExpander"] {
+        background: #e9f0ec; border: none; border-radius: 18px;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
+    [data-testid="stAlert"] { border-radius: 16px; border: none;
+        box-shadow: 4px 4px 10px rgba(20, 66, 57, 0.14); }
+    [data-testid="stDataFrame"], [data-testid="stDataEditor"] {
+        background: #e9f0ec; border-radius: 16px; padding: 0.35rem;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
+    .st-key-panel_open_btn button {
+        background: linear-gradient(145deg, #18826f, #0e4f44);
+        color: #ffffff; border: none; border-radius: 50%;
+        box-shadow: 8px 8px 16px #bccfc6, -8px -8px 16px #ffffff,
+            inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+    .st-key-panel_open_btn button:hover { color: #ffffff;
+        box-shadow: 6px 6px 12px #bccfc6, -6px -6px 12px #ffffff,
+            inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+    .st-key-panel_close_btn button {
+        font-size: 0.9rem; padding: 0.3rem 0.9rem; }
+    .st-key-assistant_panel { background-color: #e9f0ec;
+        border-left: none;
+        box-shadow: -14px 0 34px rgba(20, 66, 57, 0.28); }
+    .st-key-assistant_panel [data-testid="stChatMessage"] {
+        background: #eef4f0; border-radius: 16px;
+        box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
+    .st-key-assistant_panel [data-testid="stForm"] { border: none; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 if "panel_open" not in st.session_state:
     st.session_state["panel_open"] = False
 if "panel_msgs" not in st.session_state:
