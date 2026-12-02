@@ -701,6 +701,7 @@ if _stmt_file is not None:
 # docked on the right side: header on top, chat in the middle,
 # type-and-Send box at the bottom. Brain: src/chat.py ask_chat.
 from src.chat import ask_chat as _panel_ask
+from src.voice import transcribe as _transcribe_voice
 
 st.markdown(
     """
@@ -711,13 +712,14 @@ st.markdown(
         border-radius: 50%; font-size: 1.5rem;
         background-color: #14665a; color: #ffffff; border: none;
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
-    .st-key-assistant_panel { position: fixed; top: 0; right: 0;
-        z-index: 1000; width: min(380px, 94vw);
-        height: 100vh; height: 100dvh; overflow-y: auto;
+    .st-key-assistant_panel { position: fixed; top: 3.6rem;
+        right: 0; z-index: 1000; width: min(380px, 94vw);
+        height: calc(100vh - 3.6rem);
+        height: calc(100dvh - 3.6rem); overflow-y: auto;
         background-color: #ffffff; color: #1a1a1a;
         border-left: 1px solid #dddddd;
         box-shadow: -6px 0 18px rgba(0, 0, 0, 0.18);
-        padding: 0.8rem 1rem 1rem 1rem; }
+        padding: 0.8rem 1.25rem 1rem 1rem; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -764,3 +766,30 @@ else:
             st.session_state["panel_msgs"].append(
                 {"role": "assistant", "text": _reply})
             st.rerun()
+        st.caption("\U0001F3A4 Or ask with your voice - tap the "
+                   "microphone, speak, then tap stop.")
+        _voice = st.audio_input("Ask with your voice",
+                                label_visibility="collapsed",
+                                key="panel_voice")
+        if _voice is not None:
+            import hashlib as _hashlib
+            _sig = _hashlib.md5(_voice.getvalue()).hexdigest()
+            if st.session_state.get("panel_voice_sig") != _sig:
+                st.session_state["panel_voice_sig"] = _sig
+                with st.spinner("Listening..."):
+                    _heard, _voice_err = _transcribe_voice(
+                        _voice.getvalue())
+                if _voice_err:
+                    st.error(_voice_err)
+                elif _heard:
+                    st.session_state["panel_msgs"].append(
+                        {"role": "user", "text": _heard})
+                    with st.spinner("Thinking..."):
+                        _voice_reply = _panel_ask(_heard)
+                    st.session_state["panel_msgs"].append(
+                        {"role": "assistant",
+                         "text": _voice_reply})
+                    st.rerun()
+                else:
+                    st.caption("I could not hear any speech in "
+                               "that recording - please try again.")
