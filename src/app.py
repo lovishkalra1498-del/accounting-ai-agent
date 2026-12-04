@@ -708,8 +708,9 @@ st.markdown(
     <style>
     .st-key-panel_open_btn { position: fixed; right: 1.2rem;
         bottom: 1.2rem; z-index: 1001; }
-    .st-key-panel_open_btn button { width: 3.6rem; height: 3.6rem;
-        border-radius: 50%; font-size: 1.5rem;
+    .st-key-panel_open_btn button { width: auto; height: auto;
+        border-radius: 999px; font-size: 1rem; font-weight: 600;
+        padding: 0.7rem 1.25rem;
         background-color: #14665a; color: #ffffff; border: none;
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
     .st-key-assistant_panel { position: fixed; top: 3.6rem;
@@ -792,7 +793,7 @@ st.markdown(
         box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
     .st-key-panel_open_btn button {
         background: linear-gradient(145deg, #18826f, #0e4f44);
-        color: #ffffff; border: none; border-radius: 50%;
+        color: #ffffff; border: none; border-radius: 999px;
         box-shadow: 8px 8px 16px #bccfc6, -8px -8px 16px #ffffff,
             inset 0 1px 0 rgba(255, 255, 255, 0.35); }
     .st-key-panel_open_btn button:hover { color: #ffffff;
@@ -818,7 +819,7 @@ if "panel_msgs" not in st.session_state:
     st.session_state["panel_msgs"] = []
 
 if not st.session_state["panel_open"]:
-    if st.button("\U0001F4AC", key="panel_open_btn",
+    if st.button("\U0001F4AC AI Assistant", key="panel_open_btn",
                  help="Open the AI assistant"):
         st.session_state["panel_open"] = True
         st.rerun()
@@ -834,9 +835,13 @@ else:
                 st.rerun()
         st.divider()
         if not st.session_state["panel_msgs"]:
-            st.caption("Ask about an error, an unmatched item, "
-                       "or a draft journal. I draft the answer - "
-                       "you review and decide.")
+            with st.chat_message("assistant"):
+                st.write("Hi! \U0001F44B I'm your AI assistant. "
+                         "Ask me anything about your books - an "
+                         "error, an unmatched item, or a draft "
+                         "journal. Type below, or tap the "
+                         "microphone and speak. I draft - you "
+                         "review and decide.")
         for _msg in st.session_state["panel_msgs"]:
             with st.chat_message(_msg["role"]):
                 st.write(_msg["text"])
@@ -880,3 +885,16 @@ else:
                 else:
                     st.caption("I could not hear any speech in "
                                "that recording - please try again.")
+        # Keep the newest message in view, like a chat app.
+        try:
+            import streamlit.components.v1 as _components
+            _components.html(
+                "<script>"
+                "const p = window.parent.document.querySelector("
+                "'.st-key-assistant_panel');"
+                "if (p) { p.scrollTop = p.scrollHeight; }"
+                "</script>",
+                height=0,
+            )
+        except Exception:
+            pass
