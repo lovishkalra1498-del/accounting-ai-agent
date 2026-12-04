@@ -696,6 +696,68 @@ if _stmt_file is not None:
                 )
 
 
+# --- Receipt reader (v1.9 step 1: read + review) ---
+# Upload a photo or PDF of a receipt: Claude vision reads the
+# vendor, date, total, tax and a short description into a one-row
+# review table. The accountant checks and corrects every field
+# before anything is done with it - AI drafts, the accountant
+# decides. Pairing the receipt with its bank line is the NEXT
+# step; nothing is matched, posted or saved here.
+import streamlit as _rcpt_st
+
+from src.receipt_import import extract_receipt as _rcpt_extract
+
+_rcpt_st.divider()
+_rcpt_st.header("Receipt reader")
+_rcpt_st.caption(
+    "Upload a photo or PDF of a receipt and the tool reads out "
+    "the vendor, date, total and tax. Check every field in the "
+    "review table below and fix anything the reader got wrong - "
+    "nothing is saved, matched or posted."
+)
+
+_rcpt_file = _rcpt_st.file_uploader(
+    "Receipt (photo or PDF)",
+    type=["png", "jpg", "jpeg", "pdf"],
+    key="rcpt_file",
+)
+
+if _rcpt_file is not None:
+    _rcpt_id = _rcpt_file.name + ":" + str(_rcpt_file.size)
+    if _rcpt_st.button("Read this receipt", key="rcpt_read"):
+        _rcpt_frame, _rcpt_error = _rcpt_extract(_rcpt_file)
+        _rcpt_st.session_state["rcpt_result"] = {
+            "id": _rcpt_id, "frame": _rcpt_frame, "error": _rcpt_error,
+        }
+    _rcpt_r = _rcpt_st.session_state.get("rcpt_result") or {}
+    if _rcpt_r.get("id") == _rcpt_id:
+        if _rcpt_r.get("error"):
+            _rcpt_st.error(
+                "Could not read this receipt: " + str(_rcpt_r["error"]))
+        elif _rcpt_r.get("frame") is not None:
+            _rcpt_f = _rcpt_r["frame"]
+            _rcpt_st.subheader(
+                "Review - check every field against the receipt")
+            if len(_rcpt_f) > 0 and \
+                    str(_rcpt_f.iloc[0]["confidence"]) == "unsure":
+                _rcpt_st.warning(
+                    "The reader was UNSURE about this receipt - "
+                    "check every field against the paper receipt "
+                    "first."
+                )
+            _rcpt_st.data_editor(
+                _rcpt_f,
+                key="rcpt_editor",
+                num_rows="fixed",
+                disabled=["confidence"],
+            )
+            _rcpt_st.caption(
+                "Checked the row? That checked row is the draft. "
+                "Pairing it with its bank line comes in the next "
+                "step - nothing is posted from here."
+            )
+
+
 # --- Floating assistant panel (v1.6 step 1: text chat) ---
 # A round button fixed at the bottom-right opens a chat panel
 # docked on the right side: header on top, chat in the middle,
