@@ -843,71 +843,104 @@ if _pair_frame is not None and len(_pair_frame) > 0 \
         )
     if _pair_bank is not None:
         _pair_n = len(_pair_frame)
+        _pair_existing = (
+            _pair_st.session_state.get("rcpt_pairings") or [])
+        _pair_done_keys = set()
+        for _pair_rec in _pair_existing:
+            try:
+                _pair_done_keys.add((
+                    str(_pair_rec.get("vendor")),
+                    str(_pair_rec.get("receipt_date")),
+                    float(_pair_rec.get("receipt_total")),
+                ))
+            except (TypeError, ValueError):
+                continue
+        _pair_first_open = None
+        for _pair_j in range(_pair_n):
+            _pair_key_j = (
+                str(_pair_frame.iloc[_pair_j]["vendor"]),
+                str(_pair_frame.iloc[_pair_j]["date"]),
+                float(_pair_frame.iloc[_pair_j]["total"]),
+            )
+            if _pair_key_j not in _pair_done_keys:
+                _pair_first_open = _pair_j
+                break
         for _pair_i in range(_pair_n):
             _pair_row = _pair_frame.iloc[_pair_i]
-            _pair_st.markdown(
-                "**Receipt " + str(_pair_i + 1) + " of "
+            _pair_key = (
+                str(_pair_row["vendor"]),
+                str(_pair_row["date"]),
+                float(_pair_row["total"]),
+            )
+            _pair_title = (
+                "Receipt " + str(_pair_i + 1) + " of "
                 + str(_pair_n) + ": " + str(_pair_row["vendor"])
                 + " - " + str(_pair_row["date"]) + " - $"
-                + f"{float(_pair_row['total']):,.2f}" + "**"
+                + f"{float(_pair_row['total']):,.2f}"
+                + (" - Paired \u2713"
+                   if _pair_key in _pair_done_keys
+                   else " - Not paired yet")
             )
-            _pair_cands = _pair_find(_pair_row, _pair_bank)
-            if len(_pair_cands) == 0:
-                _pair_st.info(
-                    "No likely bank lines found for this receipt. "
-                    "The payment may not have reached the bank "
-                    "yet, or it may be inside a combined bank "
-                    "line - it can be paired later when the line "
-                    "appears."
-                )
-                continue
-            _pair_st.dataframe(
-                _pair_cands[["date", "description", "amount",
-                             "label", "reason"]],
-                hide_index=True,
+            _pair_exp = _pair_st.expander(
+                _pair_title,
+                expanded=(_pair_i == _pair_first_open),
             )
+            with _pair_exp:
+                _pair_cands = _pair_find(_pair_row, _pair_bank)
+                if len(_pair_cands) == 0:
+                    _pair_st.info(
+                        "No likely bank lines found for this "
+                        "receipt. The payment may not have "
+                        "reached the bank yet, or it may be "
+                        "inside a combined bank line - it can "
+                        "be paired later when the line appears."
+                    )
+                    continue
 
-            def _pair_label(_pos, _cands=_pair_cands):
-                _c = _cands[_cands["bank_row"] == _pos].iloc[0]
-                return (
-                    str(_c["label"]) + " - " + str(_c["date"])
-                    + " " + str(_c["description"]) + " $"
-                    + f"{float(_c['amount']):,.2f}"
-                    + " (" + str(_c["reason"]) + ")"
-                )
+                def _pair_label(_pos, _cands=_pair_cands):
+                    _c = _cands[
+                        _cands["bank_row"] == _pos].iloc[0]
+                    return (
+                        str(_c["label"]) + " - " + str(_c["date"])
+                        + " " + str(_c["description"]) + " $"
+                        + f"{float(_c['amount']):,.2f}"
+                        + " (" + str(_c["reason"]) + ")"
+                    )
 
-            _pair_pick = _pair_st.radio(
-                "Which bank line is this receipt for?",
-                _pair_cands["bank_row"].tolist(),
-                format_func=_pair_label,
-                key=f"pair_pick_{_pair_i}",
-            )
-            if _pair_st.button(
-                    "Confirm pairing",
-                    key=f"pair_confirm_{_pair_i}"):
-                _pair_bank_line = _pair_bank.reset_index(
-                    drop=True).iloc[int(_pair_pick)]
-                _pair_record = {
-                    "vendor": str(_pair_row["vendor"]),
-                    "receipt_date": str(_pair_row["date"]),
-                    "receipt_total": float(_pair_row["total"]),
-                    "receipt_tax": float(_pair_row["tax"]),
-                    "bank_date": str(_pair_bank_line["date"]),
-                    "bank_description": str(
-                        _pair_bank_line["description"]),
-                    "bank_amount": float(_pair_bank_line["amount"]),
-                    "status": "Paired",
-                }
-                _pair_st.session_state.setdefault(
-                    "rcpt_pairings", []).append(_pair_record)
-                _pair_st.success(
-                    "Paired: " + _pair_record["vendor"] + " $"
-                    + f"{_pair_record['receipt_total']:,.2f}"
-                    + " -> " + _pair_record["bank_date"] + " "
-                    + _pair_record["bank_description"] + " $"
-                    + f"{_pair_record['bank_amount']:,.2f}"
-                    + ". Recorded below - nothing has been posted."
+                _pair_pick = _pair_st.radio(
+                    "Which bank line is this receipt for?",
+                    _pair_cands["bank_row"].tolist(),
+                    format_func=_pair_label,
+                    key=f"pair_pick_{_pair_i}",
                 )
+                if _pair_st.button(
+                        "Confirm pairing",
+                        key=f"pair_confirm_{_pair_i}"):
+                    _pair_bank_line = _pair_bank.reset_index(
+                        drop=True).iloc[int(_pair_pick)]
+                    _pair_record = {
+                        "vendor": str(_pair_row["vendor"]),
+                        "receipt_date": str(_pair_row["date"]),
+                        "receipt_total": float(_pair_row["total"]),
+                        "receipt_tax": float(_pair_row["tax"]),
+                        "bank_date": str(_pair_bank_line["date"]),
+                        "bank_description": str(
+                            _pair_bank_line["description"]),
+                        "bank_amount": float(
+                            _pair_bank_line["amount"]),
+                        "status": "Paired",
+                    }
+                    _pair_st.session_state.setdefault(
+                        "rcpt_pairings", []).append(_pair_record)
+                    _pair_st.success(
+                        "Paired: " + _pair_record["vendor"] + " $"
+                        + f"{_pair_record['receipt_total']:,.2f}"
+                        + " -> " + _pair_record["bank_date"] + " "
+                        + _pair_record["bank_description"] + " $"
+                        + f"{_pair_record['bank_amount']:,.2f}"
+                        + ". Recorded below - nothing has been "
+                        "posted."
+                    )
     _pair_done = _pair_st.session_state.get("rcpt_pairings") or []
     if _pair_done:
         _pair_done_f = _pair_pd.DataFrame(_pair_done)
