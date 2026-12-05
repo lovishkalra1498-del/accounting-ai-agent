@@ -697,12 +697,13 @@ if _stmt_file is not None:
 
 
 # --- Receipt reader (v1.9 step 1: read + review) ---
-# Upload a photo or PDF of a receipt: Claude vision reads the
-# vendor, date, total, tax and a short description into a one-row
-# review table. The accountant checks and corrects every field
+# Upload photos or PDFs of receipts (several at once): Claude
+# vision reads the vendor, date, total, tax and a short
+# description of each one into a multi-row review table. The accountant checks and corrects every field
 # before anything is done with it - AI drafts, the accountant
 # decides. Pairing the receipt with its bank line is the NEXT
 # step; nothing is matched, posted or saved here.
+import pandas as _rcpt_pd
 import streamlit as _rcpt_st
 
 from src.receipt_import import extract_receipt as _rcpt_extract
@@ -710,24 +711,49 @@ from src.receipt_import import extract_receipt as _rcpt_extract
 _rcpt_st.divider()
 _rcpt_st.header("Receipt reader")
 _rcpt_st.caption(
-    "Upload a photo or PDF of a receipt and the tool reads out "
-    "the vendor, date, total and tax. Check every field in the "
+    "Upload photos or PDFs of your receipts - you can add "
+    "several at once - and the tool reads out the vendor, date, "
+    "total and tax for each one. Check every field in the "
     "review table below and fix anything the reader got wrong - "
     "nothing is saved, matched or posted."
 )
 
 _rcpt_file = _rcpt_st.file_uploader(
-    "Receipt (photo or PDF)",
+    "Receipts (photos or PDFs - you can add several at once)",
     type=["png", "jpg", "jpeg", "pdf"],
     key="rcpt_file",
+    accept_multiple_files=True,
 )
 
-if _rcpt_file is not None:
-    _rcpt_id = _rcpt_file.name + ":" + str(_rcpt_file.size)
-    if _rcpt_st.button("Read this receipt", key="rcpt_read"):
-        _rcpt_frame, _rcpt_error = _rcpt_extract(_rcpt_file)
+if _rcpt_file:
+    _rcpt_files = list(_rcpt_file)
+    _rcpt_id = "|".join(
+        _f.name + ":" + str(_f.size) for _f in _rcpt_files)
+    if _rcpt_st.button("Read these receipts", key="rcpt_read"):
+        _rcpt_frames = []
+        _rcpt_errors = []
+        for _f in _rcpt_files:
+            _one_frame, _one_error = _rcpt_extract(_f)
+            if _one_error:
+                _rcpt_errors.append(
+                    str(_f.name) + ": " + str(_one_error))
+            elif _one_frame is not None and len(_one_frame) > 0:
+                _rcpt_frames.append(_one_frame)
+            else:
+                _rcpt_errors.append(
+                    str(_f.name) + ": nothing could be read")
+        if _rcpt_frames:
+            _rcpt_frame = _rcpt_pd.concat(
+                _rcpt_frames, ignore_index=True)
+            _rcpt_error = None
+        else:
+            _rcpt_frame = None
+            _rcpt_error = (
+                _rcpt_errors[0] if _rcpt_errors
+                else "nothing could be read")
         _rcpt_st.session_state["rcpt_result"] = {
-            "id": _rcpt_id, "frame": _rcpt_frame, "error": _rcpt_error,
+            "id": _rcpt_id, "frame": _rcpt_frame,
+            "error": _rcpt_error, "errors": _rcpt_errors,
         }
     _rcpt_r = _rcpt_st.session_state.get("rcpt_result") or {}
     if _rcpt_r.get("id") == _rcpt_id:
@@ -738,12 +764,25 @@ if _rcpt_file is not None:
             _rcpt_f = _rcpt_r["frame"]
             _rcpt_st.subheader(
                 "Review - check every field against the receipt")
+            _rcpt_unsure_n = 0
             if len(_rcpt_f) > 0 and \
-                    str(_rcpt_f.iloc[0]["confidence"]) == "unsure":
+                    "confidence" in _rcpt_f.columns:
+                _rcpt_unsure_n = int((
+                    _rcpt_f["confidence"].astype(str) == "unsure"
+                ).sum())
+            if _rcpt_unsure_n > 0:
                 _rcpt_st.warning(
-                    "The reader was UNSURE about this receipt - "
-                    "check every field against the paper receipt "
-                    "first."
+                    "The reader was UNSURE about "
+                    + str(_rcpt_unsure_n)
+                    + " of these receipts - check every field "
+                    "against the paper receipts first."
+                )
+            _rcpt_errs = _rcpt_r.get("errors") or []
+            if _rcpt_errs:
+                _rcpt_st.warning(
+                    "Could not read " + str(len(_rcpt_errs))
+                    + " file(s): " + "; ".join(
+                        str(_e) for _e in _rcpt_errs)
                 )
             _rcpt_st.data_editor(
                 _rcpt_f,
@@ -752,9 +791,10 @@ if _rcpt_file is not None:
                 disabled=["confidence"],
             )
             _rcpt_st.caption(
-                "Checked the row? That checked row is the draft. "
-                "Pairing it with its bank line comes in the next "
-                "step - nothing is posted from here."
+                "Checked the rows? Those checked rows are the "
+                "drafts. Pairing each receipt with its bank line "
+                "comes in the next step - nothing is posted from "
+                "here."
             )
 
 
@@ -779,15 +819,11 @@ _pair_r = _pair_st.session_state.get("rcpt_result") or {}
 _pair_frame = _pair_r.get("frame")
 if _pair_frame is not None and len(_pair_frame) > 0 \
         and not _pair_r.get("error"):
-    _pair_row = _pair_frame.iloc[0]
-    _pair_st.subheader("Pair this receipt with its bank line")
+    _pair_st.subheader("Pair your receipts with their bank lines")
     _pair_st.caption(
-        "Receipt: " + str(_pair_row["vendor"]) + " - "
-        + str(_pair_row["date"]) + " - $"
-        + f"{float(_pair_row['total']):,.2f}"
-        + ". The suggestions below are drafts - check the reason "
-        "on each one, pick the bank line this receipt belongs to, "
-        "and confirm. Nothing is paired until you do."
+        "The suggestions below are drafts - check the reason on "
+        "each one, pick the bank line each receipt belongs to, "
+        "and confirm it. Nothing is paired until you do."
     )
     _pair_bank = None
     _pair_stmt = _pair_st.session_state.get("stmt_result") or {}
@@ -806,24 +842,33 @@ if _pair_frame is not None and len(_pair_frame) > 0 \
             "your bank file."
         )
     if _pair_bank is not None:
-        _pair_cands = _pair_find(_pair_row, _pair_bank)
-        if len(_pair_cands) == 0:
-            _pair_st.info(
-                "No likely bank lines found for this receipt. The "
-                "payment may not have reached the bank yet, or it "
-                "may be inside a combined bank line - it can be "
-                "paired later when the line appears."
+        _pair_n = len(_pair_frame)
+        for _pair_i in range(_pair_n):
+            _pair_row = _pair_frame.iloc[_pair_i]
+            _pair_st.markdown(
+                "**Receipt " + str(_pair_i + 1) + " of "
+                + str(_pair_n) + ": " + str(_pair_row["vendor"])
+                + " - " + str(_pair_row["date"]) + " - $"
+                + f"{float(_pair_row['total']):,.2f}" + "**"
             )
-        else:
+            _pair_cands = _pair_find(_pair_row, _pair_bank)
+            if len(_pair_cands) == 0:
+                _pair_st.info(
+                    "No likely bank lines found for this receipt. "
+                    "The payment may not have reached the bank "
+                    "yet, or it may be inside a combined bank "
+                    "line - it can be paired later when the line "
+                    "appears."
+                )
+                continue
             _pair_st.dataframe(
                 _pair_cands[["date", "description", "amount",
                              "label", "reason"]],
                 hide_index=True,
             )
 
-            def _pair_label(_pos):
-                _c = _pair_cands[
-                    _pair_cands["bank_row"] == _pos].iloc[0]
+            def _pair_label(_pos, _cands=_pair_cands):
+                _c = _cands[_cands["bank_row"] == _pos].iloc[0]
                 return (
                     str(_c["label"]) + " - " + str(_c["date"])
                     + " " + str(_c["description"]) + " $"
@@ -835,10 +880,11 @@ if _pair_frame is not None and len(_pair_frame) > 0 \
                 "Which bank line is this receipt for?",
                 _pair_cands["bank_row"].tolist(),
                 format_func=_pair_label,
-                key="pair_pick",
+                key=f"pair_pick_{_pair_i}",
             )
-            if _pair_st.button("Confirm pairing",
-                               key="pair_confirm"):
+            if _pair_st.button(
+                    "Confirm pairing",
+                    key=f"pair_confirm_{_pair_i}"):
                 _pair_bank_line = _pair_bank.reset_index(
                     drop=True).iloc[int(_pair_pick)]
                 _pair_record = {
