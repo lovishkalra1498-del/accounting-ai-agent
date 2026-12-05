@@ -758,6 +758,123 @@ if _rcpt_file is not None:
             )
 
 
+# --- Receipt pairing (v2.0 step 2: receipt -> bank line) ---
+# Once a receipt has been read and reviewed above, suggest the
+# bank lines it most likely belongs to (src/receipt_match.py
+# scores amount, date and vendor name) and let the accountant
+# pick one and confirm. AI drafts, the accountant decides: a
+# pairing is recorded only when "Confirm pairing" is pressed,
+# and nothing is posted anywhere. Bank lines come from the
+# statement imported in the "Import a bank statement" section
+# in session_state["stmt_result"] - that top section is the
+# only place a bank file is uploaded, so nobody has to wonder
+# which upload box to use.
+import pandas as _pair_pd
+import streamlit as _pair_st
+
+from src.receipt_match import find_matches as _pair_find
+
+
+_pair_r = _pair_st.session_state.get("rcpt_result") or {}
+_pair_frame = _pair_r.get("frame")
+if _pair_frame is not None and len(_pair_frame) > 0 \
+        and not _pair_r.get("error"):
+    _pair_row = _pair_frame.iloc[0]
+    _pair_st.subheader("Pair this receipt with its bank line")
+    _pair_st.caption(
+        "Receipt: " + str(_pair_row["vendor"]) + " - "
+        + str(_pair_row["date"]) + " - $"
+        + f"{float(_pair_row['total']):,.2f}"
+        + ". The suggestions below are drafts - check the reason "
+        "on each one, pick the bank line this receipt belongs to, "
+        "and confirm. Nothing is paired until you do."
+    )
+    _pair_bank = None
+    _pair_stmt = _pair_st.session_state.get("stmt_result") or {}
+    _pair_stmt_frame = _pair_stmt.get("frame")
+    if _pair_stmt_frame is not None and len(_pair_stmt_frame) > 0:
+        _pair_bank = _pair_stmt_frame
+        _pair_st.caption(
+            "Using the bank lines from the statement you imported "
+            "in the section above."
+        )
+    else:
+        _pair_st.info(
+            "First import your bank statement in the 'Import a "
+            "bank statement' section above \u2014 pairing uses those "
+            "bank lines, so there is only one place to upload "
+            "your bank file."
+        )
+    if _pair_bank is not None:
+        _pair_cands = _pair_find(_pair_row, _pair_bank)
+        if len(_pair_cands) == 0:
+            _pair_st.info(
+                "No likely bank lines found for this receipt. The "
+                "payment may not have reached the bank yet, or it "
+                "may be inside a combined bank line - it can be "
+                "paired later when the line appears."
+            )
+        else:
+            _pair_st.dataframe(
+                _pair_cands[["date", "description", "amount",
+                             "label", "reason"]],
+                hide_index=True,
+            )
+
+            def _pair_label(_pos):
+                _c = _pair_cands[
+                    _pair_cands["bank_row"] == _pos].iloc[0]
+                return (
+                    str(_c["label"]) + " - " + str(_c["date"])
+                    + " " + str(_c["description"]) + " $"
+                    + f"{float(_c['amount']):,.2f}"
+                    + " (" + str(_c["reason"]) + ")"
+                )
+
+            _pair_pick = _pair_st.radio(
+                "Which bank line is this receipt for?",
+                _pair_cands["bank_row"].tolist(),
+                format_func=_pair_label,
+                key="pair_pick",
+            )
+            if _pair_st.button("Confirm pairing",
+                               key="pair_confirm"):
+                _pair_bank_line = _pair_bank.reset_index(
+                    drop=True).iloc[int(_pair_pick)]
+                _pair_record = {
+                    "vendor": str(_pair_row["vendor"]),
+                    "receipt_date": str(_pair_row["date"]),
+                    "receipt_total": float(_pair_row["total"]),
+                    "receipt_tax": float(_pair_row["tax"]),
+                    "bank_date": str(_pair_bank_line["date"]),
+                    "bank_description": str(
+                        _pair_bank_line["description"]),
+                    "bank_amount": float(_pair_bank_line["amount"]),
+                    "status": "Paired",
+                }
+                _pair_st.session_state.setdefault(
+                    "rcpt_pairings", []).append(_pair_record)
+                _pair_st.success(
+                    "Paired: " + _pair_record["vendor"] + " $"
+                    + f"{_pair_record['receipt_total']:,.2f}"
+                    + " -> " + _pair_record["bank_date"] + " "
+                    + _pair_record["bank_description"] + " $"
+                    + f"{_pair_record['bank_amount']:,.2f}"
+                    + ". Recorded below - nothing has been posted."
+                )
+    _pair_done = _pair_st.session_state.get("rcpt_pairings") or []
+    if _pair_done:
+        _pair_done_f = _pair_pd.DataFrame(_pair_done)
+        _pair_st.subheader("Pairings you have confirmed")
+        _pair_st.dataframe(_pair_done_f, hide_index=True)
+        _pair_st.download_button(
+            "Download pairings as CSV",
+            data=_pair_done_f.to_csv(index=False).encode("utf-8"),
+            file_name="receipt_pairings.csv",
+            key="pair_download",
+        )
+
+
 # --- Floating assistant panel (v1.6 step 1: text chat) ---
 # A round button fixed at the bottom-right opens a chat panel
 # docked on the right side: header on top, chat in the middle,
