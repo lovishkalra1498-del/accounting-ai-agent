@@ -11,6 +11,7 @@ import streamlit as st
 from src.clean import load_bank, load_gl
 from src.match import match_exact
 from src.recurring import make_journals
+import src.recurring as _recurring
 from src.smart_match import smart_match
 from src.reconcile import tie_out, aging
 
@@ -160,7 +161,22 @@ if st.button("Run"):
         bank = load_bank("data/bank.csv")
         gl = load_gl("data/gl_cash.csv")
         matched, unmatched = match_exact(bank, gl)
-        journals = make_journals()
+        try:
+            journals = make_journals()
+        except Exception as _journals_err:
+            journals = pd.DataFrame()
+            st.error(
+                "Sorry, the recurring journals could not be created ("
+                + str(_journals_err)[:200]
+                + "). The rest of your close pack is unaffected - "
+                "check your Recurring tasks file and run again.")
+        if _recurring.LAST_SKIPPED:
+            st.warning(
+                "\u26a0\ufe0f " + str(len(_recurring.LAST_SKIPPED))
+                + " recurring task row(s) were skipped because they "
+                "are missing a debit or credit account (or the amount "
+                "could not be read). Check your Recurring tasks file "
+                "- those journals were not created.")
         smart_matched, unmatched_bank, unmatched_gl = smart_match(bank, gl)
         proof = tie_out(bank, gl, unmatched_bank, unmatched_gl)
         statement_date = max(bank["date"].max(), gl["date"].max())
