@@ -1057,6 +1057,176 @@ if _inv_file:
             )
 
 
+# --- Invoice pairing (v2.5 step 2: invoice -> bank line) ---
+# Once an invoice has been read and reviewed above, suggest
+# the bank lines it was most likely paid from
+# (src/invoice_match.py scores amount, invoice number,
+# vendor name and how soon after the invoice date the money
+# left) and let the accountant pick one and confirm. AI
+# drafts, the accountant decides: a pairing is recorded only
+# when "Confirm pairing" is pressed, and nothing is posted
+# anywhere. Bank lines come from the statement imported in
+# the "Import a bank statement" section in
+# session_state["stmt_result"] - that top section is the
+# only place a bank file is uploaded, so nobody has to
+# wonder which upload box to use (same rule as receipt
+# pairing).
+import pandas as _invpair_pd
+import streamlit as _invpair_st
+
+from src.invoice_match import find_matches as _invpair_find
+
+
+_invpair_r = _invpair_st.session_state.get("inv_result") or {}
+_invpair_frame = _invpair_r.get("frame")
+if _invpair_frame is not None and len(_invpair_frame) > 0 \
+        and not _invpair_r.get("error"):
+    _invpair_st.subheader("Pair your invoices with their bank lines")
+    _invpair_st.caption(
+        "The suggestions below are drafts - check the reason "
+        "on each one, pick the bank line each invoice was "
+        "paid from, and confirm it. Nothing is paired until "
+        "you do."
+    )
+    _invpair_bank = None
+    _invpair_stmt = _invpair_st.session_state.get("stmt_result") or {}
+    _invpair_stmt_frame = _invpair_stmt.get("frame")
+    if _invpair_stmt_frame is not None and len(_invpair_stmt_frame) > 0:
+        _invpair_bank = _invpair_stmt_frame
+        _invpair_st.caption(
+            "Using the bank lines from the statement you "
+            "imported in the section above."
+        )
+    else:
+        _invpair_st.info(
+            "First import your bank statement in the 'Import a "
+            "bank statement' section above \u2014 pairing uses "
+            "those bank lines, so there is only one place to "
+            "upload your bank file."
+        )
+    if _invpair_bank is not None:
+        _invpair_n = len(_invpair_frame)
+        _invpair_existing = (
+            _invpair_st.session_state.get("inv_pairings") or [])
+        _invpair_done_keys = set()
+        for _invpair_rec in _invpair_existing:
+            try:
+                _invpair_done_keys.add((
+                    str(_invpair_rec.get("vendor")),
+                    str(_invpair_rec.get("invoice_no")),
+                    float(_invpair_rec.get("invoice_total")),
+                ))
+            except (TypeError, ValueError):
+                continue
+        _invpair_first_open = None
+        for _invpair_j in range(_invpair_n):
+            _invpair_key_j = (
+                str(_invpair_frame.iloc[_invpair_j]["vendor"]),
+                str(_invpair_frame.iloc[_invpair_j]["invoice_no"]),
+                float(_invpair_frame.iloc[_invpair_j]["total"]),
+            )
+            if _invpair_key_j not in _invpair_done_keys:
+                _invpair_first_open = _invpair_j
+                break
+        for _invpair_i in range(_invpair_n):
+            _invpair_row = _invpair_frame.iloc[_invpair_i]
+            _invpair_key = (
+                str(_invpair_row["vendor"]),
+                str(_invpair_row["invoice_no"]),
+                float(_invpair_row["total"]),
+            )
+            _invpair_title = (
+                "Invoice " + str(_invpair_i + 1) + " of "
+                + str(_invpair_n) + ": "
+                + str(_invpair_row["vendor"])
+                + " - " + str(_invpair_row["invoice_no"])
+                + " - " + str(_invpair_row["date"]) + " - $"
+                + f"{float(_invpair_row['total']):,.2f}"
+                + (" - Paired \u2713"
+                   if _invpair_key in _invpair_done_keys
+                   else " - Not paired yet")
+            )
+            _invpair_exp = _invpair_st.expander(
+                _invpair_title,
+                expanded=(_invpair_i == _invpair_first_open),
+            )
+            with _invpair_exp:
+                _invpair_cands = _invpair_find(
+                    _invpair_row, _invpair_bank)
+                if len(_invpair_cands) == 0:
+                    _invpair_st.info(
+                        "No likely bank lines found for this "
+                        "invoice. It may not have been paid "
+                        "yet, or the payment may be inside a "
+                        "combined bank line - it can be paired "
+                        "later when the line appears."
+                    )
+                    continue
+
+                def _invpair_label(_pos, _cands=_invpair_cands):
+                    _c = _cands[
+                        _cands["bank_row"] == _pos].iloc[0]
+                    return (
+                        str(_c["label"]) + " - "
+                        + str(_c["bank_date"])
+                        + " " + str(_c["bank_description"]) + " $"
+                        + f"{float(_c['bank_amount']):,.2f}"
+                        + " (" + str(_c["reason"]) + ")"
+                    )
+
+                _invpair_pick = _invpair_st.radio(
+                    "Which bank line paid this invoice?",
+                    _invpair_cands["bank_row"].tolist(),
+                    format_func=_invpair_label,
+                    key=f"inv_pair_pick_{_invpair_i}",
+                )
+                if _invpair_st.button(
+                        "Confirm pairing",
+                        key=f"inv_pair_confirm_{_invpair_i}"):
+                    _invpair_bank_line = _invpair_bank.reset_index(
+                        drop=True).iloc[int(_invpair_pick)]
+                    _invpair_record = {
+                        "vendor": str(_invpair_row["vendor"]),
+                        "invoice_no": str(_invpair_row["invoice_no"]),
+                        "invoice_date": str(_invpair_row["date"]),
+                        "invoice_total": float(_invpair_row["total"]),
+                        "invoice_tax": float(_invpair_row["tax"]),
+                        "bank_date": str(
+                            _invpair_bank_line["date"]),
+                        "bank_description": str(
+                            _invpair_bank_line["description"]),
+                        "bank_amount": float(
+                            _invpair_bank_line["amount"]),
+                        "status": "Paired",
+                    }
+                    _invpair_st.session_state.setdefault(
+                        "inv_pairings", []).append(_invpair_record)
+                    _invpair_st.success(
+                        "Paired: " + _invpair_record["vendor"]
+                        + " " + _invpair_record["invoice_no"] + " $"
+                        + f"{_invpair_record['invoice_total']:,.2f}"
+                        + " -> " + _invpair_record["bank_date"]
+                        + " " + _invpair_record["bank_description"]
+                        + " $"
+                        + f"{_invpair_record['bank_amount']:,.2f}"
+                        + ". Recorded below - nothing has been "
+                        "posted."
+                    )
+    _invpair_done = (
+        _invpair_st.session_state.get("inv_pairings") or [])
+    if _invpair_done:
+        _invpair_done_f = _invpair_pd.DataFrame(_invpair_done)
+        _invpair_st.subheader("Pairings you have confirmed")
+        _invpair_st.dataframe(_invpair_done_f, hide_index=True)
+        _invpair_st.download_button(
+            "Download pairings as CSV",
+            data=_invpair_done_f.to_csv(
+                index=False).encode("utf-8"),
+            file_name="invoice_pairings.csv",
+            key="inv_pair_download",
+        )
+
+
 # --- Floating assistant panel (v1.6 step 1: text chat) ---
 # A round button fixed at the bottom-right opens a chat panel
 # docked on the right side: header on top, chat in the middle,
