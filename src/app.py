@@ -954,6 +954,109 @@ if _pair_frame is not None and len(_pair_frame) > 0 \
         )
 
 
+# --- Invoice reader (v2.4 step 1: read + review) ---
+# Upload photos or PDFs of supplier invoices (several at
+# once): Claude vision reads the vendor, invoice number,
+# date, due date, total, tax and a short description of each
+# one into a multi-row review table. The accountant checks
+# and corrects every field before anything is done with it -
+# AI drafts, the accountant decides. Matching an invoice to
+# a payment or a bank line is a LATER step; nothing is
+# matched, posted or saved here.
+import pandas as _inv_pd
+import streamlit as _inv_st
+
+from src.invoice_import import extract_invoice as _inv_extract
+
+_inv_st.divider()
+_inv_st.header("Invoice reader")
+_inv_st.caption(
+    "Upload photos or PDFs of your supplier invoices - you "
+    "can add several at once - and the tool reads out the "
+    "vendor, invoice number, date, due date, total and tax "
+    "for each one. Check every field in the review table "
+    "below and fix anything the reader got wrong - nothing "
+    "is saved, matched or posted."
+)
+
+_inv_file = _inv_st.file_uploader(
+    "Invoices (photos or PDFs - you can add several at once)",
+    type=["png", "jpg", "jpeg", "pdf"],
+    key="inv_file",
+    accept_multiple_files=True,
+)
+
+if _inv_file:
+    _inv_files = list(_inv_file)
+    _inv_id = "|".join(
+        _f.name + ":" + str(_f.size) for _f in _inv_files)
+    if _inv_st.button("Read these invoices", key="inv_read"):
+        _inv_frames = []
+        _inv_errors = []
+        for _f in _inv_files:
+            _one_frame, _one_error = _inv_extract(_f)
+            if _one_error:
+                _inv_errors.append(
+                    str(_f.name) + ": " + str(_one_error))
+            elif _one_frame is not None and len(_one_frame) > 0:
+                _inv_frames.append(_one_frame)
+            else:
+                _inv_errors.append(
+                    str(_f.name) + ": nothing could be read")
+        if _inv_frames:
+            _inv_frame = _inv_pd.concat(
+                _inv_frames, ignore_index=True)
+            _inv_error = None
+        else:
+            _inv_frame = None
+            _inv_error = (
+                _inv_errors[0] if _inv_errors
+                else "nothing could be read")
+        _inv_st.session_state["inv_result"] = {
+            "id": _inv_id, "frame": _inv_frame,
+            "error": _inv_error, "errors": _inv_errors,
+        }
+    _inv_r = _inv_st.session_state.get("inv_result") or {}
+    if _inv_r.get("id") == _inv_id:
+        if _inv_r.get("error"):
+            _inv_st.error(
+                "Could not read this invoice: " + str(_inv_r["error"]))
+        elif _inv_r.get("frame") is not None:
+            _inv_f = _inv_r["frame"]
+            _inv_st.subheader(
+                "Review - check every field against the invoice")
+            _inv_unsure_n = 0
+            if len(_inv_f) > 0 and \
+                    "confidence" in _inv_f.columns:
+                _inv_unsure_n = int((
+                    _inv_f["confidence"].astype(str) == "unsure"
+                ).sum())
+            if _inv_unsure_n > 0:
+                _inv_st.warning(
+                    "The reader was UNSURE about "
+                    + str(_inv_unsure_n)
+                    + " of these invoices - check every field "
+                    "against the paper invoices first."
+                )
+            _inv_errs = _inv_r.get("errors") or []
+            if _inv_errs:
+                _inv_st.warning(
+                    "Could not read " + str(len(_inv_errs))
+                    + " file(s): " + "; ".join(
+                        str(_e) for _e in _inv_errs)
+                )
+            _inv_st.data_editor(
+                _inv_f,
+                key="inv_editor",
+                num_rows="fixed",
+                disabled=["confidence"],
+            )
+            _inv_st.caption(
+                "AI drafts - you review and decide; nothing "
+                "is saved, matched or posted."
+            )
+
+
 # --- Floating assistant panel (v1.6 step 1: text chat) ---
 # A round button fixed at the bottom-right opens a chat panel
 # docked on the right side: header on top, chat in the middle,
