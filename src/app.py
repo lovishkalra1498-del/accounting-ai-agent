@@ -17,18 +17,10 @@ from src.reconcile import tie_out, aging
 
 st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="centered")
 
-st.markdown(
-    """
-    <div style="background: linear-gradient(135deg, #14665a, #0d4d44); padding: 28px 32px; border-radius: 12px; margin-bottom: 20px;">
-        <div style="color: #ffffff; font-size: 2.3rem; font-weight: 700; line-height: 1.2;">Accounting AI Agent</div>
-        <div style="color: #cfe8e2; font-size: 1.05rem; margin-top: 8px;">Bank reconciliation &amp; month-end close, without the headache.<br/>AI drafts - you review and decide.</div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-st.write("Upload your bank file and GL cash file, then click Run. "
-         "The agent matches the lines, proves the tie-out, and drafts your recurring journals. "
-         "All journals are drafts - the accountant reviews and approves.")
+# --- v3.2: the old hero banner is gone - the
+# mockup top banner below the sidebar nav is
+# the only header now. ---
+
 
 # --- Flexible upload for the three boxes below: CSV as before, or a
 # PDF / photo, read into the same table and shown as a preview. ---
@@ -122,1772 +114,2222 @@ def _top_preview(uploaded, kind, label):
         st.dataframe(frame)
 
 
-bank_file = st.file_uploader("1. Bank file (bank.csv, PDF or photo)",
-                             type=["csv", "pdf", "png", "jpg", "jpeg"])
-_top_preview(bank_file, "bank", "bank file")
-gl_file = st.file_uploader("2. GL cash file (gl_cash.csv, PDF or photo)",
-                           type=["csv", "pdf", "png", "jpg", "jpeg"])
-_top_preview(gl_file, "gl", "GL file")
-recurring_file = st.file_uploader(
-    "3. Recurring tasks file (recurring.csv, PDF or photo) - optional",
-    type=["csv", "pdf", "png", "jpg", "jpeg"])
-_top_preview(recurring_file, "recurring", "recurring tasks file")
+# --- v3.1 sidebar layout: one feature page at a time ---
+# --- v3.2 mockup polish: the sidebar carries a brand
+# mark, an icon glyph for each page, Help & Support /
+# Feedback rows (both route to the Settings page) and
+# the user chip. ---
+# --- v3.3 nav buttons: the v3.1 radio nav (whose CSS
+# circles and :has mint pill never rendered on
+# Lovish's Mac) is replaced by ten real buttons. The
+# current page lives in session_state["_page"], is
+# set only through the _nav_go on_click callback, and
+# is read back into _page right after the sidebar -
+# so every routing comparison below is unchanged
+# from v3.1. The current page's button renders as
+# type="primary" and is styled as the mockup's
+# pale-mint pill by the v3.3 CSS at the end of this
+# file; the other nine render as type="secondary"
+# menu rows. ---
+_NAV_PAGES = [
+    ("⌂ Dashboard", "Dashboard"),
+    ("▦ Month-End Close", "Month-End Close"),
+    ("⚖ Bank Reconciliation", "Bank Reconciliation"),
+    ("▤ Receipt Reader", "Receipt Reader"),
+    ("▥ Invoice Reader", "Invoice Reader"),
+    ("↩ Accounts Payable", "Accounts Payable"),
+    ("↪ Accounts Receivable", "Accounts Receivable"),
+    ("$ Payroll", "Payroll"),
+    ("↗ Reports", "Reports"),
+    ("⚙ Settings", "Settings"),
+]
+_NAV_KEYS = {
+    "Dashboard": "nav_btn_dashboard",
+    "Month-End Close": "nav_btn_close",
+    "Bank Reconciliation": "nav_btn_bank",
+    "Receipt Reader": "nav_btn_receipts",
+    "Invoice Reader": "nav_btn_invoices",
+    "Accounts Payable": "nav_btn_ap",
+    "Accounts Receivable": "nav_btn_ar",
+    "Payroll": "nav_btn_payroll",
+    "Reports": "nav_btn_reports",
+    "Settings": "nav_btn_settings",
+}
 
-if st.button("Run"):
-    if bank_file is None or gl_file is None:
-        st.warning("Please upload at least the bank file and the GL file.")
+
+def _nav_go(page):
+    st.session_state["_page"] = page
+
+
+def _nav_go_settings():
+    st.session_state["_page"] = "Settings"
+
+
+if "_page" not in st.session_state:
+    st.session_state["_page"] = "Dashboard"
+
+
+with st.sidebar:
+    st.markdown(
+        """
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div style="background: #cfe8e2; border-radius: 10px;
+              width: 40px; height: 40px; flex: 0 0 40px;
+              display: flex; align-items: center;
+              justify-content: center;">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+              <path d="M12 3 L22 8 L12 13 L2 8 Z" fill="#0d4d44"/>
+              <path d="M3.5 11.8 L12 16 L20.5 11.8" stroke="#0d4d44"
+                  stroke-width="2" fill="none"/>
+              <path d="M3.5 15.8 L12 20 L20.5 15.8" stroke="#0d4d44"
+                  stroke-width="2" fill="none"/>
+            </svg>
+          </div>
+          <div style="color: #ffffff; font-weight: 700;
+              font-size: 1.05rem; line-height: 1.15;">
+            Accounting<br/>AI Agent</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.caption("AI drafts — you review and decide.")
+    for _nav_label, _nav_dest in _NAV_PAGES:
+        st.button(
+            _nav_label,
+            key=_NAV_KEYS[_nav_dest],
+            type=("primary"
+                  if st.session_state["_page"] == _nav_dest
+                  else "secondary"),
+            on_click=_nav_go, args=(_nav_dest,),
+            width="stretch",
+        )
+    st.divider()
+    st.caption(
+        "Tip: import your bank statement on the Bank "
+        "Reconciliation page first — the Receipt and "
+        "Invoice readers pair against those bank lines.")
+    st.button("ⓘ Help & Support", key="nav_help",
+              on_click=_nav_go_settings)
+    st.button("✎ Feedback", key="nav_feedback",
+              on_click=_nav_go_settings)
+    st.markdown(
+        """
+        <div style="display: flex; align-items: center; gap: 10px;
+            margin-top: 14px; padding-top: 12px;
+            border-top: 1px solid rgba(255, 255, 255, 0.25);">
+          <div style="background: #9fd8c9; color: #0b3d34;
+              border-radius: 999px; width: 38px; height: 38px;
+              flex: 0 0 38px; display: flex; align-items: center;
+              justify-content: center; font-weight: 700;">LK</div>
+          <div>
+            <div style="color: #ffffff; font-weight: 600;">
+              Lovish Kalra</div>
+            <div style="color: #bfe3d8; font-size: 0.8rem;">
+              Accountant</div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+_page = st.session_state["_page"]
+
+# --- v3.2 mockup top banner: a teal-to-mint gradient
+# band on every page - the current page's name in big
+# white type, the close-flow stepper as numbered
+# circles joined by a line (step 2 filled, as in the
+# approved mockup; the strip stays a map, not a status
+# board), and decorative bell / help icons beside the
+# LK avatar chip. The icons are visual only. ---
+st.markdown(
+    """
+    <div class="mk-banner">
+      <div class="mk-banner-title">""" + _page + """</div>
+      <div class="mk-stepper">
+        <span class="mk-step"><span class="mk-circle">1</span>Import</span>
+        <span class="mk-line"></span>
+        <span class="mk-step mk-active"><span class="mk-circle mk-on">2</span>Match</span>
+        <span class="mk-line"></span>
+        <span class="mk-step"><span class="mk-circle">3</span>Review</span>
+        <span class="mk-line"></span>
+        <span class="mk-step"><span class="mk-circle">4</span>Approve</span>
+        <span class="mk-line"></span>
+        <span class="mk-step"><span class="mk-circle">5</span>Report</span>
+      </div>
+      <div class="mk-banner-icons">
+        <span class="mk-icon"><svg width="16" height="16" viewBox="0 0 24 24"
+            fill="none" stroke="#ffffff" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
+          <path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg></span>
+        <span class="mk-icon" style="font-weight: 700;">?</span>
+        <span class="mk-avatar">LK</span>
+      </div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+if _page == "Dashboard":
+    st.write(
+        "Welcome. Pick a tool in the sidebar on the left \u2014 "
+        "one page at a time, so nothing is buried in a long "
+        "scroll. AI drafts \u2014 you review and decide.")
+    st.caption(
+        "The banner's strip is a map of the close, not a "
+        "status board — each step happens inside its tool.")
+    _mk_stmt = (st.session_state.get("stmt_result")
+                or {}).get("frame")
+    _mk_stmt_n = len(_mk_stmt) if _mk_stmt is not None else 0
+    _mk_rcpt = (st.session_state.get("rcpt_result")
+                or {}).get("frame")
+    _mk_rcpt_n = len(_mk_rcpt) if _mk_rcpt is not None else 0
+    _mk_inv = (st.session_state.get("inv_result")
+               or {}).get("frame")
+    _mk_inv_n = len(_mk_inv) if _mk_inv is not None else 0
+    _mk_pay_n = None
+    _mk_led = st.session_state.get("pay_ledger")
+    if _mk_led is not None:
+        try:
+            _mk_pay_n = len(_mk_led)
+        except Exception:
+            _mk_pay_n = None
+    if _mk_pay_n is None and os.path.exists(
+            "data/payroll_ledger.csv"):
+        try:
+            with open("data/payroll_ledger.csv",
+                      encoding="utf-8") as _mk_f:
+                _mk_pay_n = max(
+                    0, sum(1 for _mk_line in _mk_f
+                           if _mk_line.strip()) - 1)
+        except Exception:
+            _mk_pay_n = None
+
+    def _mk_metric(icon, label, value, cap):
+        return (
+            '<div class="mk-metric">'
+            '<div class="mk-metric-icon">' + icon + "</div>"
+            '<div class="mk-metric-label">' + label + "</div>"
+            '<div class="mk-metric-value">' + value + "</div>"
+            '<div class="mk-metric-cap">' + cap + "</div></div>")
+
+    st.markdown(
+        '<div class="mk-metrics">'
+        + _mk_metric(
+            "▤", "Bank statement",
+            (str(_mk_stmt_n) + " lines") if _mk_stmt_n else "—",
+            "Imported this session" if _mk_stmt_n
+            else "Nothing yet this session")
+        + _mk_metric(
+            "✓", "Receipts read",
+            str(_mk_rcpt_n) if _mk_rcpt_n else "—",
+            "Read this session" if _mk_rcpt_n
+            else "Nothing yet this session")
+        + _mk_metric(
+            "▥", "Invoices read",
+            str(_mk_inv_n) if _mk_inv_n else "—",
+            "Read this session" if _mk_inv_n
+            else "Nothing yet this session")
+        + _mk_metric(
+            "$", "Paychecks saved",
+            str(_mk_pay_n) if _mk_pay_n is not None else "—",
+            "Saved to the payroll ledger"
+            if _mk_pay_n is not None
+            else "Nothing yet this session")
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    # --- v3.4 clickable tool rows: every row of the
+    # "Your tools" card is now a real full-width
+    # button. The eight tool rows route through the
+    # same _nav_go on_click callback as the sidebar
+    # nav (the combined AP/AR row opens Accounts
+    # Payable, which pre-selects the AP side;
+    # Accounts Receivable is one sidebar click away).
+    # The AI Assistant row does not navigate - it
+    # opens the floating chat panel by setting the
+    # panel_open flag the panel block at the end of
+    # this file reads. The rows live in a keyed
+    # container the v3.4 CSS at the end of this file
+    # styles as the v3.2 white card; each button's
+    # label carries the row's glyph, its bold name
+    # and the exact v3.1 description text, so the
+    # card reads exactly as before - only now it
+    # clicks. ---
+    def _open_assistant():
+        st.session_state["panel_open"] = True
+
+    _TOOL_ROWS = [
+        ("▦", "Month-End Close",
+         "upload the bank file, GL cash file and recurring "
+         "tasks, run the reconciliation, and download the "
+         "Excel close pack.",
+         "Month-End Close", "tool_btn_close"),
+        ("⚖", "Bank Reconciliation",
+         "import a bank statement (photo, PDF or CSV), "
+         "review every line, and confirm it.",
+         "Bank Reconciliation", "tool_btn_bank"),
+        ("▤", "Receipt Reader",
+         "read receipts from photos or PDFs and pair each "
+         "one with its bank line.",
+         "Receipt Reader", "tool_btn_receipts"),
+        ("▥", "Invoice Reader",
+         "read supplier invoices and pair each one with "
+         "the bank line that paid it.",
+         "Invoice Reader", "tool_btn_invoices"),
+        ("⇄", "Accounts Payable / Accounts Receivable",
+         "match bills or invoices to payments and see "
+         "what is still open.",
+         "Accounts Payable", "tool_btn_apar"),
+        ("$", "Payroll",
+         "calculate a paycheck (federal, state, Social "
+         "Security and Medicare in one run), save it to "
+         "the ledger, and build the year-end W-2 draft.",
+         "Payroll", "tool_btn_payroll"),
+        ("↗", "Reports",
+         "where every download the agent produces lives.",
+         "Reports", "tool_btn_reports"),
+        ("⚙", "Settings",
+         "how the agent handles your data, and its "
+         "boundaries.",
+         "Settings", "tool_btn_settings"),
+    ]
+    with st.container(key="tools_card"):
+        st.markdown(
+            '<div class="mk-tools-title">Your tools</div>',
+            unsafe_allow_html=True)
+        for (_t_icon, _t_name, _t_desc, _t_dest,
+             _t_key) in _TOOL_ROWS:
+            st.button(
+                _t_icon + "  **" + _t_name + "**\n" + _t_desc,
+                key=_t_key,
+                on_click=_nav_go, args=(_t_dest,),
+                width="stretch",
+            )
+        st.button(
+            "💬  **AI Assistant**\n"
+            "bottom right, on every page: ask anything, by "
+            "text or voice.",
+            key="tool_btn_assistant",
+            on_click=_open_assistant,
+            width="stretch",
+        )
+    st.subheader("This session")
+    _dash_stmt = st.session_state.get("stmt_result") or {}
+    _dash_stmt_frame = _dash_stmt.get("frame")
+    if _dash_stmt_frame is not None and len(_dash_stmt_frame) > 0:
+        st.write(
+            "\u2705 Bank statement imported: "
+            + str(len(_dash_stmt_frame))
+            + " bank lines ready for pairing.")
     else:
-        _top_bad = None
-        for _top_up, _top_k in ((bank_file, "bank"), (gl_file, "gl"),
-                                (recurring_file, "recurring")):
-            if _top_up is not None:
-                _, _top_err = _top_frame(_top_up, _top_k)
-                if _top_err:
-                    _top_bad = _top_err
+        st.write(
+            "No bank statement imported yet in this session \u2014 "
+            "the Bank Reconciliation page is the place.")
+    _dash_rcpt = (st.session_state.get("rcpt_result")
+                  or {}).get("frame")
+    if _dash_rcpt is not None and len(_dash_rcpt) > 0:
+        st.write("\u2705 Receipts read this session: "
+                 + str(len(_dash_rcpt)))
+    _dash_inv = (st.session_state.get("inv_result")
+                 or {}).get("frame")
+    if _dash_inv is not None and len(_dash_inv) > 0:
+        st.write("\u2705 Invoices read this session: "
+                 + str(len(_dash_inv)))
+    if "result" in st.session_state:
+        st.write(
+            "\u2705 A month-end close run is done \u2014 its results "
+            "are on the Month-End Close page.")
+
+elif _page == "Month-End Close":
+    st.write("Upload your bank file and GL cash file, then click Run. "
+             "The agent matches the lines, proves the tie-out, and drafts your recurring journals. "
+             "All journals are drafts - the accountant reviews and approves.")
+
+    bank_file = st.file_uploader("1. Bank file (bank.csv, PDF or photo)",
+                                 type=["csv", "pdf", "png", "jpg", "jpeg"])
+    _top_preview(bank_file, "bank", "bank file")
+    gl_file = st.file_uploader("2. GL cash file (gl_cash.csv, PDF or photo)",
+                               type=["csv", "pdf", "png", "jpg", "jpeg"])
+    _top_preview(gl_file, "gl", "GL file")
+    recurring_file = st.file_uploader(
+        "3. Recurring tasks file (recurring.csv, PDF or photo) - optional",
+        type=["csv", "pdf", "png", "jpg", "jpeg"])
+    _top_preview(recurring_file, "recurring", "recurring tasks file")
+
+    if st.button("Run"):
+        if bank_file is None or gl_file is None:
+            st.warning("Please upload at least the bank file and the GL file.")
+        else:
+            _top_bad = None
+            for _top_up, _top_k in ((bank_file, "bank"), (gl_file, "gl"),
+                                    (recurring_file, "recurring")):
+                if _top_up is not None:
+                    _, _top_err = _top_frame(_top_up, _top_k)
+                    if _top_err:
+                        _top_bad = _top_err
+                        break
+            if _top_bad:
+                st.error("Sorry, I could not read one of those files. " + _top_bad)
+                st.stop()
+            try:
+                import_bank(io.BytesIO(_top_bytes(bank_file, "bank"))).to_csv("data/bank.csv", index=False)
+                import_gl(io.BytesIO(_top_bytes(gl_file, "gl"))).to_csv("data/gl_cash.csv", index=False)
+            except Exception as e:
+                st.error("Sorry, I could not read one of those files. " + str(e))
+                st.stop()
+            if recurring_file is not None:
+                with open("data/recurring.csv", "wb") as f:
+                    f.write(_top_bytes(recurring_file, "recurring"))
+
+            bank = load_bank("data/bank.csv")
+            gl = load_gl("data/gl_cash.csv")
+            matched, unmatched = match_exact(bank, gl)
+            try:
+                journals = make_journals()
+            except Exception as _journals_err:
+                journals = pd.DataFrame()
+                st.error(
+                    "Sorry, the recurring journals could not be created ("
+                    + str(_journals_err)[:200]
+                    + "). The rest of your close pack is unaffected - "
+                    "check your Recurring tasks file and run again.")
+            if _recurring.LAST_SKIPPED:
+                st.warning(
+                    "\u26a0\ufe0f " + str(len(_recurring.LAST_SKIPPED))
+                    + " recurring task row(s) were skipped because they "
+                    "are missing a debit or credit account (or the amount "
+                    "could not be read). Check your Recurring tasks file "
+                    "- those journals were not created.")
+            smart_matched, unmatched_bank, unmatched_gl = smart_match(bank, gl)
+            proof = tie_out(bank, gl, unmatched_bank, unmatched_gl)
+            statement_date = max(bank["date"].max(), gl["date"].max())
+            age = aging(unmatched_bank, unmatched_gl, statement_date)
+            why = explain_unmatched(unmatched_bank, unmatched_gl)
+            near = find_near_misses(unmatched_bank, unmatched_gl)
+            signoff = pd.DataFrame([
+                {"item": "Reconciliation run for period ending", "value": str(statement_date.date())},
+                {"item": "Bank lines", "value": len(bank)},
+                {"item": "GL lines", "value": len(gl)},
+                {"item": "Matched lines", "value": len(smart_matched)},
+                {"item": "Unmatched lines", "value": len(unmatched_bank) + len(unmatched_gl)},
+                {"item": "Unexplained difference (must be 0)", "value": float(proof["amount"].iloc[-1])},
+                {"item": "Prepared by", "value": ""},
+                {"item": "Reviewed and approved by", "value": ""},
+                {"item": "Sign-off date", "value": ""},
+            ])
+            summary = pd.DataFrame([
+                {"item": "Bank lines", "value": len(bank)},
+                {"item": "GL lines", "value": len(gl)},
+                {"item": "Matched lines", "value": len(matched)},
+                {"item": "Unmatched lines", "value": len(unmatched)},
+            ])
+
+            buffer = io.BytesIO()
+            from src.advisor import advise
+            try:
+                advisor = advise(unmatched, why)
+            except Exception as e:
+                advisor = pd.DataFrame([{'item': 'Advisor unavailable', 'suggestion': str(e)[:200], 'confidence': 'Low', 'what_to_check': 'Check the API key and credit, then run again.'}])
+            with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+                summary.to_excel(writer, sheet_name="Summary", index=False)
+                matched.to_excel(writer, sheet_name="Matched", index=False)
+                unmatched.to_excel(writer, sheet_name="Unmatched", index=False)
+                journals.to_excel(writer, sheet_name="Draft Journals", index=False)
+                proof.to_excel(writer, sheet_name="Tie-Out", index=False)
+                age.to_excel(writer, sheet_name="Aging", index=False)
+                why.to_excel(writer, sheet_name="Why Unmatched", index=False)
+                near.to_excel(writer, sheet_name="Near Misses", index=False)
+                signoff.to_excel(writer, sheet_name="Review and Sign-Off", index=False)
+                advisor.to_excel(writer, sheet_name="Advisor Suggestions", index=False)
+
+            st.session_state["result"] = {
+                "matched": matched, "unmatched": unmatched, "journals": journals,
+                "smart": smart_matched, "proof": proof, "age": age,
+            "why": why, "near": near,
+            "advisor": advisor,
+                "excel": buffer.getvalue(),
+            }
+
+    if "result" in st.session_state:
+        r = st.session_state["result"]
+        st.success("Done - here are your results.")
+        st.write("Matched lines:", len(r["matched"]))
+        st.write("Unmatched lines:", len(r["unmatched"]))
+        st.subheader("Smart matches (Exact and Likely)")
+        st.dataframe(r["smart"])
+        st.subheader("Tie-Out proof")
+        st.dataframe(r["proof"])
+        st.subheader("Unmatched lines")
+        st.dataframe(r["unmatched"])
+        st.subheader("Aging of unmatched items")
+        st.dataframe(r["age"])
+        st.subheader("Why these items are unmatched")
+        st.dataframe(r["why"])
+        if "advisor" in r:
+            st.subheader("Advisor suggestions")
+            st.dataframe(r["advisor"])
+        st.subheader("Possible near misses - check these")
+        if len(r["near"]):
+            st.dataframe(r["near"])
+        else:
+            st.write("No near misses found - no two unmatched items look like the same item with a small mistake.")
+        st.subheader("Draft journals - please review before posting")
+        st.dataframe(r["journals"])
+        st.download_button("Download the Excel close pack", data=r["excel"],
+                           file_name="close_pack.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+
+    # --- Learn recurring tasks (v1.3: approve flow) ---
+    # Upload several months of bank transactions (CSV with date,
+    # description, amount). The learner finds items that repeat
+    # month after month and suggests them as recurring tasks.
+    # The accountant ticks the ones they want, fills in the
+    # debit and credit accounts, and presses Approve - only
+    # then are items written into the recurring list
+    # (data/recurring.csv), and the next Run drafts their
+    # journals. Nothing is added or posted automatically.
+    import io as _learn_io
+
+    import pandas as _learn_pd
+    import streamlit as _learn_st
+
+    from src.learn_recurring import append_to_recurring as _learn_append
+    from src.learn_recurring import build_recurring_rows as _learn_build
+    from src.learn_recurring import learn_recurring as _learn_run
+
+    _learn_st.divider()
+    _learn_st.header("Learn recurring tasks")
+    _learn_st.caption(
+        "Upload a bank history file - CSV, PDF or a photo (date, description, amount) covering "
+        "several months. The tool finds items that repeat month after "
+        "month - rent, bank charges, subscriptions, payroll - and "
+        "suggests them as recurring tasks. You review the suggestions "
+        "and decide which ones to add; nothing is added automatically."
+    )
+
+    _learn_file = _learn_st.file_uploader(
+        "Bank history (CSV, PDF or photo)",
+        type=["csv", "pdf", "png", "jpg", "jpeg"], key="learn_file"
+    )
+
+    if _learn_file is not None:
+        _learn_id = _learn_file.name + ":" + str(_learn_file.size)
+        _learn_cached = _learn_st.session_state.get("learn_result")
+        if not _learn_cached or _learn_cached["id"] != _learn_id:
+            try:
+                _learn_bank = _learn_pd.read_csv(
+                    _learn_io.BytesIO(_top_bytes(_learn_file, "bank"))
+                )
+                _learn_found = _learn_run(_learn_bank)
+                _learn_st.session_state["learn_result"] = {
+                    "id": _learn_id,
+                    "scanned": len(_learn_bank),
+                    "frame": _learn_found,
+                    "csv": _learn_found.to_csv(index=False).encode("utf-8"),
+                }
+            except Exception as _learn_exc:
+                _learn_st.session_state["learn_result"] = {
+                    "id": _learn_id, "scanned": 0, "frame": None,
+                    "csv": None,
+                }
+                _learn_st.error(
+                    "Could not read this CSV: " + str(_learn_exc)
+                )
+        _learn_r = _learn_st.session_state.get("learn_result") or {}
+        _learn_f = _learn_r.get("frame")
+        if _learn_f is not None:
+            if len(_learn_f) == 0:
+                _learn_st.info(
+                    "No repeating items found. An item has to appear in "
+                    "at least 2 different months to count as recurring - "
+                    "try uploading more months of history."
+                )
+            else:
+                _learn_high = int(
+                    (_learn_f["confidence"] == "High").sum()
+                )
+                _learn_c1, _learn_c2, _learn_c3 = _learn_st.columns(3)
+                _learn_c1.metric("Transactions scanned",
+                                 _learn_r["scanned"])
+                _learn_c2.metric("Recurring items found", len(_learn_f))
+                _learn_c3.metric("High confidence", _learn_high)
+                _learn_st.dataframe(_learn_f)
+                _learn_st.download_button(
+                    "Download suggestions (CSV)",
+                    data=_learn_r["csv"],
+                    file_name="suggested_recurring.csv",
+                    key="learn_download",
+                )
+                _learn_st.subheader(
+                    "Approve items into your recurring list"
+                )
+                _learn_st.caption(
+                    "Tick the items you want to add, fill in the debit "
+                    "and credit accounts for each one, then press "
+                    "Approve. Approved items are written into your "
+                    "recurring list (data/recurring.csv), and the next "
+                    "Run drafts their journals into the close pack."
+                )
+                _learn_picks = []
+                for _learn_i, _learn_row in _learn_f.iterrows():
+                    _learn_amt = abs(float(_learn_row["avg_amount"]))
+                    _learn_label = (
+                        str(_learn_row["item"]) + " - "
+                        + format(_learn_amt, ",.2f") + " per month ("
+                        + str(_learn_row["confidence"]) + " confidence)"
+                    )
+                    _learn_pick = _learn_st.checkbox(
+                        _learn_label, key="learn_pick_" + str(_learn_i)
+                    )
+                    if _learn_pick:
+                        _learn_a1, _learn_a2, _learn_a3 = (
+                            _learn_st.columns(3)
+                        )
+                        _learn_amount = _learn_a1.number_input(
+                            "Monthly amount",
+                            min_value=0.0,
+                            value=float(_learn_amt),
+                            step=0.01,
+                            key="learn_amt_" + str(_learn_i),
+                        )
+                        if float(_learn_row["avg_amount"]) < 0:
+                            _learn_dr_default = ""
+                            _learn_cr_default = "Cash"
+                        else:
+                            _learn_dr_default = "Cash"
+                            _learn_cr_default = ""
+                        _learn_dr = _learn_a2.text_input(
+                            "Debit account",
+                            value=_learn_dr_default,
+                            placeholder="e.g. Rent Expense",
+                            key="learn_dr_" + str(_learn_i),
+                        )
+                        _learn_cr = _learn_a3.text_input(
+                            "Credit account",
+                            value=_learn_cr_default,
+                            placeholder="e.g. Cash",
+                            key="learn_cr_" + str(_learn_i),
+                        )
+                        _learn_picks.append({
+                            "item": str(_learn_row["item"]),
+                            "monthly_amount": _learn_amount,
+                            "account_debit": _learn_dr,
+                            "account_credit": _learn_cr,
+                        })
+                if _learn_st.button(
+                    "Approve selected items", key="learn_approve"
+                ):
+                    _learn_missing = [
+                        p["item"] for p in _learn_picks
+                        if not str(p["account_debit"]).strip()
+                        or not str(p["account_credit"]).strip()
+                    ]
+                    if not _learn_picks:
+                        _learn_st.warning(
+                            "Tick at least one item first, "
+                            "then approve."
+                        )
+                    elif _learn_missing:
+                        _learn_st.error(
+                            "These items still need a debit and a "
+                            "credit account: "
+                            + ", ".join(_learn_missing)
+                            + ". Nothing was added."
+                        )
+                    else:
+                        _learn_rows = _learn_build(_learn_picks)
+                        _learn_added, _learn_skipped = _learn_append(
+                            _learn_rows, "data/recurring.csv"
+                        )
+                        if len(_learn_added):
+                            _learn_st.success(
+                                "Added " + str(len(_learn_added))
+                                + " item(s) to your recurring list: "
+                                + ", ".join(
+                                    _learn_added["item"].astype(str)
+                                )
+                                + ". Run the reconciliation above "
+                                "and their draft journals will be in "
+                                "the close pack."
+                            )
+                        if _learn_skipped:
+                            _learn_st.info(
+                                "Already in your recurring list, so "
+                                "skipped: " + ", ".join(_learn_skipped)
+                            )
+                        if not len(_learn_added) and not _learn_skipped:
+                            _learn_st.warning("Nothing was added.")
+
+elif _page == "Bank Reconciliation":
+    # --- v1.3 step 2: One bank statement import + review (appended) ---
+    # ONE place to bring in a bank statement, however it arrives:
+    # a photo of a paper statement (Claude vision), a PDF statement, or
+    # a CSV file. Every route lands in the same review screen: the
+    # accountant checks and fixes every line, sees the built-in checks
+    # (rows the reader was unsure about, possible duplicates, totals to
+    # match against the statement), can add a note/tag per row, and
+    # presses Confirm before downloading bank.csv. AI drafts, the
+    # accountant decides - nothing is used until it is confirmed.
+    import io as _stmt_io
+
+    import pandas as _stmt_pd
+    import streamlit as _stmt_st
+
+    from src.pdf_import import extract_bank_pdf as _stmt_pdf_extract
+    from src.photo_import import extract_bank_photo as _stmt_photo_extract
+
+
+    def _stmt_read_csv(_data):
+        """Read an uploaded bank CSV into the standard table."""
+        _df = _stmt_pd.read_csv(_stmt_io.BytesIO(_data))
+        _df.columns = [str(c).strip().lower() for c in _df.columns]
+        _df = _df.rename(columns={"desc": "description", "details": "description",
+                                  "narration": "description",
+                                  "particulars": "description"})
+        if not {"date", "description", "amount"}.issubset(_df.columns):
+            raise ValueError(
+                "This CSV needs date, description and amount columns. "
+                "Other bank CSV layouts can be uploaded in the Bank file "
+                "box at the top instead.")
+        _df = _df[["date", "description", "amount"]].copy()
+        _amt = _df["amount"].astype(str).str.strip()
+        _neg = _amt.str.startswith("(") & _amt.str.endswith(")")
+        _amt = _amt.str.replace(r"[$,()]", "", regex=True)
+        _df["amount"] = _stmt_pd.to_numeric(_amt, errors="coerce")
+        _df.loc[_neg, "amount"] = -_df.loc[_neg, "amount"].abs()
+        _df["date"] = _stmt_pd.to_datetime(_df["date"], errors="coerce")
+        _df = _df.dropna(subset=["date", "amount"])
+        _df["date"] = _df["date"].dt.strftime("%Y-%m-%d")
+        _df["description"] = _df["description"].astype(str).str.strip()
+        return _df.sort_values("date").reset_index(drop=True)
+
+
+    _stmt_st.divider()
+    _stmt_st.header("Import a bank statement")
+    _stmt_st.caption(
+        "One place for every bank statement: upload a photo of a paper "
+        "statement, a PDF statement, or a CSV file. The tool reads the "
+        "transactions out of it, then you review and confirm them below "
+        "before downloading them as a CSV for the Bank file box at the top."
+    )
+
+    _stmt_file = _stmt_st.file_uploader(
+        "Bank statement (photo, PDF or CSV)",
+        type=["png", "jpg", "jpeg", "pdf", "csv"],
+        key="stmt_file",
+    )
+
+    if _stmt_file is not None:
+        _stmt_id = _stmt_file.name + ":" + str(_stmt_file.size)
+        _stmt_cached = _stmt_st.session_state.get("stmt_result")
+        if not _stmt_cached or _stmt_cached["id"] != _stmt_id:
+            try:
+                _stmt_ext = _stmt_file.name.rsplit(".", 1)[-1].lower()
+                if _stmt_ext == "pdf":
+                    _stmt_frame = _stmt_pdf_extract(_stmt_file.getvalue())
+                elif _stmt_ext == "csv":
+                    _stmt_frame = _stmt_read_csv(_stmt_file.getvalue())
+                else:
+                    _stmt_frame = _stmt_photo_extract(_stmt_file)
+                if "confidence" not in _stmt_frame.columns:
+                    _stmt_frame = _stmt_frame.copy()
+                    _stmt_frame["confidence"] = "sure"
+                _stmt_st.session_state["stmt_result"] = {
+                    "id": _stmt_id, "frame": _stmt_frame,
+                }
+            except Exception as _stmt_exc:
+                _stmt_st.session_state["stmt_result"] = {
+                    "id": _stmt_id, "frame": None,
+                }
+                _stmt_st.error("Could not read this file: " + str(_stmt_exc))
+        _stmt_r = _stmt_st.session_state.get("stmt_result") or {}
+        _stmt_f = _stmt_r.get("frame")
+        if _stmt_f is not None:
+            if len(_stmt_f) == 0:
+                _stmt_st.warning(
+                    "No transactions could be read from this file. For a "
+                    "photo, try a clearer, straight-on picture in good light."
+                )
+            else:
+                _stmt_st.subheader("Review - check every line against the statement")
+                _stmt_unsure = _stmt_f[_stmt_f["confidence"] == "unsure"]
+                if len(_stmt_unsure) > 0:
+                    _stmt_lines = "; ".join(
+                        str(_u["date"]) + " " + str(_u["description"]) + " "
+                        + str(_u["amount"])
+                        for _, _u in _stmt_unsure.iterrows()
+                    )
+                    _stmt_st.warning(
+                        "The reader was UNSURE about " + str(len(_stmt_unsure))
+                        + " row(s) - check these against the statement first: "
+                        + _stmt_lines
+                    )
+                _stmt_show = _stmt_f.copy()
+                _stmt_show["note / tag"] = ""
+                _stmt_edited = _stmt_st.data_editor(
+                    _stmt_show,
+                    key="stmt_editor_" + str(abs(hash(_stmt_id)) % 100000000),
+                    num_rows="fixed",
+                    disabled=["confidence"],
+                )
+                _stmt_in = float(
+                    _stmt_edited.loc[_stmt_edited["amount"] > 0, "amount"].sum())
+                _stmt_out = float(
+                    -_stmt_edited.loc[_stmt_edited["amount"] < 0, "amount"].sum())
+                _stmt_c1, _stmt_c2, _stmt_c3, _stmt_c4 = _stmt_st.columns(4)
+                _stmt_c1.metric("Transactions", len(_stmt_edited))
+                _stmt_c2.metric("Money in", round(_stmt_in, 2))
+                _stmt_c3.metric("Money out", round(_stmt_out, 2))
+                _stmt_c4.metric("Net", round(_stmt_in - _stmt_out, 2))
+                _stmt_st.caption(
+                    "Check these totals against the totals printed on the "
+                    "statement before you confirm."
+                )
+                _stmt_dupes = _stmt_edited[
+                    _stmt_edited.duplicated(subset=["date", "amount"], keep=False)
+                ].sort_values(["date", "amount"])
+                if len(_stmt_dupes) > 0:
+                    _stmt_dlines = "; ".join(
+                        str(_d["date"]) + " " + str(_d["description"]) + " "
+                        + str(_d["amount"])
+                        for _, _d in _stmt_dupes.iterrows()
+                    )
+                    _stmt_st.warning(
+                        "Possible duplicates - same date and amount appears "
+                        "more than once: " + _stmt_dlines
+                    )
+                else:
+                    _stmt_st.success("No duplicate date + amount rows found.")
+                if _stmt_st.button(
+                    "Confirm - I have checked these against the statement",
+                    key="stmt_confirm",
+                ):
+                    _stmt_st.session_state["stmt_confirmed_id"] = _stmt_id
+                if _stmt_st.session_state.get("stmt_confirmed_id") == _stmt_id:
+                    _stmt_st.success(
+                        "Confirmed. Download the checked table as bank.csv, "
+                        "then upload it in the Bank file box at the top to "
+                        "reconcile."
+                    )
+                    _stmt_st.download_button(
+                        "Download as bank.csv",
+                        data=_stmt_edited[["date", "description", "amount"]]
+                        .to_csv(index=False).encode("utf-8"),
+                        file_name="bank_from_statement.csv",
+                        key="stmt_download",
+                    )
+
+elif _page == "Receipt Reader":
+    _rcpt_stmt = st.session_state.get("stmt_result") or {}
+    _rcpt_stmt_frame = _rcpt_stmt.get("frame")
+    if _rcpt_stmt_frame is not None and len(_rcpt_stmt_frame) > 0:
+        st.caption(
+            "Bank statement loaded: " + str(len(_rcpt_stmt_frame))
+            + " bank lines from the Bank Reconciliation page "
+            "\u2014 receipt pairing below uses them.")
+    else:
+        st.caption(
+            "No bank statement loaded yet \u2014 import one on the "
+            "Bank Reconciliation page and receipt pairing will "
+            "use its bank lines.")
+    # --- Receipt reader (v1.9 step 1: read + review) ---
+    # Upload photos or PDFs of receipts (several at once): Claude
+    # vision reads the vendor, date, total, tax and a short
+    # description of each one into a multi-row review table. The accountant checks and corrects every field
+    # before anything is done with it - AI drafts, the accountant
+    # decides. Pairing the receipt with its bank line is the NEXT
+    # step; nothing is matched, posted or saved here.
+    import pandas as _rcpt_pd
+    import streamlit as _rcpt_st
+
+    from src.receipt_import import extract_receipt as _rcpt_extract
+
+    _rcpt_st.divider()
+    _rcpt_st.header("Receipt reader")
+    _rcpt_st.caption(
+        "Upload photos or PDFs of your receipts - you can add "
+        "several at once - and the tool reads out the vendor, date, "
+        "total and tax for each one. Check every field in the "
+        "review table below and fix anything the reader got wrong - "
+        "nothing is saved, matched or posted."
+    )
+
+    _rcpt_file = _rcpt_st.file_uploader(
+        "Receipts (photos or PDFs - you can add several at once)",
+        type=["png", "jpg", "jpeg", "pdf"],
+        key="rcpt_file",
+        accept_multiple_files=True,
+    )
+
+    if _rcpt_file:
+        _rcpt_files = list(_rcpt_file)
+        _rcpt_id = "|".join(
+            _f.name + ":" + str(_f.size) for _f in _rcpt_files)
+        if _rcpt_st.button("Read these receipts", key="rcpt_read"):
+            _rcpt_frames = []
+            _rcpt_errors = []
+            for _f in _rcpt_files:
+                _one_frame, _one_error = _rcpt_extract(_f)
+                if _one_error:
+                    _rcpt_errors.append(
+                        str(_f.name) + ": " + str(_one_error))
+                elif _one_frame is not None and len(_one_frame) > 0:
+                    _rcpt_frames.append(_one_frame)
+                else:
+                    _rcpt_errors.append(
+                        str(_f.name) + ": nothing could be read")
+            if _rcpt_frames:
+                _rcpt_frame = _rcpt_pd.concat(
+                    _rcpt_frames, ignore_index=True)
+                _rcpt_error = None
+            else:
+                _rcpt_frame = None
+                _rcpt_error = (
+                    _rcpt_errors[0] if _rcpt_errors
+                    else "nothing could be read")
+            _rcpt_st.session_state["rcpt_result"] = {
+                "id": _rcpt_id, "frame": _rcpt_frame,
+                "error": _rcpt_error, "errors": _rcpt_errors,
+            }
+        _rcpt_r = _rcpt_st.session_state.get("rcpt_result") or {}
+        if _rcpt_r.get("id") == _rcpt_id:
+            if _rcpt_r.get("error"):
+                _rcpt_st.error(
+                    "Could not read this receipt: " + str(_rcpt_r["error"]))
+            elif _rcpt_r.get("frame") is not None:
+                _rcpt_f = _rcpt_r["frame"]
+                _rcpt_st.subheader(
+                    "Review - check every field against the receipt")
+                _rcpt_unsure_n = 0
+                if len(_rcpt_f) > 0 and \
+                        "confidence" in _rcpt_f.columns:
+                    _rcpt_unsure_n = int((
+                        _rcpt_f["confidence"].astype(str) == "unsure"
+                    ).sum())
+                if _rcpt_unsure_n > 0:
+                    _rcpt_st.warning(
+                        "The reader was UNSURE about "
+                        + str(_rcpt_unsure_n)
+                        + " of these receipts - check every field "
+                        "against the paper receipts first."
+                    )
+                _rcpt_errs = _rcpt_r.get("errors") or []
+                if _rcpt_errs:
+                    _rcpt_st.warning(
+                        "Could not read " + str(len(_rcpt_errs))
+                        + " file(s): " + "; ".join(
+                            str(_e) for _e in _rcpt_errs)
+                    )
+                _rcpt_st.data_editor(
+                    _rcpt_f,
+                    key="rcpt_editor",
+                    num_rows="fixed",
+                    disabled=["confidence"],
+                )
+                _rcpt_st.caption(
+                    "Checked the rows? Those checked rows are the "
+                    "drafts. Pairing each receipt with its bank line "
+                    "comes in the next step - nothing is posted from "
+                    "here."
+                )
+
+
+    # --- Receipt pairing (v2.0 step 2: receipt -> bank line) ---
+    # Once a receipt has been read and reviewed above, suggest the
+    # bank lines it most likely belongs to (src/receipt_match.py
+    # scores amount, date and vendor name) and let the accountant
+    # pick one and confirm. AI drafts, the accountant decides: a
+    # pairing is recorded only when "Confirm pairing" is pressed,
+    # and nothing is posted anywhere. Bank lines come from the
+    # statement imported in the "Import a bank statement" section
+    # in session_state["stmt_result"] - that top section is the
+    # only place a bank file is uploaded, so nobody has to wonder
+    # which upload box to use.
+    import pandas as _pair_pd
+    import streamlit as _pair_st
+
+    from src.receipt_match import find_matches as _pair_find
+
+
+    _pair_r = _pair_st.session_state.get("rcpt_result") or {}
+    _pair_frame = _pair_r.get("frame")
+    if _pair_frame is not None and len(_pair_frame) > 0 \
+            and not _pair_r.get("error"):
+        _pair_st.subheader("Pair your receipts with their bank lines")
+        _pair_st.caption(
+            "The suggestions below are drafts - check the reason on "
+            "each one, pick the bank line each receipt belongs to, "
+            "and confirm it. Nothing is paired until you do."
+        )
+        _pair_bank = None
+        _pair_stmt = _pair_st.session_state.get("stmt_result") or {}
+        _pair_stmt_frame = _pair_stmt.get("frame")
+        if _pair_stmt_frame is not None and len(_pair_stmt_frame) > 0:
+            _pair_bank = _pair_stmt_frame
+            _pair_st.caption(
+                "Using the bank lines from the statement you imported "
+                "on the Bank Reconciliation page."
+            )
+        else:
+            _pair_st.info(
+                "First import your bank statement in the 'Import a "
+                "bank statement' page (Bank Reconciliation, in the sidebar) \u2014 pairing uses those "
+                "bank lines, so there is only one place to upload "
+                "your bank file."
+            )
+        if _pair_bank is not None:
+            _pair_n = len(_pair_frame)
+            _pair_existing = (
+                _pair_st.session_state.get("rcpt_pairings") or [])
+            _pair_done_keys = set()
+            for _pair_rec in _pair_existing:
+                try:
+                    _pair_done_keys.add((
+                        str(_pair_rec.get("vendor")),
+                        str(_pair_rec.get("receipt_date")),
+                        float(_pair_rec.get("receipt_total")),
+                    ))
+                except (TypeError, ValueError):
+                    continue
+            _pair_first_open = None
+            for _pair_j in range(_pair_n):
+                _pair_key_j = (
+                    str(_pair_frame.iloc[_pair_j]["vendor"]),
+                    str(_pair_frame.iloc[_pair_j]["date"]),
+                    float(_pair_frame.iloc[_pair_j]["total"]),
+                )
+                if _pair_key_j not in _pair_done_keys:
+                    _pair_first_open = _pair_j
                     break
-        if _top_bad:
-            st.error("Sorry, I could not read one of those files. " + _top_bad)
-            st.stop()
-        try:
-            import_bank(io.BytesIO(_top_bytes(bank_file, "bank"))).to_csv("data/bank.csv", index=False)
-            import_gl(io.BytesIO(_top_bytes(gl_file, "gl"))).to_csv("data/gl_cash.csv", index=False)
-        except Exception as e:
-            st.error("Sorry, I could not read one of those files. " + str(e))
-            st.stop()
-        if recurring_file is not None:
-            with open("data/recurring.csv", "wb") as f:
-                f.write(_top_bytes(recurring_file, "recurring"))
+            for _pair_i in range(_pair_n):
+                _pair_row = _pair_frame.iloc[_pair_i]
+                _pair_key = (
+                    str(_pair_row["vendor"]),
+                    str(_pair_row["date"]),
+                    float(_pair_row["total"]),
+                )
+                _pair_title = (
+                    "Receipt " + str(_pair_i + 1) + " of "
+                    + str(_pair_n) + ": " + str(_pair_row["vendor"])
+                    + " - " + str(_pair_row["date"]) + " - $"
+                    + f"{float(_pair_row['total']):,.2f}"
+                    + (" - Paired \u2713"
+                       if _pair_key in _pair_done_keys
+                       else " - Not paired yet")
+                )
+                _pair_exp = _pair_st.expander(
+                    _pair_title,
+                    expanded=(_pair_i == _pair_first_open),
+                )
+                with _pair_exp:
+                    _pair_cands = _pair_find(_pair_row, _pair_bank)
+                    if len(_pair_cands) == 0:
+                        _pair_st.info(
+                            "No likely bank lines found for this "
+                            "receipt. The payment may not have "
+                            "reached the bank yet, or it may be "
+                            "inside a combined bank line - it can "
+                            "be paired later when the line appears."
+                        )
+                        continue
 
-        bank = load_bank("data/bank.csv")
-        gl = load_gl("data/gl_cash.csv")
-        matched, unmatched = match_exact(bank, gl)
-        try:
-            journals = make_journals()
-        except Exception as _journals_err:
-            journals = pd.DataFrame()
-            st.error(
-                "Sorry, the recurring journals could not be created ("
-                + str(_journals_err)[:200]
-                + "). The rest of your close pack is unaffected - "
-                "check your Recurring tasks file and run again.")
-        if _recurring.LAST_SKIPPED:
-            st.warning(
-                "\u26a0\ufe0f " + str(len(_recurring.LAST_SKIPPED))
-                + " recurring task row(s) were skipped because they "
-                "are missing a debit or credit account (or the amount "
-                "could not be read). Check your Recurring tasks file "
-                "- those journals were not created.")
-        smart_matched, unmatched_bank, unmatched_gl = smart_match(bank, gl)
-        proof = tie_out(bank, gl, unmatched_bank, unmatched_gl)
-        statement_date = max(bank["date"].max(), gl["date"].max())
-        age = aging(unmatched_bank, unmatched_gl, statement_date)
-        why = explain_unmatched(unmatched_bank, unmatched_gl)
-        near = find_near_misses(unmatched_bank, unmatched_gl)
-        signoff = pd.DataFrame([
-            {"item": "Reconciliation run for period ending", "value": str(statement_date.date())},
-            {"item": "Bank lines", "value": len(bank)},
-            {"item": "GL lines", "value": len(gl)},
-            {"item": "Matched lines", "value": len(smart_matched)},
-            {"item": "Unmatched lines", "value": len(unmatched_bank) + len(unmatched_gl)},
-            {"item": "Unexplained difference (must be 0)", "value": float(proof["amount"].iloc[-1])},
-            {"item": "Prepared by", "value": ""},
-            {"item": "Reviewed and approved by", "value": ""},
-            {"item": "Sign-off date", "value": ""},
-        ])
-        summary = pd.DataFrame([
-            {"item": "Bank lines", "value": len(bank)},
-            {"item": "GL lines", "value": len(gl)},
-            {"item": "Matched lines", "value": len(matched)},
-            {"item": "Unmatched lines", "value": len(unmatched)},
-        ])
+                    def _pair_label(_pos, _cands=_pair_cands):
+                        _c = _cands[
+                            _cands["bank_row"] == _pos].iloc[0]
+                        return (
+                            str(_c["label"]) + " - " + str(_c["date"])
+                            + " " + str(_c["description"]) + " $"
+                            + f"{float(_c['amount']):,.2f}"
+                            + " (" + str(_c["reason"]) + ")"
+                        )
 
-        buffer = io.BytesIO()
-        from src.advisor import advise
-        try:
-            advisor = advise(unmatched, why)
-        except Exception as e:
-            advisor = pd.DataFrame([{'item': 'Advisor unavailable', 'suggestion': str(e)[:200], 'confidence': 'Low', 'what_to_check': 'Check the API key and credit, then run again.'}])
-        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-            summary.to_excel(writer, sheet_name="Summary", index=False)
-            matched.to_excel(writer, sheet_name="Matched", index=False)
-            unmatched.to_excel(writer, sheet_name="Unmatched", index=False)
-            journals.to_excel(writer, sheet_name="Draft Journals", index=False)
-            proof.to_excel(writer, sheet_name="Tie-Out", index=False)
-            age.to_excel(writer, sheet_name="Aging", index=False)
-            why.to_excel(writer, sheet_name="Why Unmatched", index=False)
-            near.to_excel(writer, sheet_name="Near Misses", index=False)
-            signoff.to_excel(writer, sheet_name="Review and Sign-Off", index=False)
-            advisor.to_excel(writer, sheet_name="Advisor Suggestions", index=False)
+                    _pair_pick = _pair_st.radio(
+                        "Which bank line is this receipt for?",
+                        _pair_cands["bank_row"].tolist(),
+                        format_func=_pair_label,
+                        key=f"pair_pick_{_pair_i}",
+                    )
+                    if _pair_st.button(
+                            "Confirm pairing",
+                            key=f"pair_confirm_{_pair_i}"):
+                        _pair_bank_line = _pair_bank.reset_index(
+                            drop=True).iloc[int(_pair_pick)]
+                        _pair_record = {
+                            "vendor": str(_pair_row["vendor"]),
+                            "receipt_date": str(_pair_row["date"]),
+                            "receipt_total": float(_pair_row["total"]),
+                            "receipt_tax": float(_pair_row["tax"]),
+                            "bank_date": str(_pair_bank_line["date"]),
+                            "bank_description": str(
+                                _pair_bank_line["description"]),
+                            "bank_amount": float(
+                                _pair_bank_line["amount"]),
+                            "status": "Paired",
+                        }
+                        _pair_st.session_state.setdefault(
+                            "rcpt_pairings", []).append(_pair_record)
+                        _pair_st.success(
+                            "Paired: " + _pair_record["vendor"] + " $"
+                            + f"{_pair_record['receipt_total']:,.2f}"
+                            + " -> " + _pair_record["bank_date"] + " "
+                            + _pair_record["bank_description"] + " $"
+                            + f"{_pair_record['bank_amount']:,.2f}"
+                            + ". Recorded below - nothing has been "
+                            "posted."
+                        )
+        _pair_done = _pair_st.session_state.get("rcpt_pairings") or []
+        if _pair_done:
+            _pair_done_f = _pair_pd.DataFrame(_pair_done)
+            _pair_st.subheader("Pairings you have confirmed")
+            _pair_st.dataframe(_pair_done_f, hide_index=True)
+            _pair_st.download_button(
+                "Download pairings as CSV",
+                data=_pair_done_f.to_csv(index=False).encode("utf-8"),
+                file_name="receipt_pairings.csv",
+                key="pair_download",
+            )
 
-        st.session_state["result"] = {
-            "matched": matched, "unmatched": unmatched, "journals": journals,
-            "smart": smart_matched, "proof": proof, "age": age,
-        "why": why, "near": near,
-        "advisor": advisor,
-            "excel": buffer.getvalue(),
+elif _page == "Invoice Reader":
+    _inv_stmt = st.session_state.get("stmt_result") or {}
+    _inv_stmt_frame = _inv_stmt.get("frame")
+    if _inv_stmt_frame is not None and len(_inv_stmt_frame) > 0:
+        st.caption(
+            "Bank statement loaded: " + str(len(_inv_stmt_frame))
+            + " bank lines from the Bank Reconciliation page "
+            "\u2014 invoice pairing below uses them.")
+    else:
+        st.caption(
+            "No bank statement loaded yet \u2014 import one on the "
+            "Bank Reconciliation page and invoice pairing will "
+            "use its bank lines.")
+    # --- Invoice reader (v2.4 step 1: read + review) ---
+    # Upload photos or PDFs of supplier invoices (several at
+    # once): Claude vision reads the vendor, invoice number,
+    # date, due date, total, tax and a short description of each
+    # one into a multi-row review table. The accountant checks
+    # and corrects every field before anything is done with it -
+    # AI drafts, the accountant decides. Matching an invoice to
+    # a payment or a bank line is a LATER step; nothing is
+    # matched, posted or saved here.
+    import pandas as _inv_pd
+    import streamlit as _inv_st
+
+    from src.invoice_import import extract_invoice as _inv_extract
+
+    _inv_st.divider()
+    _inv_st.header("Invoice reader")
+    _inv_st.caption(
+        "Upload photos or PDFs of your supplier invoices - you "
+        "can add several at once - and the tool reads out the "
+        "vendor, invoice number, date, due date, total and tax "
+        "for each one. Check every field in the review table "
+        "below and fix anything the reader got wrong - nothing "
+        "is saved, matched or posted."
+    )
+
+    _inv_file = _inv_st.file_uploader(
+        "Invoices (photos or PDFs - you can add several at once)",
+        type=["png", "jpg", "jpeg", "pdf"],
+        key="inv_file",
+        accept_multiple_files=True,
+    )
+
+    if _inv_file:
+        _inv_files = list(_inv_file)
+        _inv_id = "|".join(
+            _f.name + ":" + str(_f.size) for _f in _inv_files)
+        if _inv_st.button("Read these invoices", key="inv_read"):
+            _inv_frames = []
+            _inv_errors = []
+            for _f in _inv_files:
+                _one_frame, _one_error = _inv_extract(_f)
+                if _one_error:
+                    _inv_errors.append(
+                        str(_f.name) + ": " + str(_one_error))
+                elif _one_frame is not None and len(_one_frame) > 0:
+                    _inv_frames.append(_one_frame)
+                else:
+                    _inv_errors.append(
+                        str(_f.name) + ": nothing could be read")
+            if _inv_frames:
+                _inv_frame = _inv_pd.concat(
+                    _inv_frames, ignore_index=True)
+                _inv_error = None
+            else:
+                _inv_frame = None
+                _inv_error = (
+                    _inv_errors[0] if _inv_errors
+                    else "nothing could be read")
+            _inv_st.session_state["inv_result"] = {
+                "id": _inv_id, "frame": _inv_frame,
+                "error": _inv_error, "errors": _inv_errors,
+            }
+        _inv_r = _inv_st.session_state.get("inv_result") or {}
+        if _inv_r.get("id") == _inv_id:
+            if _inv_r.get("error"):
+                _inv_st.error(
+                    "Could not read this invoice: " + str(_inv_r["error"]))
+            elif _inv_r.get("frame") is not None:
+                _inv_f = _inv_r["frame"]
+                _inv_st.subheader(
+                    "Review - check every field against the invoice")
+                _inv_unsure_n = 0
+                if len(_inv_f) > 0 and \
+                        "confidence" in _inv_f.columns:
+                    _inv_unsure_n = int((
+                        _inv_f["confidence"].astype(str) == "unsure"
+                    ).sum())
+                if _inv_unsure_n > 0:
+                    _inv_st.warning(
+                        "The reader was UNSURE about "
+                        + str(_inv_unsure_n)
+                        + " of these invoices - check every field "
+                        "against the paper invoices first."
+                    )
+                _inv_errs = _inv_r.get("errors") or []
+                if _inv_errs:
+                    _inv_st.warning(
+                        "Could not read " + str(len(_inv_errs))
+                        + " file(s): " + "; ".join(
+                            str(_e) for _e in _inv_errs)
+                    )
+                _inv_st.data_editor(
+                    _inv_f,
+                    key="inv_editor",
+                    num_rows="fixed",
+                    disabled=["confidence"],
+                )
+                _inv_st.caption(
+                    "AI drafts - you review and decide; nothing "
+                    "is saved, matched or posted."
+                )
+
+
+    # --- Invoice pairing (v2.5 step 2: invoice -> bank line) ---
+    # Once an invoice has been read and reviewed above, suggest
+    # the bank lines it was most likely paid from
+    # (src/invoice_match.py scores amount, invoice number,
+    # vendor name and how soon after the invoice date the money
+    # left) and let the accountant pick one and confirm. AI
+    # drafts, the accountant decides: a pairing is recorded only
+    # when "Confirm pairing" is pressed, and nothing is posted
+    # anywhere. Bank lines come from the statement imported in
+    # the "Import a bank statement" section in
+    # session_state["stmt_result"] - that top section is the
+    # only place a bank file is uploaded, so nobody has to
+    # wonder which upload box to use (same rule as receipt
+    # pairing).
+    import pandas as _invpair_pd
+    import streamlit as _invpair_st
+
+    from src.invoice_match import find_matches as _invpair_find
+
+
+    _invpair_r = _invpair_st.session_state.get("inv_result") or {}
+    _invpair_frame = _invpair_r.get("frame")
+    if _invpair_frame is not None and len(_invpair_frame) > 0 \
+            and not _invpair_r.get("error"):
+        _invpair_st.subheader("Pair your invoices with their bank lines")
+        _invpair_st.caption(
+            "The suggestions below are drafts - check the reason "
+            "on each one, pick the bank line each invoice was "
+            "paid from, and confirm it. Nothing is paired until "
+            "you do."
+        )
+        _invpair_bank = None
+        _invpair_stmt = _invpair_st.session_state.get("stmt_result") or {}
+        _invpair_stmt_frame = _invpair_stmt.get("frame")
+        if _invpair_stmt_frame is not None and len(_invpair_stmt_frame) > 0:
+            _invpair_bank = _invpair_stmt_frame
+            _invpair_st.caption(
+                "Using the bank lines from the statement you "
+                "imported on the Bank Reconciliation page."
+            )
+        else:
+            _invpair_st.info(
+                "First import your bank statement in the 'Import a "
+                "bank statement' page (Bank Reconciliation, in the sidebar) \u2014 pairing uses "
+                "those bank lines, so there is only one place to "
+                "upload your bank file."
+            )
+        if _invpair_bank is not None:
+            _invpair_n = len(_invpair_frame)
+            _invpair_existing = (
+                _invpair_st.session_state.get("inv_pairings") or [])
+            _invpair_done_keys = set()
+            for _invpair_rec in _invpair_existing:
+                try:
+                    _invpair_done_keys.add((
+                        str(_invpair_rec.get("vendor")),
+                        str(_invpair_rec.get("invoice_no")),
+                        float(_invpair_rec.get("invoice_total")),
+                    ))
+                except (TypeError, ValueError):
+                    continue
+            _invpair_first_open = None
+            for _invpair_j in range(_invpair_n):
+                _invpair_key_j = (
+                    str(_invpair_frame.iloc[_invpair_j]["vendor"]),
+                    str(_invpair_frame.iloc[_invpair_j]["invoice_no"]),
+                    float(_invpair_frame.iloc[_invpair_j]["total"]),
+                )
+                if _invpair_key_j not in _invpair_done_keys:
+                    _invpair_first_open = _invpair_j
+                    break
+            for _invpair_i in range(_invpair_n):
+                _invpair_row = _invpair_frame.iloc[_invpair_i]
+                _invpair_key = (
+                    str(_invpair_row["vendor"]),
+                    str(_invpair_row["invoice_no"]),
+                    float(_invpair_row["total"]),
+                )
+                _invpair_title = (
+                    "Invoice " + str(_invpair_i + 1) + " of "
+                    + str(_invpair_n) + ": "
+                    + str(_invpair_row["vendor"])
+                    + " - " + str(_invpair_row["invoice_no"])
+                    + " - " + str(_invpair_row["date"]) + " - $"
+                    + f"{float(_invpair_row['total']):,.2f}"
+                    + (" - Paired \u2713"
+                       if _invpair_key in _invpair_done_keys
+                       else " - Not paired yet")
+                )
+                _invpair_exp = _invpair_st.expander(
+                    _invpair_title,
+                    expanded=(_invpair_i == _invpair_first_open),
+                )
+                with _invpair_exp:
+                    _invpair_cands = _invpair_find(
+                        _invpair_row, _invpair_bank)
+                    if len(_invpair_cands) == 0:
+                        _invpair_st.info(
+                            "No likely bank lines found for this "
+                            "invoice. It may not have been paid "
+                            "yet, or the payment may be inside a "
+                            "combined bank line - it can be paired "
+                            "later when the line appears."
+                        )
+                        continue
+
+                    def _invpair_label(_pos, _cands=_invpair_cands):
+                        _c = _cands[
+                            _cands["bank_row"] == _pos].iloc[0]
+                        return (
+                            str(_c["label"]) + " - "
+                            + str(_c["bank_date"])
+                            + " " + str(_c["bank_description"]) + " $"
+                            + f"{float(_c['bank_amount']):,.2f}"
+                            + " (" + str(_c["reason"]) + ")"
+                        )
+
+                    _invpair_pick = _invpair_st.radio(
+                        "Which bank line paid this invoice?",
+                        _invpair_cands["bank_row"].tolist(),
+                        format_func=_invpair_label,
+                        key=f"inv_pair_pick_{_invpair_i}",
+                    )
+                    if _invpair_st.button(
+                            "Confirm pairing",
+                            key=f"inv_pair_confirm_{_invpair_i}"):
+                        _invpair_bank_line = _invpair_bank.reset_index(
+                            drop=True).iloc[int(_invpair_pick)]
+                        _invpair_record = {
+                            "vendor": str(_invpair_row["vendor"]),
+                            "invoice_no": str(_invpair_row["invoice_no"]),
+                            "invoice_date": str(_invpair_row["date"]),
+                            "invoice_total": float(_invpair_row["total"]),
+                            "invoice_tax": float(_invpair_row["tax"]),
+                            "bank_date": str(
+                                _invpair_bank_line["date"]),
+                            "bank_description": str(
+                                _invpair_bank_line["description"]),
+                            "bank_amount": float(
+                                _invpair_bank_line["amount"]),
+                            "status": "Paired",
+                        }
+                        _invpair_st.session_state.setdefault(
+                            "inv_pairings", []).append(_invpair_record)
+                        _invpair_st.success(
+                            "Paired: " + _invpair_record["vendor"]
+                            + " " + _invpair_record["invoice_no"] + " $"
+                            + f"{_invpair_record['invoice_total']:,.2f}"
+                            + " -> " + _invpair_record["bank_date"]
+                            + " " + _invpair_record["bank_description"]
+                            + " $"
+                            + f"{_invpair_record['bank_amount']:,.2f}"
+                            + ". Recorded below - nothing has been "
+                            "posted."
+                        )
+        _invpair_done = (
+            _invpair_st.session_state.get("inv_pairings") or [])
+        if _invpair_done:
+            _invpair_done_f = _invpair_pd.DataFrame(_invpair_done)
+            _invpair_st.subheader("Pairings you have confirmed")
+            _invpair_st.dataframe(_invpair_done_f, hide_index=True)
+            _invpair_st.download_button(
+                "Download pairings as CSV",
+                data=_invpair_done_f.to_csv(
+                    index=False).encode("utf-8"),
+                file_name="invoice_pairings.csv",
+                key="inv_pair_download",
+            )
+
+elif _page in ("Accounts Payable", "Accounts Receivable"):
+    if st.session_state.get("_apar_page_seen") != _page:
+        st.session_state["apar_side"] = _page
+        st.session_state["_apar_page_seen"] = _page
+    # --- v1.2 power-up 2: AP/AR reconciliation section (appended) ---
+    # One combined tool: the AP/AR choice only changes the words on
+    # screen (Vendor/Customer, Bill/Invoice). The engine is the same.
+    # Results get their own Excel download (3 tabs), separate from
+    # the month-end close pack.
+    import io as _apar_io
+
+    import pandas as _apar_pd
+    import streamlit as _apar_st
+
+    from src.ap_ar import reconcile_ap_ar as _apar_reconcile
+
+    _apar_st.divider()
+    _apar_st.header("AP/AR Reconciliation")
+    _apar_st.caption(
+        "Upload an invoices/bills file - CSV, PDF or a photo of the list (date, party, invoice_no, amount) "
+        "and a payments file (date, party, reference, amount). "
+        "The tool reports what is paid, what is still open, and which "
+        "payments have no invoice. It never posts anything."
+    )
+
+    _apar_side = _apar_st.radio(
+        "Which side are you reconciling?",
+        ["Accounts Payable", "Accounts Receivable"],
+        horizontal=True,
+        key="apar_side",
+    )
+    if _apar_side == "Accounts Payable":
+        _apar_party_word = "Vendor"
+        _apar_doc_word = "Bill"
+    else:
+        _apar_party_word = "Customer"
+        _apar_doc_word = "Invoice"
+
+    _apar_inv_file = _apar_st.file_uploader(
+        _apar_doc_word + "s file (CSV, PDF or photo)",
+        type=["csv", "pdf", "png", "jpg", "jpeg"], key="apar_inv_file"
+    )
+    _apar_pay_file = _apar_st.file_uploader(
+        "Payments file (CSV, PDF or photo)",
+        type=["csv", "pdf", "png", "jpg", "jpeg"], key="apar_pay_file"
+    )
+    _top_preview(_apar_inv_file, "bills", "bills file")
+    _top_preview(_apar_pay_file, "payments", "payments file")
+
+    if _apar_st.button("Run AP/AR reconciliation", key="apar_run"):
+        if _apar_inv_file is None or _apar_pay_file is None:
+            _apar_st.error("Please upload both files first.")
+        else:
+            try:
+                _apar_inv = _apar_pd.read_csv(
+                    _apar_io.BytesIO(_top_bytes(_apar_inv_file, "bills"))
+                )
+                _apar_pay = _apar_pd.read_csv(
+                    _apar_io.BytesIO(_top_bytes(_apar_pay_file, "payments"))
+                )
+                _apar_inv.columns = [str(c).strip().lower() for c in _apar_inv.columns]
+                _apar_pay.columns = [str(c).strip().lower() for c in _apar_pay.columns]
+                _apar_detail, _apar_open, _apar_unmatched = _apar_reconcile(
+                    _apar_inv, _apar_pay
+                )
+                _apar_buf = _apar_io.BytesIO()
+                with _apar_pd.ExcelWriter(_apar_buf, engine="openpyxl") as _w:
+                    _apar_detail.to_excel(_w, sheet_name="All Invoices", index=False)
+                    _apar_open.to_excel(_w, sheet_name="Open Items", index=False)
+                    _apar_unmatched.to_excel(
+                        _w, sheet_name="Unmatched Payments", index=False
+                    )
+                _apar_st.session_state["apar_result"] = {
+                    "detail": _apar_detail,
+                    "open": _apar_open,
+                    "unmatched": _apar_unmatched,
+                    "xlsx": _apar_buf.getvalue(),
+                }
+            except Exception as _apar_exc:
+                _apar_st.error("AP/AR run failed: " + str(_apar_exc))
+
+    if "apar_result" in _apar_st.session_state:
+        _apar_r = _apar_st.session_state["apar_result"]
+        _apar_d = _apar_r["detail"]
+        _apar_o = _apar_r["open"]
+        _apar_u = _apar_r["unmatched"]
+        _apar_c1, _apar_c2, _apar_c3, _apar_c4 = _apar_st.columns(4)
+        _apar_c1.metric(_apar_doc_word + "s", len(_apar_d))
+        _apar_c2.metric(
+            "Total amount",
+            round(float(_apar_d["invoice_amount"].sum()), 2),
+        )
+        _apar_c3.metric(
+            "Still open", round(float(_apar_o["remaining"].sum()), 2) if len(_apar_o) else 0.0
+        )
+        _apar_c4.metric("Payments with no " + _apar_doc_word.lower(), len(_apar_u))
+        _apar_st.subheader("All " + _apar_doc_word.lower() + "s — paid, partial, unpaid")
+        _apar_st.dataframe(_apar_d)
+        _apar_st.subheader("Open items — who still owes / is still owed")
+        _apar_st.dataframe(_apar_o)
+        _apar_st.subheader("Payments with no " + _apar_doc_word.lower())
+        _apar_st.dataframe(_apar_u)
+        _apar_st.download_button(
+            "Download AP/AR reconciliation (Excel)",
+            data=_apar_r["xlsx"],
+            file_name="ap_ar_reconciliation.xlsx",
+            key="apar_download",
+        )
+
+elif _page == "Payroll":
+    # --- Payroll calculator (v3.0: organised into tabs) ---
+    # One paycheck: federal withholding, state withholding
+    # (batch 1: PA, NC and the no-income-tax states; every
+    # other state warns as not-yet-included), Social
+    # Security and Medicare, all in one Calculate run. The
+    # federal math lives in src/payroll.py (Pub 15-T
+    # Percentage Method Worksheet 1A + FICA) with the tables
+    # in src/payroll_tables.py; the state math lives in
+    # src/payroll_states.py. Every line of it is shown to
+    # the user - AI drafts, the accountant decides. Nothing
+    # is saved: the result lives only in session state, and
+    # nothing is filed anywhere.
+    import pandas as _pay_pd
+    import streamlit as _pay_st
+
+    from src.payroll import compute_paycheck as _pay_compute
+    from src.payroll_states import STATES as _pay_STATES
+    from src.payroll_states import (
+        state_withholding as _pay_state_wh)
+    from src.payroll_ledger import (
+        append_entry as _led_append)
+    from src.payroll_ledger import (
+        employees as _led_employees)
+    from src.payroll_ledger import (
+        empty_ledger as _led_empty)
+    from src.payroll_ledger import (
+        entries_for as _led_entries_for)
+    from src.payroll_ledger import (
+        undo_last as _led_undo_last)
+    from src.payroll_ledger import w2_totals as _led_w2_totals
+
+    # The app addresses its data files as "data/..."
+    # relative paths everywhere (data/bank.csv,
+    # data/recurring.csv); the payroll ledger follows the
+    # same rule. Writes are best-effort only - see the
+    # helpers below.
+    _led_path = "data/payroll_ledger.csv"
+
+
+    def _led_load_file():
+        """The saved ledger frame, or None when there is no
+        readable ledger file. Never raises."""
+        try:
+            return _pay_pd.read_csv(_led_path, dtype=str)
+        except Exception:
+            return None
+
+
+    def _led_save_file(_frame):
+        """Best-effort write of the ledger file. Returns
+        True/False, never raises - on the cloud app the
+        write can fail, and the session ledger plus the
+        downloaded CSV are the fallback."""
+        try:
+            _frame.to_csv(_led_path, index=False)
+            return True
+        except Exception:
+            return False
+
+    _pay_state_options = [
+        _pay_code + " - " + _pay_STATES[_pay_code]
+        for _pay_code in _pay_STATES]
+
+
+    _pay_st.header("Payroll calculator")
+    _pay_st.caption(
+        "Calculator for one paycheck - federal and state "
+        "withholding, Social Security and Medicare in one "
+        "run. Pennsylvania, North Carolina and the "
+        "no-income-tax states are in; more states are added "
+        "in batches. It shows its math; review before you "
+        "pay anyone. This is not a payroll service and "
+        "files nothing."
+    )
+    _pay_st.caption(
+        "One calculation is never saved on its own. Use "
+        "'Save this paycheck to the ledger' below to keep a "
+        "run in the payroll ledger - saved runs build the "
+        "W-2 draft in the W-2 draft tab below."
+    )
+    _pay_st.markdown(
+        "🧮 **Paycheck calculator** — federal, state, "
+        "Social Security and Medicare in one run, with "
+        "the math shown.")
+    _pay_st.markdown(
+        "📒 **Payroll ledger** — save every paycheck per "
+        "employee; year-to-date totals build themselves.")
+    _pay_st.markdown(
+        "📄 **W-2 draft** — at year end, one click builds "
+        "the draft W-2 from the ledger, with a filing "
+        "guide.")
+    (_pay_tab_calc, _pay_tab_ledger,
+     _pay_tab_w2) = _pay_st.tabs([
+        "🧮 Paycheck calculator",
+        "📒 Payroll ledger",
+        "📄 W-2 draft",
+    ])
+
+    with _pay_tab_calc:
+        _pay_freqs = {
+            "Weekly": 52,
+            "Biweekly": 26,
+            "Semi-monthly": 24,
+            "Monthly": 12,
+        }
+        _pay_status_map = {
+            "Single": "single",
+            "Married Filing Separately": "single",
+            "Married Filing Jointly": "mfj",
+            "Head of Household": "hoh",
         }
 
-if "result" in st.session_state:
-    r = st.session_state["result"]
-    st.success("Done - here are your results.")
-    st.write("Matched lines:", len(r["matched"]))
-    st.write("Unmatched lines:", len(r["unmatched"]))
-    st.subheader("Smart matches (Exact and Likely)")
-    st.dataframe(r["smart"])
-    st.subheader("Tie-Out proof")
-    st.dataframe(r["proof"])
-    st.subheader("Unmatched lines")
-    st.dataframe(r["unmatched"])
-    st.subheader("Aging of unmatched items")
-    st.dataframe(r["age"])
-    st.subheader("Why these items are unmatched")
-    st.dataframe(r["why"])
-    if "advisor" in r:
-        st.subheader("Advisor suggestions")
-        st.dataframe(r["advisor"])
-    st.subheader("Possible near misses - check these")
-    if len(r["near"]):
-        st.dataframe(r["near"])
-    else:
-        st.write("No near misses found - no two unmatched items look like the same item with a small mistake.")
-    st.subheader("Draft journals - please review before posting")
-    st.dataframe(r["journals"])
-    st.download_button("Download the Excel close pack", data=r["excel"],
-                       file_name="close_pack.xlsx",
-                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        _pay_name = _pay_st.text_input(
+            "Employee name (optional)", key="pay_emp_name")
+        _pay_type = _pay_st.radio(
+            "Pay type", ["Hourly", "Salary"],
+            horizontal=True, key="pay_type")
+        if _pay_type == "Hourly":
+            _pay_hours = _pay_st.number_input(
+                "Hours worked this pay period", min_value=0.0,
+                value=40.0, step=0.5, key="pay_hours")
+            _pay_rate = _pay_st.number_input(
+                "Hourly rate ($)", min_value=0.0, value=20.0,
+                step=0.25, format="%.2f", key="pay_rate")
+            _pay_salary = 0.0
+        else:
+            _pay_salary = _pay_st.number_input(
+                "Annual salary ($)", min_value=0.0, value=52000.0,
+                step=1000.0, format="%.2f", key="pay_salary")
+            _pay_hours = 0.0
+            _pay_rate = 0.0
+        _pay_freq_label = _pay_st.selectbox(
+            "Pay frequency", list(_pay_freqs), key="pay_freq")
+        _pay_status_label = _pay_st.selectbox(
+            "Filing status (from the employee's W-4)",
+            list(_pay_status_map), key="pay_status")
+        _pay_st.caption(
+            "Married Filing Separately uses the Single tables, "
+            "as Pub 15-T directs.")
+        _pay_state_label = _pay_st.selectbox(
+            "State (where the employee works)",
+            _pay_state_options,
+            index=_pay_state_options.index("PA - Pennsylvania"),
+            key="pay_state")
+        _pay_state_code = _pay_state_label.split(" - ", 1)[0]
+        _pay_step2 = _pay_st.checkbox(
+            "W-4 Step 2 box is checked (multiple jobs / spouse "
+            "works)", key="pay_step2")
+        _pay_dependents = _pay_st.number_input(
+            "W-4 Step 3 - dependents amount ($ per year)",
+            min_value=0.0, value=0.0, step=100.0, format="%.2f",
+            key="pay_dependents")
+        _pay_other_income = _pay_st.number_input(
+            "W-4 Step 4a - other income ($ per year)",
+            min_value=0.0, value=0.0, step=100.0, format="%.2f",
+            key="pay_other_income")
+        _pay_deductions = _pay_st.number_input(
+            "W-4 Step 4b - deductions ($ per year)",
+            min_value=0.0, value=0.0, step=100.0, format="%.2f",
+            key="pay_deductions")
+        _pay_extra = _pay_st.number_input(
+            "W-4 Step 4c - extra withholding ($ per paycheck)",
+            min_value=0.0, value=0.0, step=5.0, format="%.2f",
+            key="pay_extra")
+        _pay_ytd = _pay_st.number_input(
+            "Wages already paid to this employee this year, "
+            "before this paycheck ($)", min_value=0.0, value=0.0,
+            step=1000.0, format="%.2f", key="pay_ytd")
 
+        if _pay_st.button("Calculate paycheck", key="pay_calc"):
+            _pay_result = _pay_compute(
+                pay_type="hourly" if _pay_type == "Hourly" else "salary",
+                hours=_pay_hours,
+                rate=_pay_rate,
+                annual_salary=_pay_salary,
+                periods_per_year=_pay_freqs[_pay_freq_label],
+                filing_status=_pay_status_map[_pay_status_label],
+                step2_checked=_pay_step2,
+                dependents_amount=_pay_dependents,
+                other_income=_pay_other_income,
+                deductions=_pay_deductions,
+                extra_per_period=_pay_extra,
+                ytd_wages_before=_pay_ytd,
+            )
+            (_pay_state_amount, _pay_state_steps,
+             _pay_state_status) = _pay_state_wh(
+                _pay_state_code, _pay_result["gross"],
+                _pay_freqs[_pay_freq_label],
+                _pay_status_map[_pay_status_label])
+            _pay_result["state_tax"] = _pay_state_amount
+            _pay_result["state_code"] = _pay_state_code
+            _pay_result["state_name"] = _pay_STATES[_pay_state_code]
+            _pay_result["state_status"] = _pay_state_status
+            _pay_result["state_steps"] = _pay_state_steps
+            _pay_result["total_withheld"] = round(
+                _pay_result["total_withheld"] + _pay_state_amount, 2)
+            _pay_result["net"] = round(
+                _pay_result["gross"]
+                - _pay_result["total_withheld"], 2)
+            _pay_st.session_state["pay_result"] = _pay_result
+            _pay_st.session_state["pay_result_name"] = _pay_name
+
+        _pay_done = _pay_st.session_state.get("pay_result")
+        if _pay_done:
+            _pay_done_name = (
+                _pay_st.session_state.get("pay_result_name") or "")
+            if _pay_done_name:
+                _pay_st.subheader("Paycheck for " + _pay_done_name)
+            if _pay_done["state_status"] == "pending":
+                _pay_st.warning(
+                    "State withholding for "
+                    + _pay_done["state_name"] + " ("
+                    + _pay_done["state_code"]
+                    + ") is not in the calculator yet - it is "
+                    "added state by state in batches. The state "
+                    "amount below is shown as $0.00 for now; "
+                    "check the state's own withholding tables "
+                    "before paying.")
+            _pay_cols = _pay_st.columns(6)
+            _pay_cols[0].metric(
+                "Gross pay", "$" + format(_pay_done["gross"], ",.2f"))
+            _pay_cols[1].metric(
+                "Federal tax",
+                "$" + format(_pay_done["federal"], ",.2f"))
+            _pay_cols[2].metric(
+                "Social Security",
+                "$" + format(_pay_done["social_security"], ",.2f"))
+            _pay_cols[3].metric(
+                "Medicare",
+                "$" + format(
+                    _pay_done["medicare"]
+                    + _pay_done["additional_medicare"], ",.2f"))
+            _pay_cols[4].metric(
+                "State tax",
+                "$" + format(_pay_done["state_tax"], ",.2f"))
+            _pay_cols[5].metric(
+                "Net pay", "$" + format(_pay_done["net"], ",.2f"))
+            if _pay_done["state_status"] == "no_tax":
+                _pay_state_row_label = (
+                    "State income tax (" + _pay_done["state_code"]
+                    + " - no state wage tax)")
+            elif _pay_done["state_status"] == "pending":
+                _pay_state_row_label = (
+                    "State income tax (" + _pay_done["state_code"]
+                    + " - not in calculator yet)")
+            else:
+                _pay_state_row_label = (
+                    "State income tax (" + _pay_done["state_code"]
+                    + ")")
+            _pay_rows = [
+                {"Item": "Gross pay",
+                 "Amount": "$" + format(_pay_done["gross"], ",.2f")},
+                {"Item": "Federal income tax",
+                 "Amount": "-$" + format(_pay_done["federal"], ",.2f")},
+                {"Item": "Social Security (6.2%)",
+                 "Amount": "-$" + format(
+                     _pay_done["social_security"], ",.2f")},
+                {"Item": "Medicare (1.45%)",
+                 "Amount": "-$" + format(_pay_done["medicare"], ",.2f")},
+                {"Item": "Additional Medicare (0.9%)",
+                 "Amount": "-$" + format(
+                     _pay_done["additional_medicare"], ",.2f")},
+                {"Item": _pay_state_row_label,
+                 "Amount": "-$" + format(
+                     _pay_done["state_tax"], ",.2f")},
+                {"Item": "Total withheld",
+                 "Amount": "-$" + format(
+                     _pay_done["total_withheld"], ",.2f")},
+                {"Item": "Net pay",
+                 "Amount": "$" + format(_pay_done["net"], ",.2f")},
+            ]
+            _pay_st.dataframe(
+                _pay_pd.DataFrame(_pay_rows), hide_index=True)
+            with _pay_st.expander("See the math step by step"):
+                for _pay_label, _pay_value in _pay_done["steps"][:-2]:
+                    _pay_st.write(
+                        "**" + _pay_label + ":** " + str(_pay_value))
+                _pay_st.write(
+                    "**State withholding ("
+                    + _pay_done["state_code"] + ")**")
+                for _pay_line in _pay_done["state_steps"]:
+                    _pay_st.write(_pay_line)
+                _pay_st.write(
+                    "**Total withheld:** $"
+                    + format(_pay_done["total_withheld"], ",.2f"))
+                _pay_st.write(
+                    "**Net pay (gross - total withheld):** $"
+                    + format(_pay_done["net"], ",.2f"))
+            _pay_st.caption(
+                "Check every line against the employee's W-4 "
+                "before you pay - nothing here is saved or filed.")
+
+            # --- Save this paycheck to the payroll ledger ---
+            _pay_st.subheader("Save this paycheck")
+            _pay_save_date = _pay_st.date_input(
+                "Pay date", key="pay_save_date")
+            if not _pay_done_name.strip():
+                _pay_st.caption(
+                    "Type the employee's name at the top of "
+                    "this section first - the ledger groups "
+                    "saved paychecks by employee name, so a "
+                    "name is needed before a run can be saved.")
+            if _pay_st.button(
+                    "Save this paycheck to the ledger",
+                    key="pay_save",
+                    disabled=not _pay_done_name.strip()):
+                _pay_entry = {
+                    "employee": _pay_done_name.strip(),
+                    "pay_date": _pay_save_date.isoformat(),
+                    "state": _pay_done["state_code"],
+                    "gross": _pay_done["gross"],
+                    "federal": _pay_done["federal"],
+                    "ss_tax": _pay_done["social_security"],
+                    "medicare_tax": _pay_done["medicare"],
+                    "additional_medicare":
+                        _pay_done["additional_medicare"],
+                    "state_tax": _pay_done["state_tax"],
+                    "net": _pay_done["net"],
+                }
+                _pay_ledger_now = _led_append(
+                    _pay_st.session_state.get(
+                        "pay_ledger", _led_empty()),
+                    _pay_entry)
+                _pay_st.session_state["pay_ledger"] = (
+                    _pay_ledger_now)
+                _pay_st.session_state["pay_ledger_loaded"] = True
+                if _led_save_file(_pay_ledger_now):
+                    _pay_st.success(
+                        "Saved to the payroll ledger - and "
+                        "written to data/payroll_ledger.csv on "
+                        "this computer.")
+                else:
+                    _pay_st.success(
+                        "Saved to the payroll ledger for this "
+                        "session. (The ledger file could not be "
+                        "written here - download the ledger CSV "
+                        "below to keep your permanent record.)")
+
+    # --- Payroll ledger + W-2 draft (v2.9 steps 3+4) ---
+    # Saved paychecks live in session state and, where the
+    # app can write files, in data/payroll_ledger.csv. The
+    # downloaded ledger CSV is the permanent record: the
+    # copy inside the app can reset when the app restarts,
+    # so a downloaded ledger can be uploaded below to
+    # restore it. The W-2 built from the ledger is a DRAFT
+    # for review - the agent prepares and guides only; it
+    # never logs into a government website and never files
+    # anything.
+    with _pay_tab_ledger:
+        if "pay_ledger" not in _pay_st.session_state:
+            _pay_st.session_state["pay_ledger"] = _led_empty()
+        if not _pay_st.session_state.get("pay_ledger_loaded"):
+            _pay_loaded_file = _led_load_file()
+            if _pay_loaded_file is not None:
+                _pay_st.session_state["pay_ledger"] = (
+                    _pay_loaded_file)
+            _pay_st.session_state["pay_ledger_loaded"] = True
+        _pay_ledger = _pay_st.session_state["pay_ledger"]
+
+        _pay_st.subheader("Payroll ledger")
+        _pay_st.caption(
+            "The downloaded CSV is your permanent record - "
+            "download it after saving paychecks and upload it "
+            "here to restore. The copy inside the app can reset "
+            "when the app restarts.")
+        _pay_restore = _pay_st.file_uploader(
+            "Restore the ledger from a downloaded CSV",
+            type=["csv"], key="pay_ledger_upload")
+        if _pay_restore is not None:
+            _pay_restore_sig = (
+                _pay_restore.name + ":" + str(_pay_restore.size))
+            if (_pay_st.session_state.get(
+                    "pay_ledger_upload_sig") != _pay_restore_sig):
+                try:
+                    _pay_restored = _pay_pd.read_csv(
+                        _pay_restore, dtype=str)
+                    _pay_st.session_state["pay_ledger"] = (
+                        _pay_restored)
+                    _pay_st.session_state[
+                        "pay_ledger_loaded"] = True
+                    _pay_st.session_state[
+                        "pay_ledger_upload_sig"] = _pay_restore_sig
+                    _led_save_file(_pay_restored)
+                    _pay_ledger = _pay_restored
+                    _pay_st.success(
+                        "Ledger restored from the uploaded CSV.")
+                except Exception:
+                    _pay_st.error(
+                        "That file could not be read as a ledger "
+                        "CSV - the saved ledger was not changed.")
+        _pay_emp_options = _led_employees(_pay_ledger)
+        _pay_current_name = (_pay_name or "").strip()
+        if (_pay_current_name
+                and _pay_current_name not in _pay_emp_options):
+            _pay_emp_options = (
+                [_pay_current_name] + _pay_emp_options)
+        if not _pay_emp_options:
+            _pay_st.caption(
+                "No saved paychecks yet. Calculate a paycheck "
+                "above, then save it to start the ledger.")
+        else:
+            _pay_led_emp = _pay_st.selectbox(
+                "Employee (ledger)", _pay_emp_options,
+                key="pay_ledger_emp")
+            _pay_emp_frame = _led_entries_for(
+                _pay_ledger, _pay_led_emp)
+            if len(_pay_emp_frame) == 0:
+                _pay_st.caption(
+                    "No saved paychecks for " + _pay_led_emp
+                    + " yet.")
+            else:
+                _pay_st.dataframe(
+                    _pay_emp_frame, hide_index=True)
+                _pay_ytd_parts = []
+                for _pay_year in sorted(
+                        set(_pay_emp_frame["pay_date"].str[:4])):
+                    _pay_grp = _pay_emp_frame[
+                        _pay_emp_frame["pay_date"].str[:4]
+                        == _pay_year]
+                    _pay_ytd_parts.append(
+                        str(_pay_year) + " - gross $"
+                        + format(_pay_grp["gross"].sum(), ",.2f")
+                        + ", federal $"
+                        + format(_pay_grp["federal"].sum(), ",.2f")
+                        + ", state $"
+                        + format(
+                            _pay_grp["state_tax"].sum(), ",.2f")
+                        + ", net $"
+                        + format(_pay_grp["net"].sum(), ",.2f"))
+                _pay_st.write(
+                    "**Year-to-date totals:** "
+                    + "; ".join(_pay_ytd_parts))
+                if _pay_st.button(
+                        "Undo last entry for " + _pay_led_emp,
+                        key="pay_undo"):
+                    _pay_undone = _led_undo_last(
+                        _pay_ledger, _pay_led_emp)
+                    _pay_st.session_state["pay_ledger"] = (
+                        _pay_undone)
+                    _pay_st.session_state[
+                        "pay_ledger_loaded"] = True
+                    _led_save_file(_pay_undone)
+                    _pay_ledger = _pay_undone
+                    _pay_st.success(
+                        "Removed the most recent saved paycheck "
+                        "for " + _pay_led_emp + ".")
+            if _led_employees(_pay_ledger):
+                _pay_download_frame = _pay_pd.concat(
+                    [_led_entries_for(_pay_ledger, _pay_e)
+                     for _pay_e in _led_employees(_pay_ledger)],
+                    ignore_index=True)
+            else:
+                _pay_download_frame = _led_empty()
+            _pay_st.download_button(
+                "Download ledger CSV",
+                data=_pay_download_frame.to_csv(
+                    index=False).encode("utf-8"),
+                file_name="payroll_ledger.csv",
+                key="pay_ledger_download")
+
+    with _pay_tab_w2:
+        _pay_st.subheader("W-2 draft")
+        _pay_st.caption(
+            "Built from the saved ledger runs for one employee "
+            "and one tax year. This is a DRAFT for review - it "
+            "is not an official W-2, and nothing is filed.")
+        _pay_w2_emps = _led_employees(_pay_ledger)
+        if not _pay_w2_emps:
+            _pay_st.caption(
+                "Save at least one paycheck to the ledger first "
+                "- the W-2 draft is built from saved runs.")
+        else:
+            _pay_w2_emp = _pay_st.selectbox(
+                "Employee (W-2)", _pay_w2_emps, key="pay_w2_emp")
+            _pay_w2_frame = _led_entries_for(
+                _pay_ledger, _pay_w2_emp)
+            _pay_w2_years = sorted(
+                {int(_pay_d[:4]) for _pay_d
+                 in _pay_w2_frame["pay_date"]
+                 if _pay_d[:4].isdigit()},
+                reverse=True)
+            if not _pay_w2_years:
+                _pay_st.caption(
+                    "This employee's saved paychecks have no "
+                    "readable pay dates, so no W-2 year can be "
+                    "picked.")
+            else:
+                _pay_w2_year = _pay_st.selectbox(
+                    "Tax year", _pay_w2_years, key="pay_w2_year")
+                _pay_er_name = _pay_st.text_input(
+                    "Employer name (for the draft)",
+                    key="pay_w2_er_name")
+                _pay_er_ein = _pay_st.text_input(
+                    "Employer EIN (for the draft)",
+                    key="pay_w2_er_ein")
+                _pay_st.caption(
+                    "Employer name and EIN are used only to "
+                    "print this draft - they are never saved "
+                    "into the ledger.")
+                if _pay_st.button(
+                        "Build W-2 draft", key="pay_w2_build"):
+                    _pay_st.session_state["pay_w2"] = (
+                        _led_w2_totals(
+                            _pay_ledger, _pay_w2_emp,
+                            int(_pay_w2_year)))
+                    _pay_st.session_state["pay_w2_er"] = (
+                        _pay_er_name, _pay_er_ein)
+                _pay_w2 = _pay_st.session_state.get("pay_w2")
+                if (_pay_w2
+                        and _pay_w2["employee"] == _pay_w2_emp
+                        and _pay_w2["year"] == int(_pay_w2_year)):
+                    (_pay_w2_er_name,
+                     _pay_w2_er_ein) = _pay_st.session_state.get(
+                        "pay_w2_er", ("", ""))
+                    _pay_st.markdown(
+                        "#### DRAFT - review every box before filing")
+                    _pay_w2_head = [
+                        {"Item": "Employer EIN",
+                         "Amount": _pay_w2_er_ein
+                         or "(not entered)"},
+                        {"Item": "Employer name",
+                         "Amount": _pay_w2_er_name
+                         or "(not entered)"},
+                        {"Item": "Employee name",
+                         "Amount": _pay_w2["employee"]},
+                        {"Item": "Tax year",
+                         "Amount": str(_pay_w2["year"])},
+                        {"Item": "Saved paychecks in this year",
+                         "Amount": str(_pay_w2["count"])},
+                    ]
+                    _pay_st.dataframe(
+                        _pay_pd.DataFrame(_pay_w2_head),
+                        hide_index=True)
+                    _pay_w2_state = _pay_w2["state"] or "?"
+                    _pay_w2_rows = [
+                        {"Box": "1 - Wages, tips, other "
+                         "compensation",
+                         "Amount": "$" + format(
+                             _pay_w2["box1"], ",.2f")},
+                        {"Box": "2 - Federal income tax withheld",
+                         "Amount": "$" + format(
+                             _pay_w2["box2"], ",.2f")},
+                        {"Box": "3 - Social Security wages",
+                         "Amount": "$" + format(
+                             _pay_w2["box3"], ",.2f")},
+                        {"Box": "4 - Social Security tax "
+                         "withheld",
+                         "Amount": "$" + format(
+                             _pay_w2["box4"], ",.2f")},
+                        {"Box": "5 - Medicare wages and tips",
+                         "Amount": "$" + format(
+                             _pay_w2["box5"], ",.2f")},
+                        {"Box": "6 - Medicare tax withheld",
+                         "Amount": "$" + format(
+                             _pay_w2["box6"], ",.2f")},
+                        {"Box": "16 - State wages ("
+                         + _pay_w2_state + ")",
+                         "Amount": "$" + format(
+                             _pay_w2["box16"], ",.2f")},
+                        {"Box": "17 - State income tax ("
+                         + _pay_w2_state + ")",
+                         "Amount": "$" + format(
+                             _pay_w2["box17"], ",.2f")},
+                    ]
+                    _pay_st.dataframe(
+                        _pay_pd.DataFrame(_pay_w2_rows),
+                        hide_index=True)
+                    for _pay_note in _pay_w2["notes"]:
+                        _pay_st.warning(_pay_note)
+                    _pay_w2_csv_rows = [
+                        {"Field": "Employer EIN",
+                         "Value": _pay_w2_er_ein},
+                        {"Field": "Employer name",
+                         "Value": _pay_w2_er_name},
+                        {"Field": "Employee name",
+                         "Value": _pay_w2["employee"]},
+                        {"Field": "Tax year",
+                         "Value": _pay_w2["year"]},
+                        {"Field": "State",
+                         "Value": _pay_w2["state"]},
+                        {"Field": "Box 1 - Wages, tips, other "
+                         "compensation",
+                         "Value": _pay_w2["box1"]},
+                        {"Field": "Box 2 - Federal income tax "
+                         "withheld",
+                         "Value": _pay_w2["box2"]},
+                        {"Field": "Box 3 - Social Security wages",
+                         "Value": _pay_w2["box3"]},
+                        {"Field": "Box 4 - Social Security tax "
+                         "withheld",
+                         "Value": _pay_w2["box4"]},
+                        {"Field": "Box 5 - Medicare wages and "
+                         "tips",
+                         "Value": _pay_w2["box5"]},
+                        {"Field": "Box 6 - Medicare tax withheld",
+                         "Value": _pay_w2["box6"]},
+                        {"Field": "Box 16 - State wages",
+                         "Value": _pay_w2["box16"]},
+                        {"Field": "Box 17 - State income tax",
+                         "Value": _pay_w2["box17"]},
+                    ]
+                    _pay_st.download_button(
+                        "Download W-2 draft (CSV)",
+                        data=_pay_pd.DataFrame(
+                            _pay_w2_csv_rows).to_csv(
+                                index=False).encode("utf-8"),
+                        file_name="w2_draft.csv",
+                        key="pay_w2_download")
+
+        with _pay_st.expander("How the employer files this W-2"):
+            _pay_st.write(
+                "1. **Review the draft against the ledger.** "
+                "Every box comes from the saved paychecks - if a "
+                "paycheck is wrong, fix it in the ledger first "
+                "(undo it and re-save), never by editing the "
+                "W-2.")
+            _pay_st.write(
+                "2. **By January 31, file Copy A with the Social "
+                "Security Administration.** It is free through "
+                "SSA Business Services Online (ssa.gov/bso), or "
+                "on paper forms ordered from the IRS.")
+            _pay_st.write(
+                "3. **Give the employee their copies by January "
+                "31** - Copies B, C and 2.")
+            _pay_st.write(
+                "4. **Keep Copy D** with the business records.")
+            _pay_st.write(
+                "5. **File with the state too.** Pennsylvania "
+                "employers, for example, also file the W-2 with "
+                "the PA Department of Revenue (myPATH) and the "
+                "local EIT collector - check your own state's "
+                "rule and deadline.")
+            _pay_st.write(
+                "This agent prepares and guides only - it never "
+                "logs into a government site and never files "
+                "anything for you.")
+        with _pay_st.expander(
+                "For the employee: what the boxes mean"):
+            _pay_st.write(
+                "**Box 1** - your total pay that federal income "
+                "tax applies to.")
+            _pay_st.write(
+                "**Box 2** - the federal income tax already "
+                "withheld from that pay.")
+            _pay_st.write(
+                "**Box 3** - your Social Security wages (they "
+                "stop at the year's wage base).")
+            _pay_st.write(
+                "**Box 4** - the Social Security tax already "
+                "withheld.")
+            _pay_st.write(
+                "**Box 5** - your Medicare wages (no wage base).")
+            _pay_st.write(
+                "**Box 6** - the Medicare tax already withheld.")
+            _pay_st.write(
+                "**Box 16** - your state wages.")
+            _pay_st.write(
+                "**Box 17** - the state income tax already "
+                "withheld.")
+            _pay_st.write(
+                "You use this form for your own tax return - "
+                "IRS Free File (irs.gov/freefile) lets most "
+                "people file free.")
+
+elif _page == "Reports":
+    st.caption(
+        "Every file the agent produces is a download from the "
+        "tool that creates it. This page lists them, and offers "
+        "the ones that already exist in this session.")
+    st.markdown(
+        "- **close_pack.xlsx** \u2014 the month-end close pack "
+        "(Summary, Matched, Unmatched, Draft Journals, Tie-Out, "
+        "Aging, Why Unmatched, Near Misses, Review and Sign-Off, "
+        "Advisor Suggestions). From **Month-End Close**.\n"
+        "- **ap_ar_reconciliation.xlsx** \u2014 AP/AR detail, open "
+        "items and unmatched payments. From **Accounts Payable / "
+        "Accounts Receivable**.\n"
+        "- **bank_from_statement.csv** \u2014 the reviewed bank "
+        "statement lines. From **Bank Reconciliation**.\n"
+        "- **receipt_pairings.csv** \u2014 the receipt pairings you "
+        "confirmed. From **Receipt Reader**.\n"
+        "- **invoice_pairings.csv** \u2014 the invoice pairings you "
+        "confirmed. From **Invoice Reader**.\n"
+        "- **payroll_ledger.csv** \u2014 the saved payroll ledger; "
+        "the permanent record of saved paychecks. From "
+        "**Payroll** (ledger tab).\n"
+        "- **w2_draft.csv** \u2014 the draft W-2 boxes for one "
+        "employee and year. From **Payroll** (W-2 draft tab).")
+    if "result" in st.session_state:
+        st.download_button(
+            "Download the Excel close pack",
+            data=st.session_state["result"]["excel"],
+            file_name="close_pack.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="reports_close_pack")
+    if "apar_result" in st.session_state:
+        st.download_button(
+            "Download AP/AR reconciliation (Excel)",
+            data=st.session_state["apar_result"]["xlsx"],
+            file_name="ap_ar_reconciliation.xlsx",
+            key="reports_apar")
+    import os as _rep_os
+    if _rep_os.path.exists("data/payroll_ledger.csv"):
+        with open("data/payroll_ledger.csv", "rb") as _rep_f:
+            st.download_button(
+                "Download the payroll ledger CSV",
+                data=_rep_f.read(),
+                file_name="payroll_ledger.csv",
+                key="reports_ledger")
+
+elif _page == "Settings":
+    st.subheader("How the agent works")
+    st.write(
+        "AI drafts \u2014 you review and decide. Nothing is "
+        "posted, submitted or filed by the agent: it prepares "
+        "drafts, calculations and guides only. The agent never "
+        "logs into a government website and never files "
+        "anything \u2014 for the W-2, it builds the draft and "
+        "shows the employer how to file it through SSA "
+        "Business Services Online.")
+    st.subheader("Your data")
+    st.write(
+        "Files you download are the permanent records \u2014 the "
+        "downloaded payroll ledger CSV, the pairing CSVs and "
+        "the Excel close pack. The copies inside the app can "
+        "reset when the app restarts, so download what you "
+        "want to keep. The employer EIN typed on the Payroll "
+        "page is used only for that W-2 draft and is never "
+        "saved.")
+    st.subheader("Payroll coverage")
+    st.write(
+        "Payroll tax tables are the 2025 tables, refreshed "
+        "each January. Pennsylvania, North Carolina and the "
+        "no-income-tax states are calculated today; every "
+        "other state shows a warning instead of a made-up "
+        "number.")
 
 # --- Part 10: chat assistant ---
 # The assistant now lives in the floating panel at the end of
 # this file (round button, bottom-right). It still uses
 # src/chat.py ask_chat as its brain.
 
-
-# --- v1.2 power-up 2: AP/AR reconciliation section (appended) ---
-# One combined tool: the AP/AR choice only changes the words on
-# screen (Vendor/Customer, Bill/Invoice). The engine is the same.
-# Results get their own Excel download (3 tabs), separate from
-# the month-end close pack.
-import io as _apar_io
-
-import pandas as _apar_pd
-import streamlit as _apar_st
-
-from src.ap_ar import reconcile_ap_ar as _apar_reconcile
-
-_apar_st.divider()
-_apar_st.header("AP/AR Reconciliation")
-_apar_st.caption(
-    "Upload an invoices/bills file - CSV, PDF or a photo of the list (date, party, invoice_no, amount) "
-    "and a payments file (date, party, reference, amount). "
-    "The tool reports what is paid, what is still open, and which "
-    "payments have no invoice. It never posts anything."
-)
-
-_apar_side = _apar_st.radio(
-    "Which side are you reconciling?",
-    ["Accounts Payable", "Accounts Receivable"],
-    horizontal=True,
-    key="apar_side",
-)
-if _apar_side == "Accounts Payable":
-    _apar_party_word = "Vendor"
-    _apar_doc_word = "Bill"
-else:
-    _apar_party_word = "Customer"
-    _apar_doc_word = "Invoice"
-
-_apar_inv_file = _apar_st.file_uploader(
-    _apar_doc_word + "s file (CSV, PDF or photo)",
-    type=["csv", "pdf", "png", "jpg", "jpeg"], key="apar_inv_file"
-)
-_apar_pay_file = _apar_st.file_uploader(
-    "Payments file (CSV, PDF or photo)",
-    type=["csv", "pdf", "png", "jpg", "jpeg"], key="apar_pay_file"
-)
-_top_preview(_apar_inv_file, "bills", "bills file")
-_top_preview(_apar_pay_file, "payments", "payments file")
-
-if _apar_st.button("Run AP/AR reconciliation", key="apar_run"):
-    if _apar_inv_file is None or _apar_pay_file is None:
-        _apar_st.error("Please upload both files first.")
-    else:
-        try:
-            _apar_inv = _apar_pd.read_csv(
-                _apar_io.BytesIO(_top_bytes(_apar_inv_file, "bills"))
-            )
-            _apar_pay = _apar_pd.read_csv(
-                _apar_io.BytesIO(_top_bytes(_apar_pay_file, "payments"))
-            )
-            _apar_inv.columns = [str(c).strip().lower() for c in _apar_inv.columns]
-            _apar_pay.columns = [str(c).strip().lower() for c in _apar_pay.columns]
-            _apar_detail, _apar_open, _apar_unmatched = _apar_reconcile(
-                _apar_inv, _apar_pay
-            )
-            _apar_buf = _apar_io.BytesIO()
-            with _apar_pd.ExcelWriter(_apar_buf, engine="openpyxl") as _w:
-                _apar_detail.to_excel(_w, sheet_name="All Invoices", index=False)
-                _apar_open.to_excel(_w, sheet_name="Open Items", index=False)
-                _apar_unmatched.to_excel(
-                    _w, sheet_name="Unmatched Payments", index=False
-                )
-            _apar_st.session_state["apar_result"] = {
-                "detail": _apar_detail,
-                "open": _apar_open,
-                "unmatched": _apar_unmatched,
-                "xlsx": _apar_buf.getvalue(),
-            }
-        except Exception as _apar_exc:
-            _apar_st.error("AP/AR run failed: " + str(_apar_exc))
-
-if "apar_result" in _apar_st.session_state:
-    _apar_r = _apar_st.session_state["apar_result"]
-    _apar_d = _apar_r["detail"]
-    _apar_o = _apar_r["open"]
-    _apar_u = _apar_r["unmatched"]
-    _apar_c1, _apar_c2, _apar_c3, _apar_c4 = _apar_st.columns(4)
-    _apar_c1.metric(_apar_doc_word + "s", len(_apar_d))
-    _apar_c2.metric(
-        "Total amount",
-        round(float(_apar_d["invoice_amount"].sum()), 2),
-    )
-    _apar_c3.metric(
-        "Still open", round(float(_apar_o["remaining"].sum()), 2) if len(_apar_o) else 0.0
-    )
-    _apar_c4.metric("Payments with no " + _apar_doc_word.lower(), len(_apar_u))
-    _apar_st.subheader("All " + _apar_doc_word.lower() + "s — paid, partial, unpaid")
-    _apar_st.dataframe(_apar_d)
-    _apar_st.subheader("Open items — who still owes / is still owed")
-    _apar_st.dataframe(_apar_o)
-    _apar_st.subheader("Payments with no " + _apar_doc_word.lower())
-    _apar_st.dataframe(_apar_u)
-    _apar_st.download_button(
-        "Download AP/AR reconciliation (Excel)",
-        data=_apar_r["xlsx"],
-        file_name="ap_ar_reconciliation.xlsx",
-        key="apar_download",
-    )
-
-
-# --- Learn recurring tasks (v1.3: approve flow) ---
-# Upload several months of bank transactions (CSV with date,
-# description, amount). The learner finds items that repeat
-# month after month and suggests them as recurring tasks.
-# The accountant ticks the ones they want, fills in the
-# debit and credit accounts, and presses Approve - only
-# then are items written into the recurring list
-# (data/recurring.csv), and the next Run drafts their
-# journals. Nothing is added or posted automatically.
-import io as _learn_io
-
-import pandas as _learn_pd
-import streamlit as _learn_st
-
-from src.learn_recurring import append_to_recurring as _learn_append
-from src.learn_recurring import build_recurring_rows as _learn_build
-from src.learn_recurring import learn_recurring as _learn_run
-
-_learn_st.divider()
-_learn_st.header("Learn recurring tasks")
-_learn_st.caption(
-    "Upload a bank history file - CSV, PDF or a photo (date, description, amount) covering "
-    "several months. The tool finds items that repeat month after "
-    "month - rent, bank charges, subscriptions, payroll - and "
-    "suggests them as recurring tasks. You review the suggestions "
-    "and decide which ones to add; nothing is added automatically."
-)
-
-_learn_file = _learn_st.file_uploader(
-    "Bank history (CSV, PDF or photo)",
-    type=["csv", "pdf", "png", "jpg", "jpeg"], key="learn_file"
-)
-
-if _learn_file is not None:
-    _learn_id = _learn_file.name + ":" + str(_learn_file.size)
-    _learn_cached = _learn_st.session_state.get("learn_result")
-    if not _learn_cached or _learn_cached["id"] != _learn_id:
-        try:
-            _learn_bank = _learn_pd.read_csv(
-                _learn_io.BytesIO(_top_bytes(_learn_file, "bank"))
-            )
-            _learn_found = _learn_run(_learn_bank)
-            _learn_st.session_state["learn_result"] = {
-                "id": _learn_id,
-                "scanned": len(_learn_bank),
-                "frame": _learn_found,
-                "csv": _learn_found.to_csv(index=False).encode("utf-8"),
-            }
-        except Exception as _learn_exc:
-            _learn_st.session_state["learn_result"] = {
-                "id": _learn_id, "scanned": 0, "frame": None,
-                "csv": None,
-            }
-            _learn_st.error(
-                "Could not read this CSV: " + str(_learn_exc)
-            )
-    _learn_r = _learn_st.session_state.get("learn_result") or {}
-    _learn_f = _learn_r.get("frame")
-    if _learn_f is not None:
-        if len(_learn_f) == 0:
-            _learn_st.info(
-                "No repeating items found. An item has to appear in "
-                "at least 2 different months to count as recurring - "
-                "try uploading more months of history."
-            )
-        else:
-            _learn_high = int(
-                (_learn_f["confidence"] == "High").sum()
-            )
-            _learn_c1, _learn_c2, _learn_c3 = _learn_st.columns(3)
-            _learn_c1.metric("Transactions scanned",
-                             _learn_r["scanned"])
-            _learn_c2.metric("Recurring items found", len(_learn_f))
-            _learn_c3.metric("High confidence", _learn_high)
-            _learn_st.dataframe(_learn_f)
-            _learn_st.download_button(
-                "Download suggestions (CSV)",
-                data=_learn_r["csv"],
-                file_name="suggested_recurring.csv",
-                key="learn_download",
-            )
-            _learn_st.subheader(
-                "Approve items into your recurring list"
-            )
-            _learn_st.caption(
-                "Tick the items you want to add, fill in the debit "
-                "and credit accounts for each one, then press "
-                "Approve. Approved items are written into your "
-                "recurring list (data/recurring.csv), and the next "
-                "Run drafts their journals into the close pack."
-            )
-            _learn_picks = []
-            for _learn_i, _learn_row in _learn_f.iterrows():
-                _learn_amt = abs(float(_learn_row["avg_amount"]))
-                _learn_label = (
-                    str(_learn_row["item"]) + " - "
-                    + format(_learn_amt, ",.2f") + " per month ("
-                    + str(_learn_row["confidence"]) + " confidence)"
-                )
-                _learn_pick = _learn_st.checkbox(
-                    _learn_label, key="learn_pick_" + str(_learn_i)
-                )
-                if _learn_pick:
-                    _learn_a1, _learn_a2, _learn_a3 = (
-                        _learn_st.columns(3)
-                    )
-                    _learn_amount = _learn_a1.number_input(
-                        "Monthly amount",
-                        min_value=0.0,
-                        value=float(_learn_amt),
-                        step=0.01,
-                        key="learn_amt_" + str(_learn_i),
-                    )
-                    if float(_learn_row["avg_amount"]) < 0:
-                        _learn_dr_default = ""
-                        _learn_cr_default = "Cash"
-                    else:
-                        _learn_dr_default = "Cash"
-                        _learn_cr_default = ""
-                    _learn_dr = _learn_a2.text_input(
-                        "Debit account",
-                        value=_learn_dr_default,
-                        placeholder="e.g. Rent Expense",
-                        key="learn_dr_" + str(_learn_i),
-                    )
-                    _learn_cr = _learn_a3.text_input(
-                        "Credit account",
-                        value=_learn_cr_default,
-                        placeholder="e.g. Cash",
-                        key="learn_cr_" + str(_learn_i),
-                    )
-                    _learn_picks.append({
-                        "item": str(_learn_row["item"]),
-                        "monthly_amount": _learn_amount,
-                        "account_debit": _learn_dr,
-                        "account_credit": _learn_cr,
-                    })
-            if _learn_st.button(
-                "Approve selected items", key="learn_approve"
-            ):
-                _learn_missing = [
-                    p["item"] for p in _learn_picks
-                    if not str(p["account_debit"]).strip()
-                    or not str(p["account_credit"]).strip()
-                ]
-                if not _learn_picks:
-                    _learn_st.warning(
-                        "Tick at least one item first, "
-                        "then approve."
-                    )
-                elif _learn_missing:
-                    _learn_st.error(
-                        "These items still need a debit and a "
-                        "credit account: "
-                        + ", ".join(_learn_missing)
-                        + ". Nothing was added."
-                    )
-                else:
-                    _learn_rows = _learn_build(_learn_picks)
-                    _learn_added, _learn_skipped = _learn_append(
-                        _learn_rows, "data/recurring.csv"
-                    )
-                    if len(_learn_added):
-                        _learn_st.success(
-                            "Added " + str(len(_learn_added))
-                            + " item(s) to your recurring list: "
-                            + ", ".join(
-                                _learn_added["item"].astype(str)
-                            )
-                            + ". Run the reconciliation above "
-                            "and their draft journals will be in "
-                            "the close pack."
-                        )
-                    if _learn_skipped:
-                        _learn_st.info(
-                            "Already in your recurring list, so "
-                            "skipped: " + ", ".join(_learn_skipped)
-                        )
-                    if not len(_learn_added) and not _learn_skipped:
-                        _learn_st.warning("Nothing was added.")
-
-
-
-
-# --- v1.3 step 2: One bank statement import + review (appended) ---
-# ONE place to bring in a bank statement, however it arrives:
-# a photo of a paper statement (Claude vision), a PDF statement, or
-# a CSV file. Every route lands in the same review screen: the
-# accountant checks and fixes every line, sees the built-in checks
-# (rows the reader was unsure about, possible duplicates, totals to
-# match against the statement), can add a note/tag per row, and
-# presses Confirm before downloading bank.csv. AI drafts, the
-# accountant decides - nothing is used until it is confirmed.
-import io as _stmt_io
-
-import pandas as _stmt_pd
-import streamlit as _stmt_st
-
-from src.pdf_import import extract_bank_pdf as _stmt_pdf_extract
-from src.photo_import import extract_bank_photo as _stmt_photo_extract
-
-
-def _stmt_read_csv(_data):
-    """Read an uploaded bank CSV into the standard table."""
-    _df = _stmt_pd.read_csv(_stmt_io.BytesIO(_data))
-    _df.columns = [str(c).strip().lower() for c in _df.columns]
-    _df = _df.rename(columns={"desc": "description", "details": "description",
-                              "narration": "description",
-                              "particulars": "description"})
-    if not {"date", "description", "amount"}.issubset(_df.columns):
-        raise ValueError(
-            "This CSV needs date, description and amount columns. "
-            "Other bank CSV layouts can be uploaded in the Bank file "
-            "box at the top instead.")
-    _df = _df[["date", "description", "amount"]].copy()
-    _amt = _df["amount"].astype(str).str.strip()
-    _neg = _amt.str.startswith("(") & _amt.str.endswith(")")
-    _amt = _amt.str.replace(r"[$,()]", "", regex=True)
-    _df["amount"] = _stmt_pd.to_numeric(_amt, errors="coerce")
-    _df.loc[_neg, "amount"] = -_df.loc[_neg, "amount"].abs()
-    _df["date"] = _stmt_pd.to_datetime(_df["date"], errors="coerce")
-    _df = _df.dropna(subset=["date", "amount"])
-    _df["date"] = _df["date"].dt.strftime("%Y-%m-%d")
-    _df["description"] = _df["description"].astype(str).str.strip()
-    return _df.sort_values("date").reset_index(drop=True)
-
-
-_stmt_st.divider()
-_stmt_st.header("Import a bank statement")
-_stmt_st.caption(
-    "One place for every bank statement: upload a photo of a paper "
-    "statement, a PDF statement, or a CSV file. The tool reads the "
-    "transactions out of it, then you review and confirm them below "
-    "before downloading them as a CSV for the Bank file box at the top."
-)
-
-_stmt_file = _stmt_st.file_uploader(
-    "Bank statement (photo, PDF or CSV)",
-    type=["png", "jpg", "jpeg", "pdf", "csv"],
-    key="stmt_file",
-)
-
-if _stmt_file is not None:
-    _stmt_id = _stmt_file.name + ":" + str(_stmt_file.size)
-    _stmt_cached = _stmt_st.session_state.get("stmt_result")
-    if not _stmt_cached or _stmt_cached["id"] != _stmt_id:
-        try:
-            _stmt_ext = _stmt_file.name.rsplit(".", 1)[-1].lower()
-            if _stmt_ext == "pdf":
-                _stmt_frame = _stmt_pdf_extract(_stmt_file.getvalue())
-            elif _stmt_ext == "csv":
-                _stmt_frame = _stmt_read_csv(_stmt_file.getvalue())
-            else:
-                _stmt_frame = _stmt_photo_extract(_stmt_file)
-            if "confidence" not in _stmt_frame.columns:
-                _stmt_frame = _stmt_frame.copy()
-                _stmt_frame["confidence"] = "sure"
-            _stmt_st.session_state["stmt_result"] = {
-                "id": _stmt_id, "frame": _stmt_frame,
-            }
-        except Exception as _stmt_exc:
-            _stmt_st.session_state["stmt_result"] = {
-                "id": _stmt_id, "frame": None,
-            }
-            _stmt_st.error("Could not read this file: " + str(_stmt_exc))
-    _stmt_r = _stmt_st.session_state.get("stmt_result") or {}
-    _stmt_f = _stmt_r.get("frame")
-    if _stmt_f is not None:
-        if len(_stmt_f) == 0:
-            _stmt_st.warning(
-                "No transactions could be read from this file. For a "
-                "photo, try a clearer, straight-on picture in good light."
-            )
-        else:
-            _stmt_st.subheader("Review - check every line against the statement")
-            _stmt_unsure = _stmt_f[_stmt_f["confidence"] == "unsure"]
-            if len(_stmt_unsure) > 0:
-                _stmt_lines = "; ".join(
-                    str(_u["date"]) + " " + str(_u["description"]) + " "
-                    + str(_u["amount"])
-                    for _, _u in _stmt_unsure.iterrows()
-                )
-                _stmt_st.warning(
-                    "The reader was UNSURE about " + str(len(_stmt_unsure))
-                    + " row(s) - check these against the statement first: "
-                    + _stmt_lines
-                )
-            _stmt_show = _stmt_f.copy()
-            _stmt_show["note / tag"] = ""
-            _stmt_edited = _stmt_st.data_editor(
-                _stmt_show,
-                key="stmt_editor_" + str(abs(hash(_stmt_id)) % 100000000),
-                num_rows="fixed",
-                disabled=["confidence"],
-            )
-            _stmt_in = float(
-                _stmt_edited.loc[_stmt_edited["amount"] > 0, "amount"].sum())
-            _stmt_out = float(
-                -_stmt_edited.loc[_stmt_edited["amount"] < 0, "amount"].sum())
-            _stmt_c1, _stmt_c2, _stmt_c3, _stmt_c4 = _stmt_st.columns(4)
-            _stmt_c1.metric("Transactions", len(_stmt_edited))
-            _stmt_c2.metric("Money in", round(_stmt_in, 2))
-            _stmt_c3.metric("Money out", round(_stmt_out, 2))
-            _stmt_c4.metric("Net", round(_stmt_in - _stmt_out, 2))
-            _stmt_st.caption(
-                "Check these totals against the totals printed on the "
-                "statement before you confirm."
-            )
-            _stmt_dupes = _stmt_edited[
-                _stmt_edited.duplicated(subset=["date", "amount"], keep=False)
-            ].sort_values(["date", "amount"])
-            if len(_stmt_dupes) > 0:
-                _stmt_dlines = "; ".join(
-                    str(_d["date"]) + " " + str(_d["description"]) + " "
-                    + str(_d["amount"])
-                    for _, _d in _stmt_dupes.iterrows()
-                )
-                _stmt_st.warning(
-                    "Possible duplicates - same date and amount appears "
-                    "more than once: " + _stmt_dlines
-                )
-            else:
-                _stmt_st.success("No duplicate date + amount rows found.")
-            if _stmt_st.button(
-                "Confirm - I have checked these against the statement",
-                key="stmt_confirm",
-            ):
-                _stmt_st.session_state["stmt_confirmed_id"] = _stmt_id
-            if _stmt_st.session_state.get("stmt_confirmed_id") == _stmt_id:
-                _stmt_st.success(
-                    "Confirmed. Download the checked table as bank.csv, "
-                    "then upload it in the Bank file box at the top to "
-                    "reconcile."
-                )
-                _stmt_st.download_button(
-                    "Download as bank.csv",
-                    data=_stmt_edited[["date", "description", "amount"]]
-                    .to_csv(index=False).encode("utf-8"),
-                    file_name="bank_from_statement.csv",
-                    key="stmt_download",
-                )
-
-
-# --- Receipt reader (v1.9 step 1: read + review) ---
-# Upload photos or PDFs of receipts (several at once): Claude
-# vision reads the vendor, date, total, tax and a short
-# description of each one into a multi-row review table. The accountant checks and corrects every field
-# before anything is done with it - AI drafts, the accountant
-# decides. Pairing the receipt with its bank line is the NEXT
-# step; nothing is matched, posted or saved here.
-import pandas as _rcpt_pd
-import streamlit as _rcpt_st
-
-from src.receipt_import import extract_receipt as _rcpt_extract
-
-_rcpt_st.divider()
-_rcpt_st.header("Receipt reader")
-_rcpt_st.caption(
-    "Upload photos or PDFs of your receipts - you can add "
-    "several at once - and the tool reads out the vendor, date, "
-    "total and tax for each one. Check every field in the "
-    "review table below and fix anything the reader got wrong - "
-    "nothing is saved, matched or posted."
-)
-
-_rcpt_file = _rcpt_st.file_uploader(
-    "Receipts (photos or PDFs - you can add several at once)",
-    type=["png", "jpg", "jpeg", "pdf"],
-    key="rcpt_file",
-    accept_multiple_files=True,
-)
-
-if _rcpt_file:
-    _rcpt_files = list(_rcpt_file)
-    _rcpt_id = "|".join(
-        _f.name + ":" + str(_f.size) for _f in _rcpt_files)
-    if _rcpt_st.button("Read these receipts", key="rcpt_read"):
-        _rcpt_frames = []
-        _rcpt_errors = []
-        for _f in _rcpt_files:
-            _one_frame, _one_error = _rcpt_extract(_f)
-            if _one_error:
-                _rcpt_errors.append(
-                    str(_f.name) + ": " + str(_one_error))
-            elif _one_frame is not None and len(_one_frame) > 0:
-                _rcpt_frames.append(_one_frame)
-            else:
-                _rcpt_errors.append(
-                    str(_f.name) + ": nothing could be read")
-        if _rcpt_frames:
-            _rcpt_frame = _rcpt_pd.concat(
-                _rcpt_frames, ignore_index=True)
-            _rcpt_error = None
-        else:
-            _rcpt_frame = None
-            _rcpt_error = (
-                _rcpt_errors[0] if _rcpt_errors
-                else "nothing could be read")
-        _rcpt_st.session_state["rcpt_result"] = {
-            "id": _rcpt_id, "frame": _rcpt_frame,
-            "error": _rcpt_error, "errors": _rcpt_errors,
-        }
-    _rcpt_r = _rcpt_st.session_state.get("rcpt_result") or {}
-    if _rcpt_r.get("id") == _rcpt_id:
-        if _rcpt_r.get("error"):
-            _rcpt_st.error(
-                "Could not read this receipt: " + str(_rcpt_r["error"]))
-        elif _rcpt_r.get("frame") is not None:
-            _rcpt_f = _rcpt_r["frame"]
-            _rcpt_st.subheader(
-                "Review - check every field against the receipt")
-            _rcpt_unsure_n = 0
-            if len(_rcpt_f) > 0 and \
-                    "confidence" in _rcpt_f.columns:
-                _rcpt_unsure_n = int((
-                    _rcpt_f["confidence"].astype(str) == "unsure"
-                ).sum())
-            if _rcpt_unsure_n > 0:
-                _rcpt_st.warning(
-                    "The reader was UNSURE about "
-                    + str(_rcpt_unsure_n)
-                    + " of these receipts - check every field "
-                    "against the paper receipts first."
-                )
-            _rcpt_errs = _rcpt_r.get("errors") or []
-            if _rcpt_errs:
-                _rcpt_st.warning(
-                    "Could not read " + str(len(_rcpt_errs))
-                    + " file(s): " + "; ".join(
-                        str(_e) for _e in _rcpt_errs)
-                )
-            _rcpt_st.data_editor(
-                _rcpt_f,
-                key="rcpt_editor",
-                num_rows="fixed",
-                disabled=["confidence"],
-            )
-            _rcpt_st.caption(
-                "Checked the rows? Those checked rows are the "
-                "drafts. Pairing each receipt with its bank line "
-                "comes in the next step - nothing is posted from "
-                "here."
-            )
-
-
-# --- Receipt pairing (v2.0 step 2: receipt -> bank line) ---
-# Once a receipt has been read and reviewed above, suggest the
-# bank lines it most likely belongs to (src/receipt_match.py
-# scores amount, date and vendor name) and let the accountant
-# pick one and confirm. AI drafts, the accountant decides: a
-# pairing is recorded only when "Confirm pairing" is pressed,
-# and nothing is posted anywhere. Bank lines come from the
-# statement imported in the "Import a bank statement" section
-# in session_state["stmt_result"] - that top section is the
-# only place a bank file is uploaded, so nobody has to wonder
-# which upload box to use.
-import pandas as _pair_pd
-import streamlit as _pair_st
-
-from src.receipt_match import find_matches as _pair_find
-
-
-_pair_r = _pair_st.session_state.get("rcpt_result") or {}
-_pair_frame = _pair_r.get("frame")
-if _pair_frame is not None and len(_pair_frame) > 0 \
-        and not _pair_r.get("error"):
-    _pair_st.subheader("Pair your receipts with their bank lines")
-    _pair_st.caption(
-        "The suggestions below are drafts - check the reason on "
-        "each one, pick the bank line each receipt belongs to, "
-        "and confirm it. Nothing is paired until you do."
-    )
-    _pair_bank = None
-    _pair_stmt = _pair_st.session_state.get("stmt_result") or {}
-    _pair_stmt_frame = _pair_stmt.get("frame")
-    if _pair_stmt_frame is not None and len(_pair_stmt_frame) > 0:
-        _pair_bank = _pair_stmt_frame
-        _pair_st.caption(
-            "Using the bank lines from the statement you imported "
-            "in the section above."
-        )
-    else:
-        _pair_st.info(
-            "First import your bank statement in the 'Import a "
-            "bank statement' section above \u2014 pairing uses those "
-            "bank lines, so there is only one place to upload "
-            "your bank file."
-        )
-    if _pair_bank is not None:
-        _pair_n = len(_pair_frame)
-        _pair_existing = (
-            _pair_st.session_state.get("rcpt_pairings") or [])
-        _pair_done_keys = set()
-        for _pair_rec in _pair_existing:
-            try:
-                _pair_done_keys.add((
-                    str(_pair_rec.get("vendor")),
-                    str(_pair_rec.get("receipt_date")),
-                    float(_pair_rec.get("receipt_total")),
-                ))
-            except (TypeError, ValueError):
-                continue
-        _pair_first_open = None
-        for _pair_j in range(_pair_n):
-            _pair_key_j = (
-                str(_pair_frame.iloc[_pair_j]["vendor"]),
-                str(_pair_frame.iloc[_pair_j]["date"]),
-                float(_pair_frame.iloc[_pair_j]["total"]),
-            )
-            if _pair_key_j not in _pair_done_keys:
-                _pair_first_open = _pair_j
-                break
-        for _pair_i in range(_pair_n):
-            _pair_row = _pair_frame.iloc[_pair_i]
-            _pair_key = (
-                str(_pair_row["vendor"]),
-                str(_pair_row["date"]),
-                float(_pair_row["total"]),
-            )
-            _pair_title = (
-                "Receipt " + str(_pair_i + 1) + " of "
-                + str(_pair_n) + ": " + str(_pair_row["vendor"])
-                + " - " + str(_pair_row["date"]) + " - $"
-                + f"{float(_pair_row['total']):,.2f}"
-                + (" - Paired \u2713"
-                   if _pair_key in _pair_done_keys
-                   else " - Not paired yet")
-            )
-            _pair_exp = _pair_st.expander(
-                _pair_title,
-                expanded=(_pair_i == _pair_first_open),
-            )
-            with _pair_exp:
-                _pair_cands = _pair_find(_pair_row, _pair_bank)
-                if len(_pair_cands) == 0:
-                    _pair_st.info(
-                        "No likely bank lines found for this "
-                        "receipt. The payment may not have "
-                        "reached the bank yet, or it may be "
-                        "inside a combined bank line - it can "
-                        "be paired later when the line appears."
-                    )
-                    continue
-
-                def _pair_label(_pos, _cands=_pair_cands):
-                    _c = _cands[
-                        _cands["bank_row"] == _pos].iloc[0]
-                    return (
-                        str(_c["label"]) + " - " + str(_c["date"])
-                        + " " + str(_c["description"]) + " $"
-                        + f"{float(_c['amount']):,.2f}"
-                        + " (" + str(_c["reason"]) + ")"
-                    )
-
-                _pair_pick = _pair_st.radio(
-                    "Which bank line is this receipt for?",
-                    _pair_cands["bank_row"].tolist(),
-                    format_func=_pair_label,
-                    key=f"pair_pick_{_pair_i}",
-                )
-                if _pair_st.button(
-                        "Confirm pairing",
-                        key=f"pair_confirm_{_pair_i}"):
-                    _pair_bank_line = _pair_bank.reset_index(
-                        drop=True).iloc[int(_pair_pick)]
-                    _pair_record = {
-                        "vendor": str(_pair_row["vendor"]),
-                        "receipt_date": str(_pair_row["date"]),
-                        "receipt_total": float(_pair_row["total"]),
-                        "receipt_tax": float(_pair_row["tax"]),
-                        "bank_date": str(_pair_bank_line["date"]),
-                        "bank_description": str(
-                            _pair_bank_line["description"]),
-                        "bank_amount": float(
-                            _pair_bank_line["amount"]),
-                        "status": "Paired",
-                    }
-                    _pair_st.session_state.setdefault(
-                        "rcpt_pairings", []).append(_pair_record)
-                    _pair_st.success(
-                        "Paired: " + _pair_record["vendor"] + " $"
-                        + f"{_pair_record['receipt_total']:,.2f}"
-                        + " -> " + _pair_record["bank_date"] + " "
-                        + _pair_record["bank_description"] + " $"
-                        + f"{_pair_record['bank_amount']:,.2f}"
-                        + ". Recorded below - nothing has been "
-                        "posted."
-                    )
-    _pair_done = _pair_st.session_state.get("rcpt_pairings") or []
-    if _pair_done:
-        _pair_done_f = _pair_pd.DataFrame(_pair_done)
-        _pair_st.subheader("Pairings you have confirmed")
-        _pair_st.dataframe(_pair_done_f, hide_index=True)
-        _pair_st.download_button(
-            "Download pairings as CSV",
-            data=_pair_done_f.to_csv(index=False).encode("utf-8"),
-            file_name="receipt_pairings.csv",
-            key="pair_download",
-        )
-
-
-# --- Invoice reader (v2.4 step 1: read + review) ---
-# Upload photos or PDFs of supplier invoices (several at
-# once): Claude vision reads the vendor, invoice number,
-# date, due date, total, tax and a short description of each
-# one into a multi-row review table. The accountant checks
-# and corrects every field before anything is done with it -
-# AI drafts, the accountant decides. Matching an invoice to
-# a payment or a bank line is a LATER step; nothing is
-# matched, posted or saved here.
-import pandas as _inv_pd
-import streamlit as _inv_st
-
-from src.invoice_import import extract_invoice as _inv_extract
-
-_inv_st.divider()
-_inv_st.header("Invoice reader")
-_inv_st.caption(
-    "Upload photos or PDFs of your supplier invoices - you "
-    "can add several at once - and the tool reads out the "
-    "vendor, invoice number, date, due date, total and tax "
-    "for each one. Check every field in the review table "
-    "below and fix anything the reader got wrong - nothing "
-    "is saved, matched or posted."
-)
-
-_inv_file = _inv_st.file_uploader(
-    "Invoices (photos or PDFs - you can add several at once)",
-    type=["png", "jpg", "jpeg", "pdf"],
-    key="inv_file",
-    accept_multiple_files=True,
-)
-
-if _inv_file:
-    _inv_files = list(_inv_file)
-    _inv_id = "|".join(
-        _f.name + ":" + str(_f.size) for _f in _inv_files)
-    if _inv_st.button("Read these invoices", key="inv_read"):
-        _inv_frames = []
-        _inv_errors = []
-        for _f in _inv_files:
-            _one_frame, _one_error = _inv_extract(_f)
-            if _one_error:
-                _inv_errors.append(
-                    str(_f.name) + ": " + str(_one_error))
-            elif _one_frame is not None and len(_one_frame) > 0:
-                _inv_frames.append(_one_frame)
-            else:
-                _inv_errors.append(
-                    str(_f.name) + ": nothing could be read")
-        if _inv_frames:
-            _inv_frame = _inv_pd.concat(
-                _inv_frames, ignore_index=True)
-            _inv_error = None
-        else:
-            _inv_frame = None
-            _inv_error = (
-                _inv_errors[0] if _inv_errors
-                else "nothing could be read")
-        _inv_st.session_state["inv_result"] = {
-            "id": _inv_id, "frame": _inv_frame,
-            "error": _inv_error, "errors": _inv_errors,
-        }
-    _inv_r = _inv_st.session_state.get("inv_result") or {}
-    if _inv_r.get("id") == _inv_id:
-        if _inv_r.get("error"):
-            _inv_st.error(
-                "Could not read this invoice: " + str(_inv_r["error"]))
-        elif _inv_r.get("frame") is not None:
-            _inv_f = _inv_r["frame"]
-            _inv_st.subheader(
-                "Review - check every field against the invoice")
-            _inv_unsure_n = 0
-            if len(_inv_f) > 0 and \
-                    "confidence" in _inv_f.columns:
-                _inv_unsure_n = int((
-                    _inv_f["confidence"].astype(str) == "unsure"
-                ).sum())
-            if _inv_unsure_n > 0:
-                _inv_st.warning(
-                    "The reader was UNSURE about "
-                    + str(_inv_unsure_n)
-                    + " of these invoices - check every field "
-                    "against the paper invoices first."
-                )
-            _inv_errs = _inv_r.get("errors") or []
-            if _inv_errs:
-                _inv_st.warning(
-                    "Could not read " + str(len(_inv_errs))
-                    + " file(s): " + "; ".join(
-                        str(_e) for _e in _inv_errs)
-                )
-            _inv_st.data_editor(
-                _inv_f,
-                key="inv_editor",
-                num_rows="fixed",
-                disabled=["confidence"],
-            )
-            _inv_st.caption(
-                "AI drafts - you review and decide; nothing "
-                "is saved, matched or posted."
-            )
-
-
-# --- Invoice pairing (v2.5 step 2: invoice -> bank line) ---
-# Once an invoice has been read and reviewed above, suggest
-# the bank lines it was most likely paid from
-# (src/invoice_match.py scores amount, invoice number,
-# vendor name and how soon after the invoice date the money
-# left) and let the accountant pick one and confirm. AI
-# drafts, the accountant decides: a pairing is recorded only
-# when "Confirm pairing" is pressed, and nothing is posted
-# anywhere. Bank lines come from the statement imported in
-# the "Import a bank statement" section in
-# session_state["stmt_result"] - that top section is the
-# only place a bank file is uploaded, so nobody has to
-# wonder which upload box to use (same rule as receipt
-# pairing).
-import pandas as _invpair_pd
-import streamlit as _invpair_st
-
-from src.invoice_match import find_matches as _invpair_find
-
-
-_invpair_r = _invpair_st.session_state.get("inv_result") or {}
-_invpair_frame = _invpair_r.get("frame")
-if _invpair_frame is not None and len(_invpair_frame) > 0 \
-        and not _invpair_r.get("error"):
-    _invpair_st.subheader("Pair your invoices with their bank lines")
-    _invpair_st.caption(
-        "The suggestions below are drafts - check the reason "
-        "on each one, pick the bank line each invoice was "
-        "paid from, and confirm it. Nothing is paired until "
-        "you do."
-    )
-    _invpair_bank = None
-    _invpair_stmt = _invpair_st.session_state.get("stmt_result") or {}
-    _invpair_stmt_frame = _invpair_stmt.get("frame")
-    if _invpair_stmt_frame is not None and len(_invpair_stmt_frame) > 0:
-        _invpair_bank = _invpair_stmt_frame
-        _invpair_st.caption(
-            "Using the bank lines from the statement you "
-            "imported in the section above."
-        )
-    else:
-        _invpair_st.info(
-            "First import your bank statement in the 'Import a "
-            "bank statement' section above \u2014 pairing uses "
-            "those bank lines, so there is only one place to "
-            "upload your bank file."
-        )
-    if _invpair_bank is not None:
-        _invpair_n = len(_invpair_frame)
-        _invpair_existing = (
-            _invpair_st.session_state.get("inv_pairings") or [])
-        _invpair_done_keys = set()
-        for _invpair_rec in _invpair_existing:
-            try:
-                _invpair_done_keys.add((
-                    str(_invpair_rec.get("vendor")),
-                    str(_invpair_rec.get("invoice_no")),
-                    float(_invpair_rec.get("invoice_total")),
-                ))
-            except (TypeError, ValueError):
-                continue
-        _invpair_first_open = None
-        for _invpair_j in range(_invpair_n):
-            _invpair_key_j = (
-                str(_invpair_frame.iloc[_invpair_j]["vendor"]),
-                str(_invpair_frame.iloc[_invpair_j]["invoice_no"]),
-                float(_invpair_frame.iloc[_invpair_j]["total"]),
-            )
-            if _invpair_key_j not in _invpair_done_keys:
-                _invpair_first_open = _invpair_j
-                break
-        for _invpair_i in range(_invpair_n):
-            _invpair_row = _invpair_frame.iloc[_invpair_i]
-            _invpair_key = (
-                str(_invpair_row["vendor"]),
-                str(_invpair_row["invoice_no"]),
-                float(_invpair_row["total"]),
-            )
-            _invpair_title = (
-                "Invoice " + str(_invpair_i + 1) + " of "
-                + str(_invpair_n) + ": "
-                + str(_invpair_row["vendor"])
-                + " - " + str(_invpair_row["invoice_no"])
-                + " - " + str(_invpair_row["date"]) + " - $"
-                + f"{float(_invpair_row['total']):,.2f}"
-                + (" - Paired \u2713"
-                   if _invpair_key in _invpair_done_keys
-                   else " - Not paired yet")
-            )
-            _invpair_exp = _invpair_st.expander(
-                _invpair_title,
-                expanded=(_invpair_i == _invpair_first_open),
-            )
-            with _invpair_exp:
-                _invpair_cands = _invpair_find(
-                    _invpair_row, _invpair_bank)
-                if len(_invpair_cands) == 0:
-                    _invpair_st.info(
-                        "No likely bank lines found for this "
-                        "invoice. It may not have been paid "
-                        "yet, or the payment may be inside a "
-                        "combined bank line - it can be paired "
-                        "later when the line appears."
-                    )
-                    continue
-
-                def _invpair_label(_pos, _cands=_invpair_cands):
-                    _c = _cands[
-                        _cands["bank_row"] == _pos].iloc[0]
-                    return (
-                        str(_c["label"]) + " - "
-                        + str(_c["bank_date"])
-                        + " " + str(_c["bank_description"]) + " $"
-                        + f"{float(_c['bank_amount']):,.2f}"
-                        + " (" + str(_c["reason"]) + ")"
-                    )
-
-                _invpair_pick = _invpair_st.radio(
-                    "Which bank line paid this invoice?",
-                    _invpair_cands["bank_row"].tolist(),
-                    format_func=_invpair_label,
-                    key=f"inv_pair_pick_{_invpair_i}",
-                )
-                if _invpair_st.button(
-                        "Confirm pairing",
-                        key=f"inv_pair_confirm_{_invpair_i}"):
-                    _invpair_bank_line = _invpair_bank.reset_index(
-                        drop=True).iloc[int(_invpair_pick)]
-                    _invpair_record = {
-                        "vendor": str(_invpair_row["vendor"]),
-                        "invoice_no": str(_invpair_row["invoice_no"]),
-                        "invoice_date": str(_invpair_row["date"]),
-                        "invoice_total": float(_invpair_row["total"]),
-                        "invoice_tax": float(_invpair_row["tax"]),
-                        "bank_date": str(
-                            _invpair_bank_line["date"]),
-                        "bank_description": str(
-                            _invpair_bank_line["description"]),
-                        "bank_amount": float(
-                            _invpair_bank_line["amount"]),
-                        "status": "Paired",
-                    }
-                    _invpair_st.session_state.setdefault(
-                        "inv_pairings", []).append(_invpair_record)
-                    _invpair_st.success(
-                        "Paired: " + _invpair_record["vendor"]
-                        + " " + _invpair_record["invoice_no"] + " $"
-                        + f"{_invpair_record['invoice_total']:,.2f}"
-                        + " -> " + _invpair_record["bank_date"]
-                        + " " + _invpair_record["bank_description"]
-                        + " $"
-                        + f"{_invpair_record['bank_amount']:,.2f}"
-                        + ". Recorded below - nothing has been "
-                        "posted."
-                    )
-    _invpair_done = (
-        _invpair_st.session_state.get("inv_pairings") or [])
-    if _invpair_done:
-        _invpair_done_f = _invpair_pd.DataFrame(_invpair_done)
-        _invpair_st.subheader("Pairings you have confirmed")
-        _invpair_st.dataframe(_invpair_done_f, hide_index=True)
-        _invpair_st.download_button(
-            "Download pairings as CSV",
-            data=_invpair_done_f.to_csv(
-                index=False).encode("utf-8"),
-            file_name="invoice_pairings.csv",
-            key="inv_pair_download",
-        )
-
-
-# --- Payroll calculator (v2.9 steps 3+4: ledger + W-2) ---
-# One paycheck: federal withholding, state withholding
-# (batch 1: PA, NC and the no-income-tax states; every
-# other state warns as not-yet-included), Social
-# Security and Medicare, all in one Calculate run. The
-# federal math lives in src/payroll.py (Pub 15-T
-# Percentage Method Worksheet 1A + FICA) with the tables
-# in src/payroll_tables.py; the state math lives in
-# src/payroll_states.py. Every line of it is shown to
-# the user - AI drafts, the accountant decides. Nothing
-# is saved: the result lives only in session state, and
-# nothing is filed anywhere.
-import pandas as _pay_pd
-import streamlit as _pay_st
-
-from src.payroll import compute_paycheck as _pay_compute
-from src.payroll_states import STATES as _pay_STATES
-from src.payroll_states import (
-    state_withholding as _pay_state_wh)
-from src.payroll_ledger import (
-    append_entry as _led_append)
-from src.payroll_ledger import (
-    employees as _led_employees)
-from src.payroll_ledger import (
-    empty_ledger as _led_empty)
-from src.payroll_ledger import (
-    entries_for as _led_entries_for)
-from src.payroll_ledger import (
-    undo_last as _led_undo_last)
-from src.payroll_ledger import w2_totals as _led_w2_totals
-
-# The app addresses its data files as "data/..."
-# relative paths everywhere (data/bank.csv,
-# data/recurring.csv); the payroll ledger follows the
-# same rule. Writes are best-effort only - see the
-# helpers below.
-_led_path = "data/payroll_ledger.csv"
-
-
-def _led_load_file():
-    """The saved ledger frame, or None when there is no
-    readable ledger file. Never raises."""
-    try:
-        return _pay_pd.read_csv(_led_path, dtype=str)
-    except Exception:
-        return None
-
-
-def _led_save_file(_frame):
-    """Best-effort write of the ledger file. Returns
-    True/False, never raises - on the cloud app the
-    write can fail, and the session ledger plus the
-    downloaded CSV are the fallback."""
-    try:
-        _frame.to_csv(_led_path, index=False)
-        return True
-    except Exception:
-        return False
-
-_pay_state_options = [
-    _pay_code + " - " + _pay_STATES[_pay_code]
-    for _pay_code in _pay_STATES]
-
-
-_pay_st.header("Payroll calculator")
-_pay_st.caption(
-    "Calculator for one paycheck - federal and state "
-    "withholding, Social Security and Medicare in one "
-    "run. Pennsylvania, North Carolina and the "
-    "no-income-tax states are in; more states are added "
-    "in batches. It shows its math; review before you "
-    "pay anyone. This is not a payroll service and "
-    "files nothing."
-)
-_pay_st.caption(
-    "One calculation is never saved on its own. Use "
-    "'Save this paycheck to the ledger' below to keep a "
-    "run in the payroll ledger - saved runs build the "
-    "W-2 draft at the bottom of this section."
-)
-
-_pay_freqs = {
-    "Weekly": 52,
-    "Biweekly": 26,
-    "Semi-monthly": 24,
-    "Monthly": 12,
-}
-_pay_status_map = {
-    "Single": "single",
-    "Married Filing Separately": "single",
-    "Married Filing Jointly": "mfj",
-    "Head of Household": "hoh",
-}
-
-_pay_name = _pay_st.text_input(
-    "Employee name (optional)", key="pay_emp_name")
-_pay_type = _pay_st.radio(
-    "Pay type", ["Hourly", "Salary"],
-    horizontal=True, key="pay_type")
-if _pay_type == "Hourly":
-    _pay_hours = _pay_st.number_input(
-        "Hours worked this pay period", min_value=0.0,
-        value=40.0, step=0.5, key="pay_hours")
-    _pay_rate = _pay_st.number_input(
-        "Hourly rate ($)", min_value=0.0, value=20.0,
-        step=0.25, format="%.2f", key="pay_rate")
-    _pay_salary = 0.0
-else:
-    _pay_salary = _pay_st.number_input(
-        "Annual salary ($)", min_value=0.0, value=52000.0,
-        step=1000.0, format="%.2f", key="pay_salary")
-    _pay_hours = 0.0
-    _pay_rate = 0.0
-_pay_freq_label = _pay_st.selectbox(
-    "Pay frequency", list(_pay_freqs), key="pay_freq")
-_pay_status_label = _pay_st.selectbox(
-    "Filing status (from the employee's W-4)",
-    list(_pay_status_map), key="pay_status")
-_pay_st.caption(
-    "Married Filing Separately uses the Single tables, "
-    "as Pub 15-T directs.")
-_pay_state_label = _pay_st.selectbox(
-    "State (where the employee works)",
-    _pay_state_options,
-    index=_pay_state_options.index("PA - Pennsylvania"),
-    key="pay_state")
-_pay_state_code = _pay_state_label.split(" - ", 1)[0]
-_pay_step2 = _pay_st.checkbox(
-    "W-4 Step 2 box is checked (multiple jobs / spouse "
-    "works)", key="pay_step2")
-_pay_dependents = _pay_st.number_input(
-    "W-4 Step 3 - dependents amount ($ per year)",
-    min_value=0.0, value=0.0, step=100.0, format="%.2f",
-    key="pay_dependents")
-_pay_other_income = _pay_st.number_input(
-    "W-4 Step 4a - other income ($ per year)",
-    min_value=0.0, value=0.0, step=100.0, format="%.2f",
-    key="pay_other_income")
-_pay_deductions = _pay_st.number_input(
-    "W-4 Step 4b - deductions ($ per year)",
-    min_value=0.0, value=0.0, step=100.0, format="%.2f",
-    key="pay_deductions")
-_pay_extra = _pay_st.number_input(
-    "W-4 Step 4c - extra withholding ($ per paycheck)",
-    min_value=0.0, value=0.0, step=5.0, format="%.2f",
-    key="pay_extra")
-_pay_ytd = _pay_st.number_input(
-    "Wages already paid to this employee this year, "
-    "before this paycheck ($)", min_value=0.0, value=0.0,
-    step=1000.0, format="%.2f", key="pay_ytd")
-
-if _pay_st.button("Calculate paycheck", key="pay_calc"):
-    _pay_result = _pay_compute(
-        pay_type="hourly" if _pay_type == "Hourly" else "salary",
-        hours=_pay_hours,
-        rate=_pay_rate,
-        annual_salary=_pay_salary,
-        periods_per_year=_pay_freqs[_pay_freq_label],
-        filing_status=_pay_status_map[_pay_status_label],
-        step2_checked=_pay_step2,
-        dependents_amount=_pay_dependents,
-        other_income=_pay_other_income,
-        deductions=_pay_deductions,
-        extra_per_period=_pay_extra,
-        ytd_wages_before=_pay_ytd,
-    )
-    (_pay_state_amount, _pay_state_steps,
-     _pay_state_status) = _pay_state_wh(
-        _pay_state_code, _pay_result["gross"],
-        _pay_freqs[_pay_freq_label],
-        _pay_status_map[_pay_status_label])
-    _pay_result["state_tax"] = _pay_state_amount
-    _pay_result["state_code"] = _pay_state_code
-    _pay_result["state_name"] = _pay_STATES[_pay_state_code]
-    _pay_result["state_status"] = _pay_state_status
-    _pay_result["state_steps"] = _pay_state_steps
-    _pay_result["total_withheld"] = round(
-        _pay_result["total_withheld"] + _pay_state_amount, 2)
-    _pay_result["net"] = round(
-        _pay_result["gross"]
-        - _pay_result["total_withheld"], 2)
-    _pay_st.session_state["pay_result"] = _pay_result
-    _pay_st.session_state["pay_result_name"] = _pay_name
-
-_pay_done = _pay_st.session_state.get("pay_result")
-if _pay_done:
-    _pay_done_name = (
-        _pay_st.session_state.get("pay_result_name") or "")
-    if _pay_done_name:
-        _pay_st.subheader("Paycheck for " + _pay_done_name)
-    if _pay_done["state_status"] == "pending":
-        _pay_st.warning(
-            "State withholding for "
-            + _pay_done["state_name"] + " ("
-            + _pay_done["state_code"]
-            + ") is not in the calculator yet - it is "
-            "added state by state in batches. The state "
-            "amount below is shown as $0.00 for now; "
-            "check the state's own withholding tables "
-            "before paying.")
-    _pay_cols = _pay_st.columns(6)
-    _pay_cols[0].metric(
-        "Gross pay", "$" + format(_pay_done["gross"], ",.2f"))
-    _pay_cols[1].metric(
-        "Federal tax",
-        "$" + format(_pay_done["federal"], ",.2f"))
-    _pay_cols[2].metric(
-        "Social Security",
-        "$" + format(_pay_done["social_security"], ",.2f"))
-    _pay_cols[3].metric(
-        "Medicare",
-        "$" + format(
-            _pay_done["medicare"]
-            + _pay_done["additional_medicare"], ",.2f"))
-    _pay_cols[4].metric(
-        "State tax",
-        "$" + format(_pay_done["state_tax"], ",.2f"))
-    _pay_cols[5].metric(
-        "Net pay", "$" + format(_pay_done["net"], ",.2f"))
-    if _pay_done["state_status"] == "no_tax":
-        _pay_state_row_label = (
-            "State income tax (" + _pay_done["state_code"]
-            + " - no state wage tax)")
-    elif _pay_done["state_status"] == "pending":
-        _pay_state_row_label = (
-            "State income tax (" + _pay_done["state_code"]
-            + " - not in calculator yet)")
-    else:
-        _pay_state_row_label = (
-            "State income tax (" + _pay_done["state_code"]
-            + ")")
-    _pay_rows = [
-        {"Item": "Gross pay",
-         "Amount": "$" + format(_pay_done["gross"], ",.2f")},
-        {"Item": "Federal income tax",
-         "Amount": "-$" + format(_pay_done["federal"], ",.2f")},
-        {"Item": "Social Security (6.2%)",
-         "Amount": "-$" + format(
-             _pay_done["social_security"], ",.2f")},
-        {"Item": "Medicare (1.45%)",
-         "Amount": "-$" + format(_pay_done["medicare"], ",.2f")},
-        {"Item": "Additional Medicare (0.9%)",
-         "Amount": "-$" + format(
-             _pay_done["additional_medicare"], ",.2f")},
-        {"Item": _pay_state_row_label,
-         "Amount": "-$" + format(
-             _pay_done["state_tax"], ",.2f")},
-        {"Item": "Total withheld",
-         "Amount": "-$" + format(
-             _pay_done["total_withheld"], ",.2f")},
-        {"Item": "Net pay",
-         "Amount": "$" + format(_pay_done["net"], ",.2f")},
-    ]
-    _pay_st.dataframe(
-        _pay_pd.DataFrame(_pay_rows), hide_index=True)
-    with _pay_st.expander("See the math step by step"):
-        for _pay_label, _pay_value in _pay_done["steps"][:-2]:
-            _pay_st.write(
-                "**" + _pay_label + ":** " + str(_pay_value))
-        _pay_st.write(
-            "**State withholding ("
-            + _pay_done["state_code"] + ")**")
-        for _pay_line in _pay_done["state_steps"]:
-            _pay_st.write(_pay_line)
-        _pay_st.write(
-            "**Total withheld:** $"
-            + format(_pay_done["total_withheld"], ",.2f"))
-        _pay_st.write(
-            "**Net pay (gross - total withheld):** $"
-            + format(_pay_done["net"], ",.2f"))
-    _pay_st.caption(
-        "Check every line against the employee's W-4 "
-        "before you pay - nothing here is saved or filed.")
-
-    # --- Save this paycheck to the payroll ledger ---
-    _pay_st.subheader("Save this paycheck")
-    _pay_save_date = _pay_st.date_input(
-        "Pay date", key="pay_save_date")
-    if not _pay_done_name.strip():
-        _pay_st.caption(
-            "Type the employee's name at the top of "
-            "this section first - the ledger groups "
-            "saved paychecks by employee name, so a "
-            "name is needed before a run can be saved.")
-    if _pay_st.button(
-            "Save this paycheck to the ledger",
-            key="pay_save",
-            disabled=not _pay_done_name.strip()):
-        _pay_entry = {
-            "employee": _pay_done_name.strip(),
-            "pay_date": _pay_save_date.isoformat(),
-            "state": _pay_done["state_code"],
-            "gross": _pay_done["gross"],
-            "federal": _pay_done["federal"],
-            "ss_tax": _pay_done["social_security"],
-            "medicare_tax": _pay_done["medicare"],
-            "additional_medicare":
-                _pay_done["additional_medicare"],
-            "state_tax": _pay_done["state_tax"],
-            "net": _pay_done["net"],
-        }
-        _pay_ledger_now = _led_append(
-            _pay_st.session_state.get(
-                "pay_ledger", _led_empty()),
-            _pay_entry)
-        _pay_st.session_state["pay_ledger"] = (
-            _pay_ledger_now)
-        _pay_st.session_state["pay_ledger_loaded"] = True
-        if _led_save_file(_pay_ledger_now):
-            _pay_st.success(
-                "Saved to the payroll ledger - and "
-                "written to data/payroll_ledger.csv on "
-                "this computer.")
-        else:
-            _pay_st.success(
-                "Saved to the payroll ledger for this "
-                "session. (The ledger file could not be "
-                "written here - download the ledger CSV "
-                "below to keep your permanent record.)")
-
-
-
-# --- Payroll ledger + W-2 draft (v2.9 steps 3+4) ---
-# Saved paychecks live in session state and, where the
-# app can write files, in data/payroll_ledger.csv. The
-# downloaded ledger CSV is the permanent record: the
-# copy inside the app can reset when the app restarts,
-# so a downloaded ledger can be uploaded below to
-# restore it. The W-2 built from the ledger is a DRAFT
-# for review - the agent prepares and guides only; it
-# never logs into a government website and never files
-# anything.
-if "pay_ledger" not in _pay_st.session_state:
-    _pay_st.session_state["pay_ledger"] = _led_empty()
-if not _pay_st.session_state.get("pay_ledger_loaded"):
-    _pay_loaded_file = _led_load_file()
-    if _pay_loaded_file is not None:
-        _pay_st.session_state["pay_ledger"] = (
-            _pay_loaded_file)
-    _pay_st.session_state["pay_ledger_loaded"] = True
-_pay_ledger = _pay_st.session_state["pay_ledger"]
-
-_pay_st.subheader("Payroll ledger")
-_pay_st.caption(
-    "The downloaded CSV is your permanent record - "
-    "download it after saving paychecks and upload it "
-    "here to restore. The copy inside the app can reset "
-    "when the app restarts.")
-_pay_restore = _pay_st.file_uploader(
-    "Restore the ledger from a downloaded CSV",
-    type=["csv"], key="pay_ledger_upload")
-if _pay_restore is not None:
-    _pay_restore_sig = (
-        _pay_restore.name + ":" + str(_pay_restore.size))
-    if (_pay_st.session_state.get(
-            "pay_ledger_upload_sig") != _pay_restore_sig):
-        try:
-            _pay_restored = _pay_pd.read_csv(
-                _pay_restore, dtype=str)
-            _pay_st.session_state["pay_ledger"] = (
-                _pay_restored)
-            _pay_st.session_state[
-                "pay_ledger_loaded"] = True
-            _pay_st.session_state[
-                "pay_ledger_upload_sig"] = _pay_restore_sig
-            _led_save_file(_pay_restored)
-            _pay_ledger = _pay_restored
-            _pay_st.success(
-                "Ledger restored from the uploaded CSV.")
-        except Exception:
-            _pay_st.error(
-                "That file could not be read as a ledger "
-                "CSV - the saved ledger was not changed.")
-_pay_emp_options = _led_employees(_pay_ledger)
-_pay_current_name = (_pay_name or "").strip()
-if (_pay_current_name
-        and _pay_current_name not in _pay_emp_options):
-    _pay_emp_options = (
-        [_pay_current_name] + _pay_emp_options)
-if not _pay_emp_options:
-    _pay_st.caption(
-        "No saved paychecks yet. Calculate a paycheck "
-        "above, then save it to start the ledger.")
-else:
-    _pay_led_emp = _pay_st.selectbox(
-        "Employee (ledger)", _pay_emp_options,
-        key="pay_ledger_emp")
-    _pay_emp_frame = _led_entries_for(
-        _pay_ledger, _pay_led_emp)
-    if len(_pay_emp_frame) == 0:
-        _pay_st.caption(
-            "No saved paychecks for " + _pay_led_emp
-            + " yet.")
-    else:
-        _pay_st.dataframe(
-            _pay_emp_frame, hide_index=True)
-        _pay_ytd_parts = []
-        for _pay_year in sorted(
-                set(_pay_emp_frame["pay_date"].str[:4])):
-            _pay_grp = _pay_emp_frame[
-                _pay_emp_frame["pay_date"].str[:4]
-                == _pay_year]
-            _pay_ytd_parts.append(
-                str(_pay_year) + " - gross $"
-                + format(_pay_grp["gross"].sum(), ",.2f")
-                + ", federal $"
-                + format(_pay_grp["federal"].sum(), ",.2f")
-                + ", state $"
-                + format(
-                    _pay_grp["state_tax"].sum(), ",.2f")
-                + ", net $"
-                + format(_pay_grp["net"].sum(), ",.2f"))
-        _pay_st.write(
-            "**Year-to-date totals:** "
-            + "; ".join(_pay_ytd_parts))
-        if _pay_st.button(
-                "Undo last entry for " + _pay_led_emp,
-                key="pay_undo"):
-            _pay_undone = _led_undo_last(
-                _pay_ledger, _pay_led_emp)
-            _pay_st.session_state["pay_ledger"] = (
-                _pay_undone)
-            _pay_st.session_state[
-                "pay_ledger_loaded"] = True
-            _led_save_file(_pay_undone)
-            _pay_ledger = _pay_undone
-            _pay_st.success(
-                "Removed the most recent saved paycheck "
-                "for " + _pay_led_emp + ".")
-    if _led_employees(_pay_ledger):
-        _pay_download_frame = _pay_pd.concat(
-            [_led_entries_for(_pay_ledger, _pay_e)
-             for _pay_e in _led_employees(_pay_ledger)],
-            ignore_index=True)
-    else:
-        _pay_download_frame = _led_empty()
-    _pay_st.download_button(
-        "Download ledger CSV",
-        data=_pay_download_frame.to_csv(
-            index=False).encode("utf-8"),
-        file_name="payroll_ledger.csv",
-        key="pay_ledger_download")
-
-_pay_st.subheader("W-2 draft")
-_pay_st.caption(
-    "Built from the saved ledger runs for one employee "
-    "and one tax year. This is a DRAFT for review - it "
-    "is not an official W-2, and nothing is filed.")
-_pay_w2_emps = _led_employees(_pay_ledger)
-if not _pay_w2_emps:
-    _pay_st.caption(
-        "Save at least one paycheck to the ledger first "
-        "- the W-2 draft is built from saved runs.")
-else:
-    _pay_w2_emp = _pay_st.selectbox(
-        "Employee (W-2)", _pay_w2_emps, key="pay_w2_emp")
-    _pay_w2_frame = _led_entries_for(
-        _pay_ledger, _pay_w2_emp)
-    _pay_w2_years = sorted(
-        {int(_pay_d[:4]) for _pay_d
-         in _pay_w2_frame["pay_date"]
-         if _pay_d[:4].isdigit()},
-        reverse=True)
-    if not _pay_w2_years:
-        _pay_st.caption(
-            "This employee's saved paychecks have no "
-            "readable pay dates, so no W-2 year can be "
-            "picked.")
-    else:
-        _pay_w2_year = _pay_st.selectbox(
-            "Tax year", _pay_w2_years, key="pay_w2_year")
-        _pay_er_name = _pay_st.text_input(
-            "Employer name (for the draft)",
-            key="pay_w2_er_name")
-        _pay_er_ein = _pay_st.text_input(
-            "Employer EIN (for the draft)",
-            key="pay_w2_er_ein")
-        _pay_st.caption(
-            "Employer name and EIN are used only to "
-            "print this draft - they are never saved "
-            "into the ledger.")
-        if _pay_st.button(
-                "Build W-2 draft", key="pay_w2_build"):
-            _pay_st.session_state["pay_w2"] = (
-                _led_w2_totals(
-                    _pay_ledger, _pay_w2_emp,
-                    int(_pay_w2_year)))
-            _pay_st.session_state["pay_w2_er"] = (
-                _pay_er_name, _pay_er_ein)
-        _pay_w2 = _pay_st.session_state.get("pay_w2")
-        if (_pay_w2
-                and _pay_w2["employee"] == _pay_w2_emp
-                and _pay_w2["year"] == int(_pay_w2_year)):
-            (_pay_w2_er_name,
-             _pay_w2_er_ein) = _pay_st.session_state.get(
-                "pay_w2_er", ("", ""))
-            _pay_st.markdown(
-                "#### DRAFT - review every box before filing")
-            _pay_w2_head = [
-                {"Item": "Employer EIN",
-                 "Amount": _pay_w2_er_ein
-                 or "(not entered)"},
-                {"Item": "Employer name",
-                 "Amount": _pay_w2_er_name
-                 or "(not entered)"},
-                {"Item": "Employee name",
-                 "Amount": _pay_w2["employee"]},
-                {"Item": "Tax year",
-                 "Amount": str(_pay_w2["year"])},
-                {"Item": "Saved paychecks in this year",
-                 "Amount": str(_pay_w2["count"])},
-            ]
-            _pay_st.dataframe(
-                _pay_pd.DataFrame(_pay_w2_head),
-                hide_index=True)
-            _pay_w2_state = _pay_w2["state"] or "?"
-            _pay_w2_rows = [
-                {"Box": "1 - Wages, tips, other "
-                 "compensation",
-                 "Amount": "$" + format(
-                     _pay_w2["box1"], ",.2f")},
-                {"Box": "2 - Federal income tax withheld",
-                 "Amount": "$" + format(
-                     _pay_w2["box2"], ",.2f")},
-                {"Box": "3 - Social Security wages",
-                 "Amount": "$" + format(
-                     _pay_w2["box3"], ",.2f")},
-                {"Box": "4 - Social Security tax "
-                 "withheld",
-                 "Amount": "$" + format(
-                     _pay_w2["box4"], ",.2f")},
-                {"Box": "5 - Medicare wages and tips",
-                 "Amount": "$" + format(
-                     _pay_w2["box5"], ",.2f")},
-                {"Box": "6 - Medicare tax withheld",
-                 "Amount": "$" + format(
-                     _pay_w2["box6"], ",.2f")},
-                {"Box": "16 - State wages ("
-                 + _pay_w2_state + ")",
-                 "Amount": "$" + format(
-                     _pay_w2["box16"], ",.2f")},
-                {"Box": "17 - State income tax ("
-                 + _pay_w2_state + ")",
-                 "Amount": "$" + format(
-                     _pay_w2["box17"], ",.2f")},
-            ]
-            _pay_st.dataframe(
-                _pay_pd.DataFrame(_pay_w2_rows),
-                hide_index=True)
-            for _pay_note in _pay_w2["notes"]:
-                _pay_st.warning(_pay_note)
-            _pay_w2_csv_rows = [
-                {"Field": "Employer EIN",
-                 "Value": _pay_w2_er_ein},
-                {"Field": "Employer name",
-                 "Value": _pay_w2_er_name},
-                {"Field": "Employee name",
-                 "Value": _pay_w2["employee"]},
-                {"Field": "Tax year",
-                 "Value": _pay_w2["year"]},
-                {"Field": "State",
-                 "Value": _pay_w2["state"]},
-                {"Field": "Box 1 - Wages, tips, other "
-                 "compensation",
-                 "Value": _pay_w2["box1"]},
-                {"Field": "Box 2 - Federal income tax "
-                 "withheld",
-                 "Value": _pay_w2["box2"]},
-                {"Field": "Box 3 - Social Security wages",
-                 "Value": _pay_w2["box3"]},
-                {"Field": "Box 4 - Social Security tax "
-                 "withheld",
-                 "Value": _pay_w2["box4"]},
-                {"Field": "Box 5 - Medicare wages and "
-                 "tips",
-                 "Value": _pay_w2["box5"]},
-                {"Field": "Box 6 - Medicare tax withheld",
-                 "Value": _pay_w2["box6"]},
-                {"Field": "Box 16 - State wages",
-                 "Value": _pay_w2["box16"]},
-                {"Field": "Box 17 - State income tax",
-                 "Value": _pay_w2["box17"]},
-            ]
-            _pay_st.download_button(
-                "Download W-2 draft (CSV)",
-                data=_pay_pd.DataFrame(
-                    _pay_w2_csv_rows).to_csv(
-                        index=False).encode("utf-8"),
-                file_name="w2_draft.csv",
-                key="pay_w2_download")
-
-with _pay_st.expander("How the employer files this W-2"):
-    _pay_st.write(
-        "1. **Review the draft against the ledger.** "
-        "Every box comes from the saved paychecks - if a "
-        "paycheck is wrong, fix it in the ledger first "
-        "(undo it and re-save), never by editing the "
-        "W-2.")
-    _pay_st.write(
-        "2. **By January 31, file Copy A with the Social "
-        "Security Administration.** It is free through "
-        "SSA Business Services Online (ssa.gov/bso), or "
-        "on paper forms ordered from the IRS.")
-    _pay_st.write(
-        "3. **Give the employee their copies by January "
-        "31** - Copies B, C and 2.")
-    _pay_st.write(
-        "4. **Keep Copy D** with the business records.")
-    _pay_st.write(
-        "5. **File with the state too.** Pennsylvania "
-        "employers, for example, also file the W-2 with "
-        "the PA Department of Revenue (myPATH) and the "
-        "local EIT collector - check your own state's "
-        "rule and deadline.")
-    _pay_st.write(
-        "This agent prepares and guides only - it never "
-        "logs into a government site and never files "
-        "anything for you.")
-with _pay_st.expander(
-        "For the employee: what the boxes mean"):
-    _pay_st.write(
-        "**Box 1** - your total pay that federal income "
-        "tax applies to.")
-    _pay_st.write(
-        "**Box 2** - the federal income tax already "
-        "withheld from that pay.")
-    _pay_st.write(
-        "**Box 3** - your Social Security wages (they "
-        "stop at the year's wage base).")
-    _pay_st.write(
-        "**Box 4** - the Social Security tax already "
-        "withheld.")
-    _pay_st.write(
-        "**Box 5** - your Medicare wages (no wage base).")
-    _pay_st.write(
-        "**Box 6** - the Medicare tax already withheld.")
-    _pay_st.write(
-        "**Box 16** - your state wages.")
-    _pay_st.write(
-        "**Box 17** - the state income tax already "
-        "withheld.")
-    _pay_st.write(
-        "You use this form for your own tax return - "
-        "IRS Free File (irs.gov/freefile) lets most "
-        "people file free.")
 
 # --- Floating assistant panel (v1.6 step 1: text chat) ---
 # A round button fixed at the bottom-right opens a chat panel
@@ -2091,3 +2533,302 @@ else:
             )
         except Exception:
             pass
+
+
+
+# --- v3.1 palette (sidebar layout): the approved mockup
+# colours win over the Soft 3D skin where the two
+# conflict - deep teal sidebar with light text and a
+# lighter-teal highlight pill, mint accents, a very
+# light page, teal primary buttons. This block is
+# emitted last so its rules win at equal specificity.
+# It also lifts the AI Assistant pill clear of
+# Streamlit's bottom-right chrome (bottom: 88px, high
+# z-index) and gives it a gentle pulse ring so a
+# visitor notices it the moment the page opens. ---
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stAppViewContainer"] {
+        background: #f7faf9; }
+    [data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #14665a 0%,
+            #0d4d44 100%); }
+    [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2,
+    [data-testid="stSidebar"] h3, [data-testid="stSidebar"] p,
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
+        color: #eafaf3 !important; }
+    [data-testid="stSidebar"] hr {
+        border-color: rgba(255, 255, 255, 0.25); }
+    .stButton > button, .stDownloadButton > button,
+    .stFormSubmitButton > button,
+    [data-testid="stFormSubmitButton"] > button {
+        background: linear-gradient(145deg, #18826f, #0e4f44);
+        color: #ffffff; border: none; border-radius: 999px;
+        font-weight: 600;
+        box-shadow: 0 4px 12px rgba(13, 77, 68, 0.35); }
+    .stButton > button:hover, .stDownloadButton > button:hover,
+    .stFormSubmitButton > button:hover,
+    [data-testid="stFormSubmitButton"] > button:hover {
+        color: #ffffff;
+        box-shadow: 0 4px 12px rgba(13, 77, 68, 0.5); }
+    .st-key-panel_open_btn { bottom: 88px; z-index: 1001; }
+    .st-key-panel_open_btn button {
+        animation: assistant-pulse 2.4s ease-out infinite; }
+    @keyframes assistant-pulse {
+        0% { box-shadow: 0 0 0 0 rgba(20, 102, 90, 0.45),
+            8px 8px 16px #bccfc6, -8px -8px 16px #ffffff; }
+        70% { box-shadow: 0 0 0 14px rgba(20, 102, 90, 0),
+            8px 8px 16px #bccfc6, -8px -8px 16px #ffffff; }
+        100% { box-shadow: 0 0 0 0 rgba(20, 102, 90, 0),
+            8px 8px 16px #bccfc6, -8px -8px 16px #ffffff; } }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# --- v3.2 layout polish (mockup fidelity): light gray
+# page, the sidebar as a floating deep-teal panel, the
+# nav as full-width menu rows (this block's
+# radio-row rules are superseded by the v3.3
+# button nav below), the gradient top banner,
+# and white metric /
+# tool cards on the Dashboard. Emitted last so its
+# rules win at equal specificity. The v3.1 AI
+# Assistant pill rules (bottom: 88px + pulse) are NOT
+# touched by this block. ---
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stAppViewContainer"] {
+        background: #f2f4f3; }
+    section[data-testid="stSidebar"]:has(
+        [data-testid="stSidebarContent"]) {
+        background: #f2f4f3; }
+    [data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+        background: linear-gradient(180deg, #0a4a3f 0%,
+            #06362d 100%);
+        border-radius: 18px; margin: 12px;
+        height: calc(100vh - 24px); overflow: hidden;
+        box-shadow: 0 12px 32px rgba(6, 54, 45, 0.35); }
+    [data-testid="stSidebar"]
+        [data-testid="stSidebarUserContent"] {
+        background: transparent; }
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
+        opacity: 0.88; }
+    [data-testid="stSidebar"] .stButton > button {
+        background: transparent; color: #eafaf3;
+        box-shadow: none; border: none; border-radius: 12px;
+        font-weight: 500; padding: 0.5rem 0.85rem;
+        width: 100%; justify-content: flex-start; }
+    [data-testid="stSidebar"] .stButton > button:hover {
+        background: rgba(255, 255, 255, 0.13);
+        color: #ffffff; box-shadow: none; }
+    .mk-banner { display: flex; align-items: center;
+        gap: 22px; flex-wrap: wrap;
+        background: linear-gradient(90deg, #0c6b58 0%,
+            #3aa78d 55%, #a9dcc9 100%);
+        border-radius: 16px; padding: 16px 24px;
+        margin: 2px 0 14px 0;
+        box-shadow: 0 6px 18px rgba(6, 54, 45, 0.18); }
+    .mk-banner-title { color: #ffffff; font-size: 1.9rem;
+        font-weight: 800; letter-spacing: -0.01em; }
+    .mk-stepper { display: flex; align-items: center;
+        gap: 8px; flex: 1 1 auto; justify-content: center;
+        flex-wrap: wrap; }
+    .mk-step { display: flex; align-items: center; gap: 6px;
+        color: #eafaf3; font-size: 0.92rem;
+        white-space: nowrap; }
+    .mk-circle { width: 30px; height: 30px; flex: 0 0 30px;
+        border-radius: 999px;
+        border: 2px solid rgba(255, 255, 255, 0.85);
+        display: flex; align-items: center;
+        justify-content: center; font-weight: 700;
+        color: #ffffff; }
+    .mk-step.mk-active { color: #ffffff; font-weight: 700; }
+    .mk-circle.mk-on { background: #ffffff; color: #0b3d34;
+        border-color: #ffffff; }
+    .mk-line { width: 26px; height: 2px;
+        background: rgba(255, 255, 255, 0.55); }
+    .mk-banner-icons { display: flex; align-items: center;
+        gap: 10px; margin-left: auto; }
+    .mk-icon { width: 34px; height: 34px; border-radius: 999px;
+        border: 2px solid rgba(255, 255, 255, 0.7);
+        color: #ffffff; display: flex; align-items: center;
+        justify-content: center; }
+    .mk-avatar { width: 38px; height: 38px;
+        border-radius: 999px; background: #dff2ec;
+        color: #0b6e5c; display: flex; align-items: center;
+        justify-content: center; font-weight: 800; }
+    .mk-metrics { display: flex; gap: 14px; flex-wrap: wrap;
+        margin: 4px 0 16px 0; }
+    .mk-metric { flex: 1 1 140px; background: #ffffff;
+        border-radius: 16px; padding: 18px 14px;
+        text-align: center;
+        box-shadow: 0 4px 16px rgba(6, 54, 45, 0.08); }
+    .mk-metric-icon { width: 46px; height: 46px;
+        margin: 0 auto 10px auto; background: #d9f0e7;
+        color: #0d6e5f; border-radius: 999px; display: flex;
+        align-items: center; justify-content: center;
+        font-size: 1.15rem; font-weight: 700; }
+    .mk-metric-label { color: #5a6d68; font-size: 0.92rem; }
+    .mk-metric-value { color: #12212b; font-size: 1.65rem;
+        font-weight: 800; margin: 2px 0; }
+    .mk-metric-cap { color: #2e7d6b; font-size: 0.8rem; }
+    .mk-tools { background: #ffffff; border-radius: 16px;
+        padding: 18px 20px; margin-bottom: 16px;
+        box-shadow: 0 4px 16px rgba(6, 54, 45, 0.08); }
+    .mk-tools-title { font-size: 1.25rem; font-weight: 700;
+        color: #102a26; margin-bottom: 6px; }
+    .mk-tool-row { display: flex; gap: 12px;
+        align-items: flex-start; padding: 9px 10px;
+        border-radius: 12px; }
+    .mk-tool-row + .mk-tool-row {
+        border-top: 1px solid #eef3f1; }
+    .mk-tool-icon { width: 34px; height: 34px; flex: 0 0 34px;
+        background: #e7f4ef; color: #0d6e5f;
+        border-radius: 10px; display: flex;
+        align-items: center; justify-content: center;
+        font-weight: 700; }
+    .mk-tool-name { font-weight: 700; color: #12212b; }
+    .mk-tool-desc { color: #44554f; font-size: 0.92rem; }
+    .mk-tool-accent { background: linear-gradient(90deg,
+        #e3f4ee, #f2faf7); border: 1px solid #bfe3d8;
+        margin-top: 6px; }
+    .stApp h2 { font-weight: 800; color: #102a26;
+        letter-spacing: -0.01em; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# --- v3.3 nav buttons: the sidebar nav is ten real
+# buttons now (see _NAV_PAGES above). These rules are
+# scoped to the sidebar's nav buttons only, via their
+# st-key-nav_btn_* classes - main-area primary buttons
+# (Calculate paycheck and friends) keep the v3.1
+# gradient look. The current page's button is
+# type="primary" and becomes the mockup's pale-mint
+# pill (#cfe8e2 background, dark #0b3d34 bold text);
+# the other nine are quiet menu rows - transparent,
+# white 0.92-alpha text, 10px radius, lightening on
+# hover. The primary rules carry !important because
+# the v3.1 sidebar text rule colours every sidebar
+# paragraph (a button's label is one) light with
+# !important; the pill's label paragraph is pinned
+# dark by the last-but-one rule below. Emitted last
+# so these rules win at equal specificity. ---
+st.markdown(
+    """
+    <style>
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button {
+        background: transparent; border: none;
+        box-shadow: none; border-radius: 10px;
+        color: rgba(255, 255, 255, 0.92);
+        font-weight: 500; text-align: left;
+        justify-content: flex-start;
+        padding: 0.5rem 0.85rem; margin: 0 0 2px 0;
+        width: 100%; }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button:hover {
+        background: rgba(255, 255, 255, 0.10);
+        color: #ffffff; box-shadow: none; }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button[kind="primary"],
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        [data-testid="stBaseButton-primary"] {
+        background: #cfe8e2 !important;
+        color: #0b3d34 !important; font-weight: 700;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button[kind="primary"]:hover,
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        [data-testid="stBaseButton-primary"]:hover {
+        background: #cfe8e2 !important;
+        color: #0b3d34 !important; }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button[kind="primary"] p,
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        [data-testid="stBaseButton-primary"] p {
+        color: #0b3d34 !important; font-weight: 700; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# --- v3.4 clickable tool rows: the Dashboard "Your
+# tools" card is a keyed container (tools_card) of
+# real buttons now. The container takes the v3.2
+# .mk-tools card look (white, 16px radius, soft
+# shadow, same padding and bottom margin); the
+# buttons take the .mk-tool-row look - transparent,
+# left-aligned, 12px radius, a hairline separator
+# above every row but the first, the bold name
+# pinned dark (#12212b) at full size while the
+# description keeps the softer grey (#44554f), and
+# a pale-mint tint on hover. The AI Assistant
+# button keeps the v3.2 accent row's mint gradient
+# + border and its 6px top margin. Scoped to
+# .st-key-tools_card, so nothing outside the
+# Dashboard card is affected. Emitted last so these
+# rules win at equal specificity. ---
+st.markdown(
+    """
+    <style>
+    .st-key-tools_card { background: #ffffff;
+        border: none; border-radius: 16px;
+        padding: 18px 20px; margin-bottom: 16px;
+        box-shadow: 0 4px 16px rgba(6, 54, 45, 0.08); }
+    .st-key-tools_card [data-testid="stVerticalBlock"] {
+        gap: 0.15rem; }
+    .st-key-tools_card [class*="st-key-tool_btn_"] {
+        border-top: 1px solid #eef3f1; }
+    .st-key-tools_card .st-key-tool_btn_close {
+        border-top: none; }
+    .st-key-tools_card [class*="st-key-tool_btn_"]
+        button {
+        background: transparent; border: none;
+        box-shadow: none; border-radius: 12px;
+        color: #44554f; font-size: 0.92rem;
+        font-weight: 400; text-align: left;
+        justify-content: flex-start;
+        padding: 9px 10px; width: 100%;
+        height: auto; white-space: normal;
+        cursor: pointer; }
+    .st-key-tools_card [class*="st-key-tool_btn_"]
+        button:hover {
+        background: #eef7f3; color: #44554f;
+        box-shadow: none; }
+    .st-key-tools_card [class*="st-key-tool_btn_"]
+        button:active,
+    .st-key-tools_card [class*="st-key-tool_btn_"]
+        button:focus {
+        background: #e7f4ef; color: #44554f;
+        box-shadow: none; }
+    .st-key-tools_card [class*="st-key-tool_btn_"]
+        button p {
+        text-align: left; white-space: normal; }
+    .st-key-tools_card [class*="st-key-tool_btn_"]
+        button strong {
+        color: #12212b; font-size: 1rem;
+        font-weight: 700; }
+    .st-key-tools_card .st-key-tool_btn_assistant {
+        border-top: none; margin-top: 6px; }
+    .st-key-tools_card .st-key-tool_btn_assistant
+        button {
+        background: linear-gradient(90deg, #e3f4ee,
+        #f2faf7); border: 1px solid #bfe3d8; }
+    .st-key-tools_card .st-key-tool_btn_assistant
+        button:hover {
+        background: linear-gradient(90deg, #d9f0e7,
+        #eaf7f2); }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
