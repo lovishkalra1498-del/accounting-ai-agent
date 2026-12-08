@@ -1243,7 +1243,7 @@ if _invpair_frame is not None and len(_invpair_frame) > 0 \
         )
 
 
-# --- Payroll calculator (v2.8 step 2: + state engine) ---
+# --- Payroll calculator (v2.9 steps 3+4: ledger + W-2) ---
 # One paycheck: federal withholding, state withholding
 # (batch 1: PA, NC and the no-income-tax states; every
 # other state warns as not-yet-included), Social
@@ -1262,6 +1262,45 @@ from src.payroll import compute_paycheck as _pay_compute
 from src.payroll_states import STATES as _pay_STATES
 from src.payroll_states import (
     state_withholding as _pay_state_wh)
+from src.payroll_ledger import (
+    append_entry as _led_append)
+from src.payroll_ledger import (
+    employees as _led_employees)
+from src.payroll_ledger import (
+    empty_ledger as _led_empty)
+from src.payroll_ledger import (
+    entries_for as _led_entries_for)
+from src.payroll_ledger import (
+    undo_last as _led_undo_last)
+from src.payroll_ledger import w2_totals as _led_w2_totals
+
+# The app addresses its data files as "data/..."
+# relative paths everywhere (data/bank.csv,
+# data/recurring.csv); the payroll ledger follows the
+# same rule. Writes are best-effort only - see the
+# helpers below.
+_led_path = "data/payroll_ledger.csv"
+
+
+def _led_load_file():
+    """The saved ledger frame, or None when there is no
+    readable ledger file. Never raises."""
+    try:
+        return _pay_pd.read_csv(_led_path, dtype=str)
+    except Exception:
+        return None
+
+
+def _led_save_file(_frame):
+    """Best-effort write of the ledger file. Returns
+    True/False, never raises - on the cloud app the
+    write can fail, and the session ledger plus the
+    downloaded CSV are the fallback."""
+    try:
+        _frame.to_csv(_led_path, index=False)
+        return True
+    except Exception:
+        return False
 
 _pay_state_options = [
     _pay_code + " - " + _pay_STATES[_pay_code]
@@ -1279,8 +1318,10 @@ _pay_st.caption(
     "files nothing."
 )
 _pay_st.caption(
-    "Nothing is saved - this calculation lives only in "
-    "this session and is gone when the page closes."
+    "One calculation is never saved on its own. Use "
+    "'Save this paycheck to the ledger' below to keep a "
+    "run in the payroll ledger - saved runs build the "
+    "W-2 draft at the bottom of this section."
 )
 
 _pay_freqs = {
@@ -1476,6 +1517,377 @@ if _pay_done:
         "Check every line against the employee's W-4 "
         "before you pay - nothing here is saved or filed.")
 
+    # --- Save this paycheck to the payroll ledger ---
+    _pay_st.subheader("Save this paycheck")
+    _pay_save_date = _pay_st.date_input(
+        "Pay date", key="pay_save_date")
+    if not _pay_done_name.strip():
+        _pay_st.caption(
+            "Type the employee's name at the top of "
+            "this section first - the ledger groups "
+            "saved paychecks by employee name, so a "
+            "name is needed before a run can be saved.")
+    if _pay_st.button(
+            "Save this paycheck to the ledger",
+            key="pay_save",
+            disabled=not _pay_done_name.strip()):
+        _pay_entry = {
+            "employee": _pay_done_name.strip(),
+            "pay_date": _pay_save_date.isoformat(),
+            "state": _pay_done["state_code"],
+            "gross": _pay_done["gross"],
+            "federal": _pay_done["federal"],
+            "ss_tax": _pay_done["social_security"],
+            "medicare_tax": _pay_done["medicare"],
+            "additional_medicare":
+                _pay_done["additional_medicare"],
+            "state_tax": _pay_done["state_tax"],
+            "net": _pay_done["net"],
+        }
+        _pay_ledger_now = _led_append(
+            _pay_st.session_state.get(
+                "pay_ledger", _led_empty()),
+            _pay_entry)
+        _pay_st.session_state["pay_ledger"] = (
+            _pay_ledger_now)
+        _pay_st.session_state["pay_ledger_loaded"] = True
+        if _led_save_file(_pay_ledger_now):
+            _pay_st.success(
+                "Saved to the payroll ledger - and "
+                "written to data/payroll_ledger.csv on "
+                "this computer.")
+        else:
+            _pay_st.success(
+                "Saved to the payroll ledger for this "
+                "session. (The ledger file could not be "
+                "written here - download the ledger CSV "
+                "below to keep your permanent record.)")
+
+
+
+# --- Payroll ledger + W-2 draft (v2.9 steps 3+4) ---
+# Saved paychecks live in session state and, where the
+# app can write files, in data/payroll_ledger.csv. The
+# downloaded ledger CSV is the permanent record: the
+# copy inside the app can reset when the app restarts,
+# so a downloaded ledger can be uploaded below to
+# restore it. The W-2 built from the ledger is a DRAFT
+# for review - the agent prepares and guides only; it
+# never logs into a government website and never files
+# anything.
+if "pay_ledger" not in _pay_st.session_state:
+    _pay_st.session_state["pay_ledger"] = _led_empty()
+if not _pay_st.session_state.get("pay_ledger_loaded"):
+    _pay_loaded_file = _led_load_file()
+    if _pay_loaded_file is not None:
+        _pay_st.session_state["pay_ledger"] = (
+            _pay_loaded_file)
+    _pay_st.session_state["pay_ledger_loaded"] = True
+_pay_ledger = _pay_st.session_state["pay_ledger"]
+
+_pay_st.subheader("Payroll ledger")
+_pay_st.caption(
+    "The downloaded CSV is your permanent record - "
+    "download it after saving paychecks and upload it "
+    "here to restore. The copy inside the app can reset "
+    "when the app restarts.")
+_pay_restore = _pay_st.file_uploader(
+    "Restore the ledger from a downloaded CSV",
+    type=["csv"], key="pay_ledger_upload")
+if _pay_restore is not None:
+    _pay_restore_sig = (
+        _pay_restore.name + ":" + str(_pay_restore.size))
+    if (_pay_st.session_state.get(
+            "pay_ledger_upload_sig") != _pay_restore_sig):
+        try:
+            _pay_restored = _pay_pd.read_csv(
+                _pay_restore, dtype=str)
+            _pay_st.session_state["pay_ledger"] = (
+                _pay_restored)
+            _pay_st.session_state[
+                "pay_ledger_loaded"] = True
+            _pay_st.session_state[
+                "pay_ledger_upload_sig"] = _pay_restore_sig
+            _led_save_file(_pay_restored)
+            _pay_ledger = _pay_restored
+            _pay_st.success(
+                "Ledger restored from the uploaded CSV.")
+        except Exception:
+            _pay_st.error(
+                "That file could not be read as a ledger "
+                "CSV - the saved ledger was not changed.")
+_pay_emp_options = _led_employees(_pay_ledger)
+_pay_current_name = (_pay_name or "").strip()
+if (_pay_current_name
+        and _pay_current_name not in _pay_emp_options):
+    _pay_emp_options = (
+        [_pay_current_name] + _pay_emp_options)
+if not _pay_emp_options:
+    _pay_st.caption(
+        "No saved paychecks yet. Calculate a paycheck "
+        "above, then save it to start the ledger.")
+else:
+    _pay_led_emp = _pay_st.selectbox(
+        "Employee (ledger)", _pay_emp_options,
+        key="pay_ledger_emp")
+    _pay_emp_frame = _led_entries_for(
+        _pay_ledger, _pay_led_emp)
+    if len(_pay_emp_frame) == 0:
+        _pay_st.caption(
+            "No saved paychecks for " + _pay_led_emp
+            + " yet.")
+    else:
+        _pay_st.dataframe(
+            _pay_emp_frame, hide_index=True)
+        _pay_ytd_parts = []
+        for _pay_year in sorted(
+                set(_pay_emp_frame["pay_date"].str[:4])):
+            _pay_grp = _pay_emp_frame[
+                _pay_emp_frame["pay_date"].str[:4]
+                == _pay_year]
+            _pay_ytd_parts.append(
+                str(_pay_year) + " - gross $"
+                + format(_pay_grp["gross"].sum(), ",.2f")
+                + ", federal $"
+                + format(_pay_grp["federal"].sum(), ",.2f")
+                + ", state $"
+                + format(
+                    _pay_grp["state_tax"].sum(), ",.2f")
+                + ", net $"
+                + format(_pay_grp["net"].sum(), ",.2f"))
+        _pay_st.write(
+            "**Year-to-date totals:** "
+            + "; ".join(_pay_ytd_parts))
+        if _pay_st.button(
+                "Undo last entry for " + _pay_led_emp,
+                key="pay_undo"):
+            _pay_undone = _led_undo_last(
+                _pay_ledger, _pay_led_emp)
+            _pay_st.session_state["pay_ledger"] = (
+                _pay_undone)
+            _pay_st.session_state[
+                "pay_ledger_loaded"] = True
+            _led_save_file(_pay_undone)
+            _pay_ledger = _pay_undone
+            _pay_st.success(
+                "Removed the most recent saved paycheck "
+                "for " + _pay_led_emp + ".")
+    if _led_employees(_pay_ledger):
+        _pay_download_frame = _pay_pd.concat(
+            [_led_entries_for(_pay_ledger, _pay_e)
+             for _pay_e in _led_employees(_pay_ledger)],
+            ignore_index=True)
+    else:
+        _pay_download_frame = _led_empty()
+    _pay_st.download_button(
+        "Download ledger CSV",
+        data=_pay_download_frame.to_csv(
+            index=False).encode("utf-8"),
+        file_name="payroll_ledger.csv",
+        key="pay_ledger_download")
+
+_pay_st.subheader("W-2 draft")
+_pay_st.caption(
+    "Built from the saved ledger runs for one employee "
+    "and one tax year. This is a DRAFT for review - it "
+    "is not an official W-2, and nothing is filed.")
+_pay_w2_emps = _led_employees(_pay_ledger)
+if not _pay_w2_emps:
+    _pay_st.caption(
+        "Save at least one paycheck to the ledger first "
+        "- the W-2 draft is built from saved runs.")
+else:
+    _pay_w2_emp = _pay_st.selectbox(
+        "Employee (W-2)", _pay_w2_emps, key="pay_w2_emp")
+    _pay_w2_frame = _led_entries_for(
+        _pay_ledger, _pay_w2_emp)
+    _pay_w2_years = sorted(
+        {int(_pay_d[:4]) for _pay_d
+         in _pay_w2_frame["pay_date"]
+         if _pay_d[:4].isdigit()},
+        reverse=True)
+    if not _pay_w2_years:
+        _pay_st.caption(
+            "This employee's saved paychecks have no "
+            "readable pay dates, so no W-2 year can be "
+            "picked.")
+    else:
+        _pay_w2_year = _pay_st.selectbox(
+            "Tax year", _pay_w2_years, key="pay_w2_year")
+        _pay_er_name = _pay_st.text_input(
+            "Employer name (for the draft)",
+            key="pay_w2_er_name")
+        _pay_er_ein = _pay_st.text_input(
+            "Employer EIN (for the draft)",
+            key="pay_w2_er_ein")
+        _pay_st.caption(
+            "Employer name and EIN are used only to "
+            "print this draft - they are never saved "
+            "into the ledger.")
+        if _pay_st.button(
+                "Build W-2 draft", key="pay_w2_build"):
+            _pay_st.session_state["pay_w2"] = (
+                _led_w2_totals(
+                    _pay_ledger, _pay_w2_emp,
+                    int(_pay_w2_year)))
+            _pay_st.session_state["pay_w2_er"] = (
+                _pay_er_name, _pay_er_ein)
+        _pay_w2 = _pay_st.session_state.get("pay_w2")
+        if (_pay_w2
+                and _pay_w2["employee"] == _pay_w2_emp
+                and _pay_w2["year"] == int(_pay_w2_year)):
+            (_pay_w2_er_name,
+             _pay_w2_er_ein) = _pay_st.session_state.get(
+                "pay_w2_er", ("", ""))
+            _pay_st.markdown(
+                "#### DRAFT - review every box before filing")
+            _pay_w2_head = [
+                {"Item": "Employer EIN",
+                 "Amount": _pay_w2_er_ein
+                 or "(not entered)"},
+                {"Item": "Employer name",
+                 "Amount": _pay_w2_er_name
+                 or "(not entered)"},
+                {"Item": "Employee name",
+                 "Amount": _pay_w2["employee"]},
+                {"Item": "Tax year",
+                 "Amount": str(_pay_w2["year"])},
+                {"Item": "Saved paychecks in this year",
+                 "Amount": str(_pay_w2["count"])},
+            ]
+            _pay_st.dataframe(
+                _pay_pd.DataFrame(_pay_w2_head),
+                hide_index=True)
+            _pay_w2_state = _pay_w2["state"] or "?"
+            _pay_w2_rows = [
+                {"Box": "1 - Wages, tips, other "
+                 "compensation",
+                 "Amount": "$" + format(
+                     _pay_w2["box1"], ",.2f")},
+                {"Box": "2 - Federal income tax withheld",
+                 "Amount": "$" + format(
+                     _pay_w2["box2"], ",.2f")},
+                {"Box": "3 - Social Security wages",
+                 "Amount": "$" + format(
+                     _pay_w2["box3"], ",.2f")},
+                {"Box": "4 - Social Security tax "
+                 "withheld",
+                 "Amount": "$" + format(
+                     _pay_w2["box4"], ",.2f")},
+                {"Box": "5 - Medicare wages and tips",
+                 "Amount": "$" + format(
+                     _pay_w2["box5"], ",.2f")},
+                {"Box": "6 - Medicare tax withheld",
+                 "Amount": "$" + format(
+                     _pay_w2["box6"], ",.2f")},
+                {"Box": "16 - State wages ("
+                 + _pay_w2_state + ")",
+                 "Amount": "$" + format(
+                     _pay_w2["box16"], ",.2f")},
+                {"Box": "17 - State income tax ("
+                 + _pay_w2_state + ")",
+                 "Amount": "$" + format(
+                     _pay_w2["box17"], ",.2f")},
+            ]
+            _pay_st.dataframe(
+                _pay_pd.DataFrame(_pay_w2_rows),
+                hide_index=True)
+            for _pay_note in _pay_w2["notes"]:
+                _pay_st.warning(_pay_note)
+            _pay_w2_csv_rows = [
+                {"Field": "Employer EIN",
+                 "Value": _pay_w2_er_ein},
+                {"Field": "Employer name",
+                 "Value": _pay_w2_er_name},
+                {"Field": "Employee name",
+                 "Value": _pay_w2["employee"]},
+                {"Field": "Tax year",
+                 "Value": _pay_w2["year"]},
+                {"Field": "State",
+                 "Value": _pay_w2["state"]},
+                {"Field": "Box 1 - Wages, tips, other "
+                 "compensation",
+                 "Value": _pay_w2["box1"]},
+                {"Field": "Box 2 - Federal income tax "
+                 "withheld",
+                 "Value": _pay_w2["box2"]},
+                {"Field": "Box 3 - Social Security wages",
+                 "Value": _pay_w2["box3"]},
+                {"Field": "Box 4 - Social Security tax "
+                 "withheld",
+                 "Value": _pay_w2["box4"]},
+                {"Field": "Box 5 - Medicare wages and "
+                 "tips",
+                 "Value": _pay_w2["box5"]},
+                {"Field": "Box 6 - Medicare tax withheld",
+                 "Value": _pay_w2["box6"]},
+                {"Field": "Box 16 - State wages",
+                 "Value": _pay_w2["box16"]},
+                {"Field": "Box 17 - State income tax",
+                 "Value": _pay_w2["box17"]},
+            ]
+            _pay_st.download_button(
+                "Download W-2 draft (CSV)",
+                data=_pay_pd.DataFrame(
+                    _pay_w2_csv_rows).to_csv(
+                        index=False).encode("utf-8"),
+                file_name="w2_draft.csv",
+                key="pay_w2_download")
+
+with _pay_st.expander("How the employer files this W-2"):
+    _pay_st.write(
+        "1. **Review the draft against the ledger.** "
+        "Every box comes from the saved paychecks - if a "
+        "paycheck is wrong, fix it in the ledger first "
+        "(undo it and re-save), never by editing the "
+        "W-2.")
+    _pay_st.write(
+        "2. **By January 31, file Copy A with the Social "
+        "Security Administration.** It is free through "
+        "SSA Business Services Online (ssa.gov/bso), or "
+        "on paper forms ordered from the IRS.")
+    _pay_st.write(
+        "3. **Give the employee their copies by January "
+        "31** - Copies B, C and 2.")
+    _pay_st.write(
+        "4. **Keep Copy D** with the business records.")
+    _pay_st.write(
+        "5. **File with the state too.** Pennsylvania "
+        "employers, for example, also file the W-2 with "
+        "the PA Department of Revenue (myPATH) and the "
+        "local EIT collector - check your own state's "
+        "rule and deadline.")
+    _pay_st.write(
+        "This agent prepares and guides only - it never "
+        "logs into a government site and never files "
+        "anything for you.")
+with _pay_st.expander(
+        "For the employee: what the boxes mean"):
+    _pay_st.write(
+        "**Box 1** - your total pay that federal income "
+        "tax applies to.")
+    _pay_st.write(
+        "**Box 2** - the federal income tax already "
+        "withheld from that pay.")
+    _pay_st.write(
+        "**Box 3** - your Social Security wages (they "
+        "stop at the year's wage base).")
+    _pay_st.write(
+        "**Box 4** - the Social Security tax already "
+        "withheld.")
+    _pay_st.write(
+        "**Box 5** - your Medicare wages (no wage base).")
+    _pay_st.write(
+        "**Box 6** - the Medicare tax already withheld.")
+    _pay_st.write(
+        "**Box 16** - your state wages.")
+    _pay_st.write(
+        "**Box 17** - the state income tax already "
+        "withheld.")
+    _pay_st.write(
+        "You use this form for your own tax return - "
+        "IRS Free File (irs.gov/freefile) lets most "
+        "people file free.")
 
 # --- Floating assistant panel (v1.6 step 1: text chat) ---
 # A round button fixed at the bottom-right opens a chat panel
