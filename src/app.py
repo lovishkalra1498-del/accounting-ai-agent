@@ -1243,6 +1243,166 @@ if _invpair_frame is not None and len(_invpair_frame) > 0 \
         )
 
 
+# --- Payroll calculator (v2.7 step 1: federal engine) ---
+# One paycheck, federal taxes only in this step (state
+# withholding comes later). The math lives in
+# src/payroll.py (Pub 15-T Percentage Method Worksheet 1A
+# + FICA) with the tables in src/payroll_tables.py, and
+# every line of it is shown to the user - AI drafts, the
+# accountant decides. Nothing is saved: the result lives
+# only in session state, and nothing is filed anywhere.
+import pandas as _pay_pd
+import streamlit as _pay_st
+
+from src.payroll import compute_paycheck as _pay_compute
+
+
+_pay_st.header("Payroll calculator")
+_pay_st.caption(
+    "Calculator for one paycheck - federal taxes only in "
+    "this step (state withholding comes next). It shows "
+    "its math; review before you pay anyone. This is not "
+    "a payroll service and files nothing."
+)
+_pay_st.caption(
+    "Nothing is saved - this calculation lives only in "
+    "this session and is gone when the page closes."
+)
+
+_pay_freqs = {
+    "Weekly": 52,
+    "Biweekly": 26,
+    "Semi-monthly": 24,
+    "Monthly": 12,
+}
+_pay_status_map = {
+    "Single": "single",
+    "Married Filing Separately": "single",
+    "Married Filing Jointly": "mfj",
+    "Head of Household": "hoh",
+}
+
+_pay_name = _pay_st.text_input(
+    "Employee name (optional)", key="pay_emp_name")
+_pay_type = _pay_st.radio(
+    "Pay type", ["Hourly", "Salary"],
+    horizontal=True, key="pay_type")
+if _pay_type == "Hourly":
+    _pay_hours = _pay_st.number_input(
+        "Hours worked this pay period", min_value=0.0,
+        value=40.0, step=0.5, key="pay_hours")
+    _pay_rate = _pay_st.number_input(
+        "Hourly rate ($)", min_value=0.0, value=20.0,
+        step=0.25, format="%.2f", key="pay_rate")
+    _pay_salary = 0.0
+else:
+    _pay_salary = _pay_st.number_input(
+        "Annual salary ($)", min_value=0.0, value=52000.0,
+        step=1000.0, format="%.2f", key="pay_salary")
+    _pay_hours = 0.0
+    _pay_rate = 0.0
+_pay_freq_label = _pay_st.selectbox(
+    "Pay frequency", list(_pay_freqs), key="pay_freq")
+_pay_status_label = _pay_st.selectbox(
+    "Filing status (from the employee's W-4)",
+    list(_pay_status_map), key="pay_status")
+_pay_st.caption(
+    "Married Filing Separately uses the Single tables, "
+    "as Pub 15-T directs.")
+_pay_step2 = _pay_st.checkbox(
+    "W-4 Step 2 box is checked (multiple jobs / spouse "
+    "works)", key="pay_step2")
+_pay_dependents = _pay_st.number_input(
+    "W-4 Step 3 - dependents amount ($ per year)",
+    min_value=0.0, value=0.0, step=100.0, format="%.2f",
+    key="pay_dependents")
+_pay_other_income = _pay_st.number_input(
+    "W-4 Step 4a - other income ($ per year)",
+    min_value=0.0, value=0.0, step=100.0, format="%.2f",
+    key="pay_other_income")
+_pay_deductions = _pay_st.number_input(
+    "W-4 Step 4b - deductions ($ per year)",
+    min_value=0.0, value=0.0, step=100.0, format="%.2f",
+    key="pay_deductions")
+_pay_extra = _pay_st.number_input(
+    "W-4 Step 4c - extra withholding ($ per paycheck)",
+    min_value=0.0, value=0.0, step=5.0, format="%.2f",
+    key="pay_extra")
+_pay_ytd = _pay_st.number_input(
+    "Wages already paid to this employee this year, "
+    "before this paycheck ($)", min_value=0.0, value=0.0,
+    step=1000.0, format="%.2f", key="pay_ytd")
+
+if _pay_st.button("Calculate paycheck", key="pay_calc"):
+    _pay_result = _pay_compute(
+        pay_type="hourly" if _pay_type == "Hourly" else "salary",
+        hours=_pay_hours,
+        rate=_pay_rate,
+        annual_salary=_pay_salary,
+        periods_per_year=_pay_freqs[_pay_freq_label],
+        filing_status=_pay_status_map[_pay_status_label],
+        step2_checked=_pay_step2,
+        dependents_amount=_pay_dependents,
+        other_income=_pay_other_income,
+        deductions=_pay_deductions,
+        extra_per_period=_pay_extra,
+        ytd_wages_before=_pay_ytd,
+    )
+    _pay_st.session_state["pay_result"] = _pay_result
+    _pay_st.session_state["pay_result_name"] = _pay_name
+
+_pay_done = _pay_st.session_state.get("pay_result")
+if _pay_done:
+    _pay_done_name = (
+        _pay_st.session_state.get("pay_result_name") or "")
+    if _pay_done_name:
+        _pay_st.subheader("Paycheck for " + _pay_done_name)
+    _pay_cols = _pay_st.columns(5)
+    _pay_cols[0].metric(
+        "Gross pay", "$" + format(_pay_done["gross"], ",.2f"))
+    _pay_cols[1].metric(
+        "Federal tax",
+        "$" + format(_pay_done["federal"], ",.2f"))
+    _pay_cols[2].metric(
+        "Social Security",
+        "$" + format(_pay_done["social_security"], ",.2f"))
+    _pay_cols[3].metric(
+        "Medicare",
+        "$" + format(
+            _pay_done["medicare"]
+            + _pay_done["additional_medicare"], ",.2f"))
+    _pay_cols[4].metric(
+        "Net pay", "$" + format(_pay_done["net"], ",.2f"))
+    _pay_rows = [
+        {"Item": "Gross pay",
+         "Amount": "$" + format(_pay_done["gross"], ",.2f")},
+        {"Item": "Federal income tax",
+         "Amount": "-$" + format(_pay_done["federal"], ",.2f")},
+        {"Item": "Social Security (6.2%)",
+         "Amount": "-$" + format(
+             _pay_done["social_security"], ",.2f")},
+        {"Item": "Medicare (1.45%)",
+         "Amount": "-$" + format(_pay_done["medicare"], ",.2f")},
+        {"Item": "Additional Medicare (0.9%)",
+         "Amount": "-$" + format(
+             _pay_done["additional_medicare"], ",.2f")},
+        {"Item": "Total withheld",
+         "Amount": "-$" + format(
+             _pay_done["total_withheld"], ",.2f")},
+        {"Item": "Net pay",
+         "Amount": "$" + format(_pay_done["net"], ",.2f")},
+    ]
+    _pay_st.dataframe(
+        _pay_pd.DataFrame(_pay_rows), hide_index=True)
+    with _pay_st.expander("See the math step by step"):
+        for _pay_label, _pay_value in _pay_done["steps"]:
+            _pay_st.write(
+                "**" + _pay_label + ":** " + str(_pay_value))
+    _pay_st.caption(
+        "Check every line against the employee's W-4 "
+        "before you pay - nothing here is saved or filed.")
+
+
 # --- Floating assistant panel (v1.6 step 1: text chat) ---
 # A round button fixed at the bottom-right opens a chat panel
 # docked on the right side: header on top, chat in the middle,
