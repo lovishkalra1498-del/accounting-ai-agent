@@ -194,14 +194,26 @@ def _status_key(filing_status):
 
 def pending_note(state_code):
     """The honest not-included-yet note for a state whose
-    withholding is not implemented. Used in the steps and
-    mirrored by the app's warning banner."""
+    INCOME TAX withholding is not implemented. Used in
+    the steps and mirrored by the app's warning banner.
+
+    v3.6 wording: the note says INCOME TAX and no longer
+    reads as if every state deduction were $0.00 -
+    since v3.6 a pending state can still have separate
+    employee deductions (disability, paid leave,
+    unemployment) from src/payroll_employee_taxes.py,
+    and those are listed on their own lines."""
     name = STATES[state_code]
     return (
-        "State withholding for %s is not in the calculator "
-        "yet - it is added state by state in batches. Shown "
-        "as $0.00 for now; check the state's own withholding "
-        "tables before paying." % name)
+        "State income tax withholding for %s is not in "
+        "the calculator yet - it is added state by state "
+        "in batches. The income tax is shown as $0.00 "
+        "for now; separate employee deductions for this "
+        "state (disability, paid leave, unemployment) "
+        "are not part of that $0.00 - when they apply "
+        "they are listed on their own lines. Check the "
+        "state's own withholding tables before paying."
+        % name)
 
 
 def state_withholding(state_code, gross_period, periods_per_year,

@@ -1611,6 +1611,8 @@ elif _page == "Payroll":
         local_tax as _pay_local_tax)
     from src.payroll_states import (
         pa_employee_uc as _pay_pa_uc)
+    from src.payroll_employee_taxes import (
+        employee_taxes as _pay_emp_taxes)
     from src.payroll_ledger import (
         append_entry as _led_append)
     from src.payroll_ledger import (
@@ -1749,6 +1751,15 @@ elif _page == "Payroll":
             "0. Pennsylvania's 0.07% employee "
             "unemployment contribution is added "
             "automatically when the state is PA.")
+        _pay_st.caption(
+            "Some states also deduct employee shares "
+            "for disability insurance or paid family "
+            "leave - those are added automatically "
+            "for the states that have them. Where a "
+            "program lets the employer cover part of "
+            "the employee share, this calculator "
+            "deducts the employee maximum, so the "
+            "employee's actual share may be smaller.")
         _pay_step2 = _pay_st.checkbox(
             "W-4 Step 2 box is checked (multiple jobs / spouse "
             "works)", key="pay_step2")
@@ -1799,6 +1810,15 @@ elif _page == "Payroll":
             (_pay_uc_amount,
              _pay_uc_steps) = _pay_pa_uc(
                 _pay_state_code, _pay_result["gross"])
+            (_pay_emp_lines, _pay_emp_total,
+             _pay_emp_steps) = _pay_emp_taxes(
+                _pay_state_code, _pay_result["gross"],
+                _pay_ytd)
+            _pay_result["employee_taxes"] = _pay_emp_total
+            _pay_result["employee_tax_lines"] = (
+                _pay_emp_lines)
+            _pay_result["employee_tax_steps"] = (
+                _pay_emp_steps)
             _pay_result["local_tax"] = _pay_local_amount
             _pay_result["local_rate"] = float(
                 _pay_local_rate or 0.0)
@@ -1812,7 +1832,8 @@ elif _page == "Payroll":
             _pay_result["state_steps"] = _pay_state_steps
             _pay_result["total_withheld"] = round(
                 _pay_result["total_withheld"] + _pay_state_amount
-                + _pay_local_amount + _pay_uc_amount, 2)
+                + _pay_local_amount + _pay_uc_amount
+                + _pay_emp_total, 2)
             _pay_result["net"] = round(
                 _pay_result["gross"]
                 - _pay_result["total_withheld"], 2)
@@ -1827,14 +1848,17 @@ elif _page == "Payroll":
                 _pay_st.subheader("Paycheck for " + _pay_done_name)
             if _pay_done["state_status"] == "pending":
                 _pay_st.warning(
-                    "State withholding for "
+                    "State income tax withholding for "
                     + _pay_done["state_name"] + " ("
                     + _pay_done["state_code"]
                     + ") is not in the calculator yet - it is "
                     "added state by state in batches. The state "
-                    "amount below is shown as $0.00 for now; "
-                    "check the state's own withholding tables "
-                    "before paying.")
+                    "income tax amount below is shown as $0.00 "
+                    "for now; any separate employee deductions "
+                    "for this state are listed on their own "
+                    "lines and do reduce the net. Check the "
+                    "state's own withholding tables before "
+                    "paying.")
             _pay_cols = _pay_st.columns(6)
             _pay_cols[0].metric(
                 "Gross pay", "$" + format(_pay_done["gross"], ",.2f"))
@@ -1897,6 +1921,13 @@ elif _page == "Payroll":
                      "(employee, 0.07%)",
                      "Amount": "-$" + format(
                          _pay_done["pa_uc"], ",.2f")})
+            for _pay_emp_label, _pay_emp_amount in (
+                    _pay_done.get("employee_tax_lines")
+                    or []):
+                _pay_rows.append(
+                    {"Item": _pay_emp_label,
+                     "Amount": "-$" + format(
+                         _pay_emp_amount, ",.2f")})
             _pay_rows += [
                 {"Item": "Total withheld",
                  "Amount": "-$" + format(
@@ -1920,6 +1951,9 @@ elif _page == "Payroll":
                     _pay_st.write(_pay_line)
                 for _pay_line in _pay_done.get(
                         "pa_uc_steps") or []:
+                    _pay_st.write(_pay_line)
+                for _pay_line in _pay_done.get(
+                        "employee_tax_steps") or []:
                     _pay_st.write(_pay_line)
                 _pay_st.write(
                     "**Total withheld:** $"
@@ -1958,6 +1992,8 @@ elif _page == "Payroll":
                     "state_tax": _pay_done["state_tax"],
                     "local_tax": _pay_done.get("local_tax", 0.0),
                     "pa_uc": _pay_done.get("pa_uc", 0.0),
+                    "employee_taxes": _pay_done.get(
+                        "employee_taxes", 0.0),
                     "net": _pay_done["net"],
                 }
                 _pay_ledger_now = _led_append(

@@ -1,5 +1,6 @@
 """Payroll ledger + W-2 draft totals (v2.9, steps 3+4;
-local_tax / pa_uc columns added in v3.5).
+local_tax / pa_uc columns added in v3.5, the
+employee_taxes column in v3.6).
 
 Pure pandas logic, no Streamlit imports, so the ledger
 math can be tested on its own. The calculator (v2.7
@@ -12,7 +13,7 @@ Ledger columns:
     employee, pay_date (ISO, YYYY-MM-DD), state,
     gross, federal, ss_tax, medicare_tax,
     additional_medicare, state_tax, local_tax, pa_uc,
-    net
+    employee_taxes, net
 
 Schema history: local_tax (a user-entered local tax
 rate applied to the gross, e.g. a PA local EIT) and
@@ -24,12 +25,24 @@ column with 0.00 on load, so an old ledger CSV keeps
 working unchanged, and its rows simply carry 0.00 for
 the two new amounts.
 
-Neither new amount feeds any W-2 box this module
+employee_taxes was added in v3.6, after pa_uc: the
+TOTAL of the paycheck's automatic employee-paid state
+taxes from src/payroll_employee_taxes.py (disability
+insurance, paid family & medical leave shares,
+employee unemployment outside PA - e.g. CA SDI, the
+two Washington lines). Only the total is stored; the
+per-line detail is display-only, shown on the
+paycheck breakdown at Calculate time. Ledgers saved
+before v3.6 load with 0.00 for it, the same way.
+
+None of these amounts feeds any W-2 box this module
 drafts: local income tax withheld belongs in W-2
 Box 19 (with the locality named in Box 20), which the
 draft does not print - Box 19 is out of scope here -
-and the PA employee UC contribution is not a W-2 box
-at all. Boxes 1-6 and 16-17 are exactly as before.
+the PA employee UC contribution is not a W-2 box at
+all, and the employee_taxes items are typically
+reported in W-2 Box 14, which the draft also does
+not print. Boxes 1-6 and 16-17 are exactly as before.
 
 Only the TAX amounts are stored. The W-2 wage boxes are
 DERIVED in w2_totals(), never stored: Box 3 (Social
@@ -53,13 +66,13 @@ COLUMNS = [
     "employee", "pay_date", "state",
     "gross", "federal", "ss_tax", "medicare_tax",
     "additional_medicare", "state_tax",
-    "local_tax", "pa_uc", "net",
+    "local_tax", "pa_uc", "employee_taxes", "net",
 ]
 
 MONEY_COLUMNS = [
     "gross", "federal", "ss_tax", "medicare_tax",
     "additional_medicare", "state_tax",
-    "local_tax", "pa_uc", "net",
+    "local_tax", "pa_uc", "employee_taxes", "net",
 ]
 
 # 2025 Social Security wage base - the same value as
