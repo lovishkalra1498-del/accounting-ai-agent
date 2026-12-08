@@ -1243,26 +1243,40 @@ if _invpair_frame is not None and len(_invpair_frame) > 0 \
         )
 
 
-# --- Payroll calculator (v2.7 step 1: federal engine) ---
-# One paycheck, federal taxes only in this step (state
-# withholding comes later). The math lives in
-# src/payroll.py (Pub 15-T Percentage Method Worksheet 1A
-# + FICA) with the tables in src/payroll_tables.py, and
-# every line of it is shown to the user - AI drafts, the
-# accountant decides. Nothing is saved: the result lives
-# only in session state, and nothing is filed anywhere.
+# --- Payroll calculator (v2.8 step 2: + state engine) ---
+# One paycheck: federal withholding, state withholding
+# (batch 1: PA, NC and the no-income-tax states; every
+# other state warns as not-yet-included), Social
+# Security and Medicare, all in one Calculate run. The
+# federal math lives in src/payroll.py (Pub 15-T
+# Percentage Method Worksheet 1A + FICA) with the tables
+# in src/payroll_tables.py; the state math lives in
+# src/payroll_states.py. Every line of it is shown to
+# the user - AI drafts, the accountant decides. Nothing
+# is saved: the result lives only in session state, and
+# nothing is filed anywhere.
 import pandas as _pay_pd
 import streamlit as _pay_st
 
 from src.payroll import compute_paycheck as _pay_compute
+from src.payroll_states import STATES as _pay_STATES
+from src.payroll_states import (
+    state_withholding as _pay_state_wh)
+
+_pay_state_options = [
+    _pay_code + " - " + _pay_STATES[_pay_code]
+    for _pay_code in _pay_STATES]
 
 
 _pay_st.header("Payroll calculator")
 _pay_st.caption(
-    "Calculator for one paycheck - federal taxes only in "
-    "this step (state withholding comes next). It shows "
-    "its math; review before you pay anyone. This is not "
-    "a payroll service and files nothing."
+    "Calculator for one paycheck - federal and state "
+    "withholding, Social Security and Medicare in one "
+    "run. Pennsylvania, North Carolina and the "
+    "no-income-tax states are in; more states are added "
+    "in batches. It shows its math; review before you "
+    "pay anyone. This is not a payroll service and "
+    "files nothing."
 )
 _pay_st.caption(
     "Nothing is saved - this calculation lives only in "
@@ -1309,6 +1323,12 @@ _pay_status_label = _pay_st.selectbox(
 _pay_st.caption(
     "Married Filing Separately uses the Single tables, "
     "as Pub 15-T directs.")
+_pay_state_label = _pay_st.selectbox(
+    "State (where the employee works)",
+    _pay_state_options,
+    index=_pay_state_options.index("PA - Pennsylvania"),
+    key="pay_state")
+_pay_state_code = _pay_state_label.split(" - ", 1)[0]
 _pay_step2 = _pay_st.checkbox(
     "W-4 Step 2 box is checked (multiple jobs / spouse "
     "works)", key="pay_step2")
@@ -1348,6 +1368,21 @@ if _pay_st.button("Calculate paycheck", key="pay_calc"):
         extra_per_period=_pay_extra,
         ytd_wages_before=_pay_ytd,
     )
+    (_pay_state_amount, _pay_state_steps,
+     _pay_state_status) = _pay_state_wh(
+        _pay_state_code, _pay_result["gross"],
+        _pay_freqs[_pay_freq_label],
+        _pay_status_map[_pay_status_label])
+    _pay_result["state_tax"] = _pay_state_amount
+    _pay_result["state_code"] = _pay_state_code
+    _pay_result["state_name"] = _pay_STATES[_pay_state_code]
+    _pay_result["state_status"] = _pay_state_status
+    _pay_result["state_steps"] = _pay_state_steps
+    _pay_result["total_withheld"] = round(
+        _pay_result["total_withheld"] + _pay_state_amount, 2)
+    _pay_result["net"] = round(
+        _pay_result["gross"]
+        - _pay_result["total_withheld"], 2)
     _pay_st.session_state["pay_result"] = _pay_result
     _pay_st.session_state["pay_result_name"] = _pay_name
 
@@ -1357,7 +1392,17 @@ if _pay_done:
         _pay_st.session_state.get("pay_result_name") or "")
     if _pay_done_name:
         _pay_st.subheader("Paycheck for " + _pay_done_name)
-    _pay_cols = _pay_st.columns(5)
+    if _pay_done["state_status"] == "pending":
+        _pay_st.warning(
+            "State withholding for "
+            + _pay_done["state_name"] + " ("
+            + _pay_done["state_code"]
+            + ") is not in the calculator yet - it is "
+            "added state by state in batches. The state "
+            "amount below is shown as $0.00 for now; "
+            "check the state's own withholding tables "
+            "before paying.")
+    _pay_cols = _pay_st.columns(6)
     _pay_cols[0].metric(
         "Gross pay", "$" + format(_pay_done["gross"], ",.2f"))
     _pay_cols[1].metric(
@@ -1372,7 +1417,22 @@ if _pay_done:
             _pay_done["medicare"]
             + _pay_done["additional_medicare"], ",.2f"))
     _pay_cols[4].metric(
+        "State tax",
+        "$" + format(_pay_done["state_tax"], ",.2f"))
+    _pay_cols[5].metric(
         "Net pay", "$" + format(_pay_done["net"], ",.2f"))
+    if _pay_done["state_status"] == "no_tax":
+        _pay_state_row_label = (
+            "State income tax (" + _pay_done["state_code"]
+            + " - no state wage tax)")
+    elif _pay_done["state_status"] == "pending":
+        _pay_state_row_label = (
+            "State income tax (" + _pay_done["state_code"]
+            + " - not in calculator yet)")
+    else:
+        _pay_state_row_label = (
+            "State income tax (" + _pay_done["state_code"]
+            + ")")
     _pay_rows = [
         {"Item": "Gross pay",
          "Amount": "$" + format(_pay_done["gross"], ",.2f")},
@@ -1386,6 +1446,9 @@ if _pay_done:
         {"Item": "Additional Medicare (0.9%)",
          "Amount": "-$" + format(
              _pay_done["additional_medicare"], ",.2f")},
+        {"Item": _pay_state_row_label,
+         "Amount": "-$" + format(
+             _pay_done["state_tax"], ",.2f")},
         {"Item": "Total withheld",
          "Amount": "-$" + format(
              _pay_done["total_withheld"], ",.2f")},
@@ -1395,9 +1458,20 @@ if _pay_done:
     _pay_st.dataframe(
         _pay_pd.DataFrame(_pay_rows), hide_index=True)
     with _pay_st.expander("See the math step by step"):
-        for _pay_label, _pay_value in _pay_done["steps"]:
+        for _pay_label, _pay_value in _pay_done["steps"][:-2]:
             _pay_st.write(
                 "**" + _pay_label + ":** " + str(_pay_value))
+        _pay_st.write(
+            "**State withholding ("
+            + _pay_done["state_code"] + ")**")
+        for _pay_line in _pay_done["state_steps"]:
+            _pay_st.write(_pay_line)
+        _pay_st.write(
+            "**Total withheld:** $"
+            + format(_pay_done["total_withheld"], ",.2f"))
+        _pay_st.write(
+            "**Net pay (gross - total withheld):** $"
+            + format(_pay_done["net"], ",.2f"))
     _pay_st.caption(
         "Check every line against the employee's W-4 "
         "before you pay - nothing here is saved or filed.")
