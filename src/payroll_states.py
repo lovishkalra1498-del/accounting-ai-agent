@@ -20,6 +20,20 @@ Batch 1 (this build):
   - NC: annualized percentage method, 2025 flat rate
     4.25% over the NC standard deduction.
 
+v3.5 addition - two further paycheck deductions that
+sit alongside state withholding, both validated against
+a real Scranton, PA pay stub in December 2026:
+  - local_tax(): a LOCAL income tax at a rate the user
+    types in (e.g. a PA local Earned Income Tax - the
+    stub's "Loc_Income" line was exactly 1.00% of
+    gross). The agent does not look rates up: Act 32
+    rates are set by the employee's home municipality /
+    school district and vary too much to guess.
+  - pa_employee_uc(): Pennsylvania's EMPLOYEE
+    unemployment compensation (UC) contribution,
+    automatic for PA - the stub's "St_Unemp" line was
+    exactly 0.07% of gross.
+
 Rounding rule (same as src/payroll.py): the per-period
 withholding that leaves this module is rounded HALF UP
 to whole cents (Decimal quantize, ROUND_HALF_UP); annual
@@ -125,6 +139,18 @@ STATE_SPECS = {
         },
     },
 }
+
+# Pennsylvania EMPLOYEE unemployment compensation (UC)
+# contribution rate: PA is one of the few states that
+# charges employees a share of the unemployment
+# compensation tax - 0.07% of gross wages, with NO wage
+# base on the employee share (PA Department of Labor &
+# Industry; the rate has been 0.07% for many years).
+# Real-world check (December 2026): a Scranton, PA pay
+# stub shows "St_Unemp" of $0.28 on $396.00 of gross -
+# exactly 0.07%. Refresh each January with the rest of
+# the state tables in this file.
+PA_EMPLOYEE_UC_RATE = 0.0007
 
 # Same filing-status mapping as src/payroll.py: the app
 # passes the federal status key ("single" / "mfj" /
@@ -257,3 +283,73 @@ def state_withholding(state_code, gross_period, periods_per_year,
 
     raise ValueError(
         "unknown spec kind for %s: %r" % (code, spec["kind"]))
+
+
+def local_tax(gross_period, local_rate_pct):
+    """Local income tax for one paycheck, at a rate the
+    USER types in (a percent, e.g. 1.00 for 1%).
+
+    Local wage taxes - Pennsylvania's local Earned
+    Income Tax (EIT) is the common case - are levied by
+    the employee's home municipality and school district
+    (in PA, under Act 32, the resident rate is compared
+    with the work-location non-resident rate), and the
+    rates run from about 0.5% to over 3% across hundreds
+    of districts. There is no table the calculator could
+    honestly ship, so the owner enters the rate from the
+    employee's local tax notice; the agent does NOT look
+    rates up.
+
+    Returns (amount, steps): amount rounded half up to
+    cents. A rate of 0 (or blank / None) means no local
+    tax: amount 0.0 and NO steps, so the UI shows no
+    local line at all."""
+    gross = float(gross_period)
+    try:
+        rate = float(local_rate_pct or 0.0)
+    except (TypeError, ValueError):
+        rate = 0.0
+    if rate <= 0:
+        return 0.0, []
+    amount = _money(gross * rate / 100.0)
+    steps = [
+        "Local tax rate entered by the user: %.2f%% of "
+        "gross pay (the calculator does not look local "
+        "rates up - they are set by the employee's home "
+        "town / school district)." % rate,
+        "Gross pay %s x %.2f%% = %s"
+        % (_fmt(gross), rate, _fmt(amount)),
+        "Local tax this paycheck: %s" % _fmt(amount),
+    ]
+    return amount, steps
+
+
+def pa_employee_uc(state_code, gross_period):
+    """Pennsylvania employee unemployment compensation
+    (UC) contribution for one paycheck.
+
+    Automatic when the selected state is PA; $0.00 with
+    no steps for every other state. PA charges the
+    EMPLOYEE 0.07% of gross wages toward unemployment
+    compensation (in most states only the employer pays
+    unemployment tax). There is no wage base on the
+    employee share, so the whole gross is charged every
+    paycheck, all year.
+
+    Returns (amount, steps)."""
+    code = str(state_code).strip().upper()
+    if code != "PA":
+        return 0.0, []
+    gross = float(gross_period)
+    amount = _money(gross * PA_EMPLOYEE_UC_RATE)
+    steps = [
+        "Pennsylvania charges employees an unemployment "
+        "compensation (UC) contribution of 0.07% of "
+        "gross wages - no wage base, so it applies to "
+        "every paycheck.",
+        "Gross pay %s x 0.07%% = %s"
+        % (_fmt(gross), _fmt(amount)),
+        "Pennsylvania UC (employee) this paycheck: %s"
+        % _fmt(amount),
+    ]
+    return amount, steps

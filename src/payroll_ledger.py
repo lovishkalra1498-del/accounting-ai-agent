@@ -1,4 +1,5 @@
-"""Payroll ledger + W-2 draft totals (v2.9, steps 3+4).
+"""Payroll ledger + W-2 draft totals (v2.9, steps 3+4;
+local_tax / pa_uc columns added in v3.5).
 
 Pure pandas logic, no Streamlit imports, so the ledger
 math can be tested on its own. The calculator (v2.7
@@ -10,7 +11,25 @@ where a W-2 DRAFT is totalled from a year's saved rows.
 Ledger columns:
     employee, pay_date (ISO, YYYY-MM-DD), state,
     gross, federal, ss_tax, medicare_tax,
-    additional_medicare, state_tax, net
+    additional_medicare, state_tax, local_tax, pa_uc,
+    net
+
+Schema history: local_tax (a user-entered local tax
+rate applied to the gross, e.g. a PA local EIT) and
+pa_uc (Pennsylvania's 0.07% employee unemployment
+compensation contribution) were added in v3.5, just
+before net. Ledgers saved before v3.5 do NOT have
+these two columns - _clean() fills any missing money
+column with 0.00 on load, so an old ledger CSV keeps
+working unchanged, and its rows simply carry 0.00 for
+the two new amounts.
+
+Neither new amount feeds any W-2 box this module
+drafts: local income tax withheld belongs in W-2
+Box 19 (with the locality named in Box 20), which the
+draft does not print - Box 19 is out of scope here -
+and the PA employee UC contribution is not a W-2 box
+at all. Boxes 1-6 and 16-17 are exactly as before.
 
 Only the TAX amounts are stored. The W-2 wage boxes are
 DERIVED in w2_totals(), never stored: Box 3 (Social
@@ -33,12 +52,14 @@ import pandas as pd
 COLUMNS = [
     "employee", "pay_date", "state",
     "gross", "federal", "ss_tax", "medicare_tax",
-    "additional_medicare", "state_tax", "net",
+    "additional_medicare", "state_tax",
+    "local_tax", "pa_uc", "net",
 ]
 
 MONEY_COLUMNS = [
     "gross", "federal", "ss_tax", "medicare_tax",
-    "additional_medicare", "state_tax", "net",
+    "additional_medicare", "state_tax",
+    "local_tax", "pa_uc", "net",
 ]
 
 # 2025 Social Security wage base - the same value as
