@@ -1,4 +1,4 @@
-"""Reviewer Agent - rules core (v43).
+"""Reviewer Agent - rules core (v43, AP/AR added in v44).
 
 The second pair of eyes. The preparer agent does the work
 (matches, journals, payroll); this module independently
@@ -17,6 +17,11 @@ Checks in this module:
   a missing account.
 - Pairings (receipt/invoice to bank line): amounts must
   match exactly; a "Weak" match is called out for review.
+- AP/AR reconciliation rows: invoice amount - paid must
+  equal the remaining balance, to the cent; overpaid
+  invoices (paid more than the invoice, or a negative
+  remaining balance) are flagged; payments that matched
+  no invoice are counted as a note.
 
 Every function returns a list of findings:
     {"level": "problem" | "note", "message": str}
@@ -234,6 +239,74 @@ def review_pairings(pairs):
                             "was rated Weak - worth a second look."
                             % label),
             })
+    return findings
+
+
+def review_apar(detail_rows, unmatched_rows=None):
+    """Re-check a finished AP/AR reconciliation.
+
+    detail_rows: one dict per invoice/bill, with flexible
+    column names - amount (invoice_amount/amount), paid
+    (paid/paid_amount/amount_paid), remaining
+    (remaining/balance). unmatched_rows: payments that
+    matched no invoice (counted as a note, never a problem).
+    """
+    def _text(row, names):
+        for name in names:
+            if name in row and row.get(name) not in (None, ""):
+                return str(row.get(name))
+        return None
+
+    findings = []
+    for i, row in enumerate(detail_rows or [], start=1):
+        party = _text(row, ["party", "vendor", "customer", "name"])
+        inv = _text(row, ["invoice_no", "invoice", "invoice_number"])
+        label = "Row %d" % i
+        if party:
+            label = str(party)
+            if inv:
+                label += " " + str(inv)
+        amount = _pick(row, ["invoice_amount", "amount", "total"])
+        paid = _pick(row, ["paid", "paid_amount", "amount_paid",
+                           "total_paid"])
+        remaining = _pick(row, ["remaining", "balance", "open_amount"])
+        if amount is not None and paid is not None \
+                and remaining is not None:
+            expected = round(amount - paid, 2)
+            if abs(expected - remaining) > 0.005:
+                findings.append({
+                    "level": "problem",
+                    "message": ("%s: %s - %s paid leaves %s, but "
+                                "the remaining balance shows %s."
+                                % (label, _money(amount),
+                                   _money(paid), _money(expected),
+                                   _money(remaining))),
+                })
+        if amount is not None and paid is not None \
+                and paid - amount > 0.005:
+            findings.append({
+                "level": "problem",
+                "message": ("%s: paid %s against an invoice of "
+                            "%s - overpaid by %s."
+                            % (label, _money(paid), _money(amount),
+                               _money(paid - amount))),
+            })
+        elif remaining is not None and remaining < -0.005:
+            findings.append({
+                "level": "problem",
+                "message": ("%s: remaining balance is %s - "
+                            "below zero."
+                            % (label, _money(remaining))),
+            })
+    n_unmatched = len(unmatched_rows or [])
+    if n_unmatched:
+        findings.append({
+            "level": "note",
+            "message": ("%d payment(s) matched no invoice - "
+                        "listed above under 'Payments with no "
+                        "bill/invoice'; worth a look, not "
+                        "necessarily an error." % n_unmatched),
+        })
     return findings
 
 
