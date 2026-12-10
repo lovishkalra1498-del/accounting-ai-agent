@@ -46,7 +46,17 @@ RULES = (
     "and what to check, one step at a time. "
     "If asked about a draft journal, explain what it means and "
     "why it is there. Never post a journal. Always end by "
-    "reminding the user to check and approve everything."
+    "reminding the user to check and approve everything. "
+    "Language: always reply in the language and script "
+    "the user uses. If the user writes in English, reply "
+    "in English. If the user writes in Hindi in Devanagari "
+    "script, reply in Hindi in Devanagari script. If the "
+    "user writes Hinglish (Hindi in Latin letters), reply "
+    "in Hinglish in Latin letters. Keep accounting words "
+    "such as debit, credit, journal and reconciliation in "
+    "their usual English form. Never refuse, apologise "
+    "for, or comment on a change of language - just "
+    "answer in the user's language."
 )
 
 
@@ -88,6 +98,43 @@ _CSV_MAX_ROWS = 60
 _CSV_MAX_CHARS = 8000
 
 
+def downscale_image_bytes(data):
+    """Shrink an oversized photo before it is sent to
+    Claude (v52 speed patch).
+
+    Phone photos are often 4000+ px and several MB.
+    Claude reads a receipt just as well at 1568 px on
+    the longest side - the maximum its vision pipeline
+    uses - and the smaller bytes upload and transfer
+    much faster. Anything that is not a JPEG/PNG/WebP
+    image, is already small enough, or fails to decode
+    comes back byte-for-byte unchanged: this helper
+    never raises.
+    """
+    try:
+        if not data:
+            return data
+        import io as _io
+
+        from PIL import Image as _PILImage
+        from PIL import ImageOps as _PILOps
+
+        _img = _PILImage.open(_io.BytesIO(data))
+        if _img.format not in ("JPEG", "PNG", "WEBP"):
+            return data
+        _img = _PILOps.exif_transpose(_img)
+        if max(_img.size) <= 1568:
+            return data
+        _img.thumbnail((1568, 1568))
+        if _img.mode not in ("RGB", "L"):
+            _img = _img.convert("RGB")
+        _buf = _io.BytesIO()
+        _img.save(_buf, format="JPEG", quality=82)
+        return _buf.getvalue()
+    except Exception:
+        return data
+
+
 def attachment_from_bytes(name, data):
     import base64 as _b64
 
@@ -122,8 +169,13 @@ def attachment_from_bytes(name, data):
     else:
         raise ValueError(
             "please use a PNG or JPG photo, a PDF, or a CSV file.")
+    _data = downscale_image_bytes(data)
+    if _data[:3] == b"\xff\xd8\xff":
+        _media = "image/jpeg"
+    elif _data[:8] == b"\x89PNG\r\n\x1a\n":
+        _media = "image/png"
     return {"kind": "image", "media_type": _media,
-            "data_b64": _b64.b64encode(data).decode("ascii"),
+            "data_b64": _b64.b64encode(_data).decode("ascii"),
             "text": None, "name": _name}
 
 

@@ -16,8 +16,15 @@ import os
 import requests
 
 _URL = "https://api.deepgram.com/v1/listen"
+# v51: language "multi" is Nova-3's multilingual mode
+# (55 languages including Hindi, native code-switching
+# on the same /v1/listen endpoint); the hints bias
+# detection toward the two languages Mira's users
+# actually speak. Hindi alone would be language "hi" -
+# "multi" keeps English working in the same recording.
 _PARAMS = {"model": "nova-3", "smart_format": "true",
-           "detect_language": "true"}
+           "language": "multi",
+           "language_hint": ["en", "hi"]}
 
 
 def _api_key():
@@ -71,6 +78,29 @@ import re as _re
 _SPEAK_URL = "https://api.deepgram.com/v1/speak"
 _SPEAK_PARAMS = {"model": "aura-asteria-en", "encoding": "mp3"}
 
+# v51: Aura and Aura-2 have no Hindi voice (Aura is
+# English only; Aura-2 adds Spanish, German, French,
+# Dutch, Italian and Japanese). Hindi lives in the
+# Flux TTS family, served on /v2/speak (batch REST,
+# MP3 by default, same Token auth, same key).
+# flux-anjali-hi - a warm Indian female Hindi voice,
+# listed for financial services - is Mira's Hindi
+# voice, picked per reply by _voice_for below.
+_HINDI_SPEAK_URL = "https://api.deepgram.com/v2/speak"
+_HINDI_SPEAK_PARAMS = {"model": "flux-anjali-hi"}
+
+
+def _voice_for(clean_text):
+    """Pick the TTS endpoint + params for a cleaned
+    reply: any Devanagari character (U+0900-U+097F)
+    means the reply is Hindi and goes to the Flux
+    Hindi voice; anything else keeps Mira's Aura
+    voice on /v1/speak."""
+    for _ch in clean_text:
+        if "\u0900" <= _ch <= "\u097f":
+            return _HINDI_SPEAK_URL, _HINDI_SPEAK_PARAMS
+    return _SPEAK_URL, _SPEAK_PARAMS
+
 
 def _speech_text(text):
     """Make a chat reply safe to say out loud: strip markdown
@@ -90,7 +120,7 @@ def _speech_text(text):
     if len(t) > 700:
         cut = t[:700]
         end = max(cut.rfind(". "), cut.rfind("! "),
-                  cut.rfind("? "))
+                  cut.rfind("? "), cut.rfind("। "))
         t = cut[:end + 1] if end > 200 else cut
     return t
 
@@ -106,8 +136,8 @@ def speak(text):
         return b"", ""
     try:
         resp = requests.post(
-            _SPEAK_URL,
-            params=_SPEAK_PARAMS,
+            _voice_for(clean)[0],
+            params=_voice_for(clean)[1],
             headers={"Authorization": "Token " + key,
                      "Content-Type": "application/json"},
             json={"text": clean},

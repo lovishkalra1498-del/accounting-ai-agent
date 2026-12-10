@@ -66,6 +66,68 @@ def _top_kind(uploaded):
     return "photo"
 
 
+def _img_downscale(data):
+    """Shrink an oversized photo before it is sent to
+    the API (v52 speed patch; twin of
+    chat.downscale_image_bytes - app.py's reader paths
+    use this one). 1568 px on the longest side is the
+    maximum Claude's vision pipeline uses, so a bigger
+    phone photo is pure transfer time. Non-images,
+    already-small images and undecodable files come
+    back byte-for-byte unchanged; never raises."""
+    try:
+        if not data:
+            return data
+        import io as _io
+
+        from PIL import Image as _PILImage
+        from PIL import ImageOps as _PILOps
+
+        _img = _PILImage.open(_io.BytesIO(data))
+        if _img.format not in ("JPEG", "PNG", "WEBP"):
+            return data
+        _img = _PILOps.exif_transpose(_img)
+        if max(_img.size) <= 1568:
+            return data
+        _img.thumbnail((1568, 1568))
+        if _img.mode not in ("RGB", "L"):
+            _img = _img.convert("RGB")
+        _buf = _io.BytesIO()
+        _img.save(_buf, format="JPEG", quality=82)
+        return _buf.getvalue()
+    except Exception:
+        return data
+
+
+def _cached_extract(tag, data, fn):
+    """Run fn once per unique file content this session
+    (v52 speed patch).
+
+    fn is called with the (possibly downscaled) bytes;
+    its result is kept in session state keyed by the
+    MD5 of the ORIGINAL bytes, so re-uploading the same
+    file or pressing Read again never calls the API
+    twice for the same file. A result carrying an error
+    (the receipt/invoice readers return (frame, error))
+    is NOT cached, so a failed read can always be
+    retried."""
+    import hashlib as _hl
+
+    _sig = _hl.md5(data).hexdigest()
+    _store = st.session_state.get("_speed_extract_cache")
+    if _store is None:
+        _store = {}
+        st.session_state["_speed_extract_cache"] = _store
+    _key = tag + ":" + _sig
+    if _key in _store:
+        return _store[_key]
+    _result = fn(_img_downscale(data))
+    if not (isinstance(_result, tuple) and len(_result) == 2
+            and _result[1]):
+        _store[_key] = _result
+    return _result
+
+
 def _top_frame(uploaded, kind):
     """Photo/PDF upload -> (frame, error), extracted once and cached.
     CSV upload or no upload -> (None, None): the raw file is used
@@ -73,14 +135,18 @@ def _top_frame(uploaded, kind):
     if uploaded is None or _top_kind(uploaded) == "csv":
         return None, None
     key = "topflex_" + kind
-    fid = uploaded.name + ":" + str(uploaded.size)
+    import hashlib as _top_hl
+
+    fid = (uploaded.name + ":"
+           + _top_hl.md5(uploaded.getvalue()).hexdigest())
     cached = st.session_state.get(key)
     if cached and cached["id"] == fid:
         return cached["frame"], cached["error"]
     try:
         extractor = _TOP_EXTRACTORS[(kind, _top_kind(uploaded))]
         if _top_kind(uploaded) == "photo":
-            frame = extractor(uploaded)
+            frame = extractor(
+                _img_downscale(uploaded.getvalue()))
         else:
             frame = extractor(uploaded.getvalue())
         frame = frame[_TOP_COLUMNS[kind]].copy()
@@ -173,15 +239,15 @@ with st.sidebar:
     st.markdown(
         """
         <div style="display: flex; align-items: center; gap: 10px;">
-          <div style="background: #cfe8e2; border-radius: 10px;
+          <div style="background: #4D7CFE; border-radius: 10px;
               width: 40px; height: 40px; flex: 0 0 40px;
               display: flex; align-items: center;
               justify-content: center;">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <path d="M12 3 L22 8 L12 13 L2 8 Z" fill="#0d4d44"/>
-              <path d="M3.5 11.8 L12 16 L20.5 11.8" stroke="#0d4d44"
+              <path d="M12 3 L22 8 L12 13 L2 8 Z" fill="#ffffff"/>
+              <path d="M3.5 11.8 L12 16 L20.5 11.8" stroke="#ffffff"
                   stroke-width="2" fill="none"/>
-              <path d="M3.5 15.8 L12 20 L20.5 15.8" stroke="#0d4d44"
+              <path d="M3.5 15.8 L12 20 L20.5 15.8" stroke="#ffffff"
                   stroke-width="2" fill="none"/>
             </svg>
           </div>
@@ -217,14 +283,14 @@ with st.sidebar:
         <div style="display: flex; align-items: center; gap: 10px;
             margin-top: 14px; padding-top: 12px;
             border-top: 1px solid rgba(255, 255, 255, 0.25);">
-          <div style="background: #9fd8c9; color: #0b3d34;
+          <div style="background: #4D7CFE; color: #ffffff;
               border-radius: 999px; width: 38px; height: 38px;
               flex: 0 0 38px; display: flex; align-items: center;
               justify-content: center; font-weight: 700;">LK</div>
           <div>
             <div style="color: #ffffff; font-weight: 600;">
               Lovish Kalra</div>
-            <div style="color: #bfe3d8; font-size: 0.8rem;">
+            <div style="color: #C9D7FC; font-size: 0.8rem;">
               Accountant</div>
           </div>
         </div>
@@ -824,7 +890,11 @@ elif _page == "Bank Reconciliation":
     )
 
     if _stmt_file is not None:
-        _stmt_id = _stmt_file.name + ":" + str(_stmt_file.size)
+        import hashlib as _stmt_hl
+
+        _stmt_id = (_stmt_file.name + ":"
+                    + _stmt_hl.md5(
+                        _stmt_file.getvalue()).hexdigest())
         _stmt_cached = _stmt_st.session_state.get("stmt_result")
         if not _stmt_cached or _stmt_cached["id"] != _stmt_id:
             try:
@@ -834,7 +904,8 @@ elif _page == "Bank Reconciliation":
                 elif _stmt_ext == "csv":
                     _stmt_frame = _stmt_read_csv(_stmt_file.getvalue())
                 else:
-                    _stmt_frame = _stmt_photo_extract(_stmt_file)
+                    _stmt_frame = _stmt_photo_extract(
+                        _img_downscale(_stmt_file.getvalue()))
                 if "confidence" not in _stmt_frame.columns:
                     _stmt_frame = _stmt_frame.copy()
                     _stmt_frame["confidence"] = "sure"
@@ -973,7 +1044,8 @@ elif _page == "Receipt Reader":
             _rcpt_frames = []
             _rcpt_errors = []
             for _f in _rcpt_files:
-                _one_frame, _one_error = _rcpt_extract(_f)
+                _one_frame, _one_error = _cached_extract(
+                    "rcpt", _f.getvalue(), _rcpt_extract)
                 if _one_error:
                     _rcpt_errors.append(
                         str(_f.name) + ": " + str(_one_error))
@@ -1246,7 +1318,8 @@ elif _page == "Invoice Reader":
             _inv_frames = []
             _inv_errors = []
             for _f in _inv_files:
-                _one_frame, _one_error = _inv_extract(_f)
+                _one_frame, _one_error = _cached_extract(
+                    "inv", _f.getvalue(), _inv_extract)
                 if _one_error:
                     _inv_errors.append(
                         str(_f.name) + ": " + str(_one_error))
@@ -2597,12 +2670,13 @@ _MIRA_CALL_SETTINGS = {
     },
     "agent": {
         "listen": {"provider": {"type": "deepgram",
-                                "model": "nova-3"}},
+                                "model": "nova-3",
+                                "language": "multi"}},
         "think": {
             "provider": {"type": "anthropic",
                          "model": "claude-haiku-4-5",
                          "temperature": 0.6},
-            "prompt": 'You are Mira, the friendly AI assistant inside an accounting agent. If anyone asks your name or who you are, say: I am Mira. You are warm and encouraging. You are speaking out loud in a live voice call, so keep every reply short: one to three sentences, in simple, plain, spoken language. Never use markdown, bullet points, numbered lists, headings, or symbols. Say amounts and numbers naturally, the way a person says them out loud. Ask one question at a time. You help with accounting questions: what an error means, why an item did not match, what a draft journal means, and month-end close steps, explained one step at a time. You draft and suggest only - the accountant reviews and decides; you never post, send, pay, or change anything yourself. If you do not know something, say so simply and suggest what to check.',
+            "prompt": 'You are Mira, the friendly AI assistant inside an accounting agent. If anyone asks your name or who you are, say: I am Mira. You are warm and encouraging. You are speaking out loud in a live voice call, so keep every reply short: one to three sentences, in simple, plain, spoken language. Never use markdown, bullet points, numbered lists, headings, or symbols. Say amounts and numbers naturally, the way a person says them out loud. Ask one question at a time. You help with accounting questions: what an error means, why an item did not match, what a draft journal means, and month-end close steps, explained one step at a time. You draft and suggest only - the accountant reviews and decides; you never post, send, pay, or change anything yourself. If you do not know something, say so simply and suggest what to check. The user may speak to you in English or in Hindi, and your listening understands both. If the user speaks Hindi, reply in Hindi written in Latin letters only (Roman Hindi, the way people type Hinglish), never in Devanagari script, because your voice reads Latin letters naturally and cannot read Devanagari. Keep Hindi replies to one to three short sentences, and keep accounting words like debit, credit and reconciliation in English. If the user speaks English, reply in English. Switch languages whenever the user does, and never comment on the switch.',
         },
         "speak": {"provider": {"type": "deepgram",
                                "model": "aura-asteria-en"}},
@@ -2695,27 +2769,27 @@ def _mira_call_settings():
 
 _MIRA_CALL_HTML = """<style>
   body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
-  .mira-card { background: linear-gradient(160deg, #14665a, #0d4d44);
-    border-radius: 18px; padding: 18px 16px 14px; color: #eafaf3;
+  .mira-card { background: linear-gradient(160deg, #101014, #3A3A44);
+    border-radius: 18px; padding: 18px 16px 14px; color: #ffffff;
     text-align: center; box-sizing: border-box; }
   .mira-face { width: 120px; height: 120px; border-radius: 50%;
     object-fit: cover; margin: 4px auto 8px; display: block;
-    background: #0d4d44; }
+    background: #3A3A44; }
   .mira-face-fallback { width: 120px; height: 120px; border-radius: 50%;
     margin: 4px auto 8px; display: none; align-items: center;
     justify-content: center; font-size: 52px; font-weight: 700;
-    color: #0d4d44; background: #a7e8d5; }
-  @keyframes miraListen { 0%,100% { box-shadow: 0 0 0 0 rgba(167,232,213,.45); }
-    50% { box-shadow: 0 0 0 10px rgba(167,232,213,0); } }
-  @keyframes miraSpeak { 0%,100% { box-shadow: 0 0 0 0 rgba(167,232,213,.75), 0 0 22px 4px rgba(167,232,213,.5); }
-    50% { box-shadow: 0 0 0 14px rgba(167,232,213,0), 0 0 34px 10px rgba(167,232,213,.75); } }
+    color: #101014; background: #C9D7FC; }
+  @keyframes miraListen { 0%,100% { box-shadow: 0 0 0 0 rgba(77,124,254,.45); }
+    50% { box-shadow: 0 0 0 10px rgba(77,124,254,0); } }
+  @keyframes miraSpeak { 0%,100% { box-shadow: 0 0 0 0 rgba(77,124,254,.75), 0 0 22px 4px rgba(77,124,254,.5); }
+    50% { box-shadow: 0 0 0 14px rgba(77,124,254,0), 0 0 34px 10px rgba(77,124,254,.75); } }
   .listening { animation: miraListen 2.2s ease-in-out infinite; }
   .speaking { animation: miraSpeak 1.1s ease-in-out infinite; }
   .mira-status { font-size: 15px; font-weight: 600; min-height: 20px; margin: 2px 0 8px; }
   .mira-caps { text-align: left; background: rgba(0,0,0,.18);
     border-radius: 10px; padding: 8px 10px; height: 112px;
     overflow-y: auto; font-size: 13px; line-height: 1.45; }
-  .mira-caps .you { color: #cdeee2; }
+  .mira-caps .you { color: #C9D7FC; }
   .mira-caps .mira { color: #ffffff; }
   .mira-caps .who { font-weight: 700; opacity: .85; }
   .mira-end { margin-top: 12px; background: #d64545; color: #ffffff;
@@ -2963,7 +3037,7 @@ st.markdown(
     .st-key-panel_open_btn button { width: auto; height: auto;
         border-radius: 999px; font-size: 1rem; font-weight: 600;
         padding: 0.7rem 1.25rem;
-        background-color: #14665a; color: #ffffff; border: none;
+        background-color: #101014; color: #ffffff; border: none;
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
     .st-key-assistant_panel { position: fixed; top: 3.6rem;
         right: 0; z-index: 1000; width: min(380px, 94vw);
@@ -2996,7 +3070,7 @@ st.markdown(
     .stButton > button:hover, .stDownloadButton > button:hover,
     .stFormSubmitButton > button:hover,
     [data-testid="stFormSubmitButton"] > button:hover {
-        color: #14665a;
+        color: #3B63D6;
         box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
     .stButton > button:active, .stDownloadButton > button:active,
     .stFormSubmitButton > button:active,
@@ -3031,7 +3105,7 @@ st.markdown(
     [data-testid="stTabs"] [data-baseweb="tab"] {
         border-radius: 999px; padding: 0.35rem 1rem; }
     [data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] {
-        background: #14665a; color: #ffffff;
+        background: #4D7CFE; color: #ffffff;
         box-shadow: 4px 4px 8px #b7c9c0, -2px -2px 6px #ffffff; }
     [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
         background-color: transparent; }
@@ -3039,13 +3113,13 @@ st.markdown(
         background: #e9f0ec; border: none; border-radius: 18px;
         box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
     [data-testid="stAlert"] { border-radius: 16px; border: none;
-        box-shadow: 4px 4px 10px rgba(20, 66, 57, 0.14); }
+        box-shadow: 4px 4px 10px rgba(16, 16, 20, 0.14); }
     [data-testid="stDataFrame"], [data-testid="stDataEditor"] {
         background: #e9f0ec; border-radius: 16px; padding: 0.35rem;
         box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
     .st-key-panel_open_btn button {
-        background: linear-gradient(145deg, #18826f, #0e4f44);
-        color: #ffffff; border: none; border-radius: 999px;
+        background: linear-gradient(145deg, #101014, #3A3A44);
+        color: #ffffff; border: 2px solid #4D7CFE; border-radius: 999px;
         box-shadow: 8px 8px 16px #bccfc6, -8px -8px 16px #ffffff,
             inset 0 1px 0 rgba(255, 255, 255, 0.35); }
     .st-key-panel_open_btn button:hover { color: #ffffff;
@@ -3055,7 +3129,7 @@ st.markdown(
         font-size: 0.9rem; padding: 0.3rem 0.9rem; }
     .st-key-assistant_panel { background-color: #e9f0ec;
         border-left: none;
-        box-shadow: -14px 0 34px rgba(20, 66, 57, 0.28); }
+        box-shadow: -14px 0 34px rgba(16, 16, 20, 0.28); }
     .st-key-assistant_panel [data-testid="stChatMessage"] {
         background: #eef4f0; border-radius: 16px;
         box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
@@ -3104,17 +3178,17 @@ else:
                 _img_style = (
                     "width:120px;height:120px;"
                     "object-fit:cover;border-radius:50%;"
-                    "border:3px solid rgba(20,184,166,.55);"
+                    "border:3px solid rgba(77,124,254,.55);"
                     "box-shadow:0 0 0 5px "
-                    "rgba(20,184,166,.15);")
+                    "rgba(77,124,254,.15);")
                 if _mira_saying:
                     _pulses = max(
                         2, int(len(_mira_saying) / 16) + 2)
                     _profile_img = (
                         "<style>@keyframes miraPulse"
                         "{0%,100%{box-shadow:0 0 0 0 "
-                        "rgba(20,184,166,.45)}50%{box-shadow:"
-                        "0 0 0 12px rgba(20,184,166,0)}}"
+                        "rgba(77,124,254,.45)}50%{box-shadow:"
+                        "0 0 0 12px rgba(77,124,254,0)}}"
                         "</style>"
                         "<img src='data:image/png;base64,"
                         + _img64 + "' style='" + _img_style
@@ -3134,7 +3208,7 @@ else:
             + "<div style='font-size:1.35rem;"
             "font-weight:700;margin-top:0.45rem'>"
             "Mira</div>"
-            "<div style='color:#5b7a72;font-size:0.85rem;"
+            "<div style='color:#3B63D6;font-size:0.85rem;"
             "margin-top:0.1rem'>"
             "\U0001F7E2 Your AI assistant"
             " - ready to help</div></div>",
@@ -3420,37 +3494,36 @@ st.markdown(
     .stApp, [data-testid="stAppViewContainer"] {
         background: #f7faf9; }
     [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #14665a 0%,
-            #0d4d44 100%); }
+        background: #101014; }
     [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2,
     [data-testid="stSidebar"] h3, [data-testid="stSidebar"] p,
     [data-testid="stSidebar"] label,
     [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
     [data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
-        color: #eafaf3 !important; }
+        color: #ffffff !important; }
     [data-testid="stSidebar"] hr {
         border-color: rgba(255, 255, 255, 0.25); }
     .stButton > button, .stDownloadButton > button,
     .stFormSubmitButton > button,
     [data-testid="stFormSubmitButton"] > button {
-        background: linear-gradient(145deg, #18826f, #0e4f44);
+        background: linear-gradient(145deg, #4D7CFE, #3B63D6);
         color: #ffffff; border: none; border-radius: 999px;
         font-weight: 600;
-        box-shadow: 0 4px 12px rgba(13, 77, 68, 0.35); }
+        box-shadow: 0 4px 12px rgba(16, 16, 20, 0.35); }
     .stButton > button:hover, .stDownloadButton > button:hover,
     .stFormSubmitButton > button:hover,
     [data-testid="stFormSubmitButton"] > button:hover {
         color: #ffffff;
-        box-shadow: 0 4px 12px rgba(13, 77, 68, 0.5); }
+        box-shadow: 0 4px 12px rgba(16, 16, 20, 0.5); }
     .st-key-panel_open_btn { bottom: 88px; z-index: 1001; }
     .st-key-panel_open_btn button {
         animation: assistant-pulse 2.4s ease-out infinite; }
     @keyframes assistant-pulse {
-        0% { box-shadow: 0 0 0 0 rgba(20, 102, 90, 0.45),
+        0% { box-shadow: 0 0 0 0 rgba(77, 124, 254, 0.45),
             8px 8px 16px #bccfc6, -8px -8px 16px #ffffff; }
-        70% { box-shadow: 0 0 0 14px rgba(20, 102, 90, 0),
+        70% { box-shadow: 0 0 0 14px rgba(77, 124, 254, 0),
             8px 8px 16px #bccfc6, -8px -8px 16px #ffffff; }
-        100% { box-shadow: 0 0 0 0 rgba(20, 102, 90, 0),
+        100% { box-shadow: 0 0 0 0 rgba(77, 124, 254, 0),
             8px 8px 16px #bccfc6, -8px -8px 16px #ffffff; } }
     </style>
     """,
@@ -3476,18 +3549,17 @@ st.markdown(
         [data-testid="stSidebarContent"]) {
         background: #f2f4f3; }
     [data-testid="stSidebar"] [data-testid="stSidebarContent"] {
-        background: linear-gradient(180deg, #0a4a3f 0%,
-            #06362d 100%);
+        background: #101014;
         border-radius: 18px; margin: 12px;
         height: calc(100vh - 24px); overflow: hidden;
-        box-shadow: 0 12px 32px rgba(6, 54, 45, 0.35); }
+        box-shadow: 0 12px 32px rgba(16, 16, 20, 0.35); }
     [data-testid="stSidebar"]
         [data-testid="stSidebarUserContent"] {
         background: transparent; }
     [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
         opacity: 0.88; }
     [data-testid="stSidebar"] .stButton > button {
-        background: transparent; color: #eafaf3;
+        background: transparent; color: #ffffff;
         box-shadow: none; border: none; border-radius: 12px;
         font-weight: 500; padding: 0.5rem 0.85rem;
         width: 100%; justify-content: flex-start; }
@@ -3496,28 +3568,28 @@ st.markdown(
         color: #ffffff; box-shadow: none; }
     .mk-banner { display: flex; align-items: center;
         gap: 22px; flex-wrap: wrap;
-        background: linear-gradient(90deg, #0c6b58 0%,
-            #3aa78d 55%, #a9dcc9 100%);
+        background: linear-gradient(90deg, #101014 0%,
+            #3A3A44 100%);
         border-radius: 16px; padding: 16px 24px;
         margin: 2px 0 14px 0;
-        box-shadow: 0 6px 18px rgba(6, 54, 45, 0.18); }
+        box-shadow: 0 6px 18px rgba(16, 16, 20, 0.18); }
     .mk-banner-title { color: #ffffff; font-size: 1.9rem;
         font-weight: 800; letter-spacing: -0.01em; }
     .mk-stepper { display: flex; align-items: center;
         gap: 8px; flex: 1 1 auto; justify-content: center;
         flex-wrap: wrap; }
     .mk-step { display: flex; align-items: center; gap: 6px;
-        color: #eafaf3; font-size: 0.92rem;
+        color: #ffffff; font-size: 0.92rem;
         white-space: nowrap; }
     .mk-circle { width: 30px; height: 30px; flex: 0 0 30px;
         border-radius: 999px;
-        border: 2px solid rgba(255, 255, 255, 0.85);
+        border: 2px solid rgba(255, 255, 255, 0.45);
         display: flex; align-items: center;
         justify-content: center; font-weight: 700;
         color: #ffffff; }
     .mk-step.mk-active { color: #ffffff; font-weight: 700; }
-    .mk-circle.mk-on { background: #ffffff; color: #0b3d34;
-        border-color: #ffffff; }
+    .mk-circle.mk-on { background: #4D7CFE; color: #ffffff;
+        border-color: #4D7CFE; }
     .mk-line { width: 26px; height: 2px;
         background: rgba(255, 255, 255, 0.55); }
     .mk-banner-icons { display: flex; align-items: center;
@@ -3527,27 +3599,27 @@ st.markdown(
         color: #ffffff; display: flex; align-items: center;
         justify-content: center; }
     .mk-avatar { width: 38px; height: 38px;
-        border-radius: 999px; background: #dff2ec;
-        color: #0b6e5c; display: flex; align-items: center;
+        border-radius: 999px; background: #4D7CFE;
+        color: #ffffff; display: flex; align-items: center;
         justify-content: center; font-weight: 800; }
     .mk-metrics { display: flex; gap: 14px; flex-wrap: wrap;
         margin: 4px 0 16px 0; }
     .mk-metric { flex: 1 1 140px; background: #ffffff;
         border-radius: 16px; padding: 18px 14px;
         text-align: center;
-        box-shadow: 0 4px 16px rgba(6, 54, 45, 0.08); }
+        box-shadow: 0 4px 16px rgba(16, 16, 20, 0.08); }
     .mk-metric-icon { width: 46px; height: 46px;
-        margin: 0 auto 10px auto; background: #d9f0e7;
-        color: #0d6e5f; border-radius: 999px; display: flex;
+        margin: 0 auto 10px auto; background: #E1E9FE;
+        color: #3B63D6; border-radius: 999px; display: flex;
         align-items: center; justify-content: center;
         font-size: 1.15rem; font-weight: 700; }
     .mk-metric-label { color: #5a6d68; font-size: 0.92rem; }
     .mk-metric-value { color: #12212b; font-size: 1.65rem;
         font-weight: 800; margin: 2px 0; }
-    .mk-metric-cap { color: #2e7d6b; font-size: 0.8rem; }
+    .mk-metric-cap { color: #3B63D6; font-size: 0.8rem; }
     .mk-tools { background: #ffffff; border-radius: 16px;
         padding: 18px 20px; margin-bottom: 16px;
-        box-shadow: 0 4px 16px rgba(6, 54, 45, 0.08); }
+        box-shadow: 0 4px 16px rgba(16, 16, 20, 0.08); }
     .mk-tools-title { font-size: 1.25rem; font-weight: 700;
         color: #102a26; margin-bottom: 6px; }
     .mk-tool-row { display: flex; gap: 12px;
@@ -3556,14 +3628,14 @@ st.markdown(
     .mk-tool-row + .mk-tool-row {
         border-top: 1px solid #eef3f1; }
     .mk-tool-icon { width: 34px; height: 34px; flex: 0 0 34px;
-        background: #e7f4ef; color: #0d6e5f;
+        background: #E1E9FE; color: #3B63D6;
         border-radius: 10px; display: flex;
         align-items: center; justify-content: center;
         font-weight: 700; }
     .mk-tool-name { font-weight: 700; color: #12212b; }
     .mk-tool-desc { color: #44554f; font-size: 0.92rem; }
     .mk-tool-accent { background: linear-gradient(90deg,
-        #e3f4ee, #f2faf7); border: 1px solid #bfe3d8;
+        #E1E9FE, #F2F5FE); border: 1px solid #C9D7FC;
         margin-top: 6px; }
     .stApp h2 { font-weight: 800; color: #102a26;
         letter-spacing: -0.01em; }
@@ -3609,20 +3681,20 @@ st.markdown(
         button[kind="primary"],
     [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
         [data-testid="stBaseButton-primary"] {
-        background: #cfe8e2 !important;
-        color: #0b3d34 !important; font-weight: 700;
+        background: #4D7CFE !important;
+        color: #ffffff !important; font-weight: 700;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); }
     [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
         button[kind="primary"]:hover,
     [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
         [data-testid="stBaseButton-primary"]:hover {
-        background: #cfe8e2 !important;
-        color: #0b3d34 !important; }
+        background: #4D7CFE !important;
+        color: #ffffff !important; }
     [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
         button[kind="primary"] p,
     [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
         [data-testid="stBaseButton-primary"] p {
-        color: #0b3d34 !important; font-weight: 700; }
+        color: #ffffff !important; font-weight: 700; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -3651,7 +3723,7 @@ st.markdown(
     .st-key-tools_card { background: #ffffff;
         border: none; border-radius: 16px;
         padding: 18px 20px; margin-bottom: 16px;
-        box-shadow: 0 4px 16px rgba(6, 54, 45, 0.08); }
+        box-shadow: 0 4px 16px rgba(16, 16, 20, 0.08); }
     .st-key-tools_card [data-testid="stVerticalBlock"] {
         gap: 0.15rem; }
     .st-key-tools_card [class*="st-key-tool_btn_"] {
@@ -3670,13 +3742,13 @@ st.markdown(
         cursor: pointer; }
     .st-key-tools_card [class*="st-key-tool_btn_"]
         button:hover {
-        background: #eef7f3; color: #44554f;
+        background: #E1E9FE; color: #44554f;
         box-shadow: none; }
     .st-key-tools_card [class*="st-key-tool_btn_"]
         button:active,
     .st-key-tools_card [class*="st-key-tool_btn_"]
         button:focus {
-        background: #e7f4ef; color: #44554f;
+        background: #E1E9FE; color: #44554f;
         box-shadow: none; }
     .st-key-tools_card [class*="st-key-tool_btn_"]
         button p {
@@ -3689,12 +3761,12 @@ st.markdown(
         border-top: none; margin-top: 6px; }
     .st-key-tools_card .st-key-tool_btn_assistant
         button {
-        background: linear-gradient(90deg, #e3f4ee,
-        #f2faf7); border: 1px solid #bfe3d8; }
+        background: linear-gradient(90deg, #E1E9FE,
+        #F2F5FE); border: 1px solid #C9D7FC; }
     .st-key-tools_card .st-key-tool_btn_assistant
         button:hover {
-        background: linear-gradient(90deg, #d9f0e7,
-        #eaf7f2); }
+        background: linear-gradient(90deg, #C9D7FC,
+        #E1E9FE); }
     </style>
     """,
     unsafe_allow_html=True,
