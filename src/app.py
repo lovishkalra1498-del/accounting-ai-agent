@@ -2572,6 +2572,302 @@ elif _page == "Settings":
 # type-and-Send box at the bottom. Brain: src/chat.py ask_chat.
 from src.chat import ask_chat as _panel_ask
 from src.voice import transcribe as _transcribe_voice
+from src.voice import speak as _speak_voice
+from src.voice import call_token as _call_token
+from src.voice import raw_key as _raw_key
+
+# --- v47: Call Mira - real-time voice conversation ---
+# A "Call Mira" button in the panel mints a short-lived
+# Deepgram token (voice.call_token) and renders the call
+# card below: the browser talks straight to the Deepgram
+# Voice Agent API (listen nova-3, think Claude Haiku,
+# speak aura-asteria-en - Mira's v46 voice). The real
+# API key never leaves the server.
+_MIRA_CALL_SETTINGS = {
+    "type": "Settings",
+    "experimental": True,
+    "audio": {
+        "input": {"encoding": "linear16",
+                  "sample_rate": 16000},
+        "output": {"encoding": "linear16",
+                   "sample_rate": 24000,
+                   "container": "none"},
+    },
+    "agent": {
+        "listen": {"provider": {"type": "deepgram",
+                                "model": "nova-3"}},
+        "think": {
+            "provider": {"type": "anthropic",
+                         "model": "claude-haiku-4-5",
+                         "temperature": 0.6},
+            "prompt": 'You are Mira, the friendly AI assistant inside an accounting agent. If anyone asks your name or who you are, say: I am Mira. You are warm and encouraging. You are speaking out loud in a live voice call, so keep every reply short: one to three sentences, in simple, plain, spoken language. Never use markdown, bullet points, numbered lists, headings, or symbols. Say amounts and numbers naturally, the way a person says them out loud. Ask one question at a time. You help with accounting questions: what an error means, why an item did not match, what a draft journal means, and month-end close steps, explained one step at a time. You draft and suggest only - the accountant reviews and decides; you never post, send, pay, or change anything yourself. If you do not know something, say so simply and suggest what to check.',
+        },
+        "speak": {"provider": {"type": "deepgram",
+                               "model": "aura-asteria-en"}},
+        "greeting": "Hi! I'm Mira, your AI assistant. Ask me anything about your books.",
+    },
+}
+_MIRA_CALL_HTML = """<style>
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .mira-card { background: linear-gradient(160deg, #14665a, #0d4d44);
+    border-radius: 18px; padding: 18px 16px 14px; color: #eafaf3;
+    text-align: center; box-sizing: border-box; }
+  .mira-face { width: 120px; height: 120px; border-radius: 50%;
+    object-fit: cover; margin: 4px auto 8px; display: block;
+    background: #0d4d44; }
+  .mira-face-fallback { width: 120px; height: 120px; border-radius: 50%;
+    margin: 4px auto 8px; display: none; align-items: center;
+    justify-content: center; font-size: 52px; font-weight: 700;
+    color: #0d4d44; background: #a7e8d5; }
+  @keyframes miraListen { 0%,100% { box-shadow: 0 0 0 0 rgba(167,232,213,.45); }
+    50% { box-shadow: 0 0 0 10px rgba(167,232,213,0); } }
+  @keyframes miraSpeak { 0%,100% { box-shadow: 0 0 0 0 rgba(167,232,213,.75), 0 0 22px 4px rgba(167,232,213,.5); }
+    50% { box-shadow: 0 0 0 14px rgba(167,232,213,0), 0 0 34px 10px rgba(167,232,213,.75); } }
+  .listening { animation: miraListen 2.2s ease-in-out infinite; }
+  .speaking { animation: miraSpeak 1.1s ease-in-out infinite; }
+  .mira-status { font-size: 15px; font-weight: 600; min-height: 20px; margin: 2px 0 8px; }
+  .mira-caps { text-align: left; background: rgba(0,0,0,.18);
+    border-radius: 10px; padding: 8px 10px; height: 112px;
+    overflow-y: auto; font-size: 13px; line-height: 1.45; }
+  .mira-caps .you { color: #cdeee2; }
+  .mira-caps .mira { color: #ffffff; }
+  .mira-caps .who { font-weight: 700; opacity: .85; }
+  .mira-end { margin-top: 12px; background: #d64545; color: #ffffff;
+    border: none; border-radius: 999px; padding: 9px 22px;
+    font-size: 14px; font-weight: 700; cursor: pointer; }
+  .mira-end:disabled { opacity: .5; cursor: default; }
+  .mira-err { color: #ffd9d9; font-size: 13px; margin-top: 8px; min-height: 16px; }
+</style>
+<div class="mira-card" id="miraCard">
+  <img id="miraFace" class="mira-face" src="__AVATAR__" alt="Mira">
+  <div id="miraFaceFallback" class="mira-face-fallback">M</div>
+  <div id="miraStatus" class="mira-status">Connecting...</div>
+  <div id="miraCaps" class="mira-caps"><div data-ph="1" style="opacity:.75">Your conversation will appear here.</div></div>
+  <button id="miraEnd" class="mira-end">&#128244; End call</button>
+  <div id="miraErr" class="mira-err"></div>
+</div>
+<script>
+(function () {
+  var TOKEN = "__TOKEN__";
+  var SETTINGS = __SETTINGS__;
+  var WS_URL = "wss://agent.deepgram.com/v1/agent/converse";
+  var IN_RATE = 16000, OUT_RATE = 24000;
+  var statusEl = document.getElementById("miraStatus");
+  var capsEl = document.getElementById("miraCaps");
+  var errEl = document.getElementById("miraErr");
+  var faceEl = document.getElementById("miraFace");
+  var fbEl = document.getElementById("miraFaceFallback");
+  var endBtn = document.getElementById("miraEnd");
+  if (!faceEl.getAttribute("src")) {
+    faceEl.style.display = "none";
+    fbEl.style.display = "flex";
+  }
+  var ws = null, actx = null, micStream = null;
+  var micNode = null, micSrc = null;
+  var keepAlive = null, drainTimer = null;
+  var nextStart = 0, sources = [], serverDone = false;
+  var ended = false, ready = false;
+
+  function setStatus(t) { statusEl.textContent = t; }
+  function showErr(t) { errEl.textContent = t; }
+  function setFace(cls) {
+    faceEl.classList.remove("listening", "speaking");
+    fbEl.classList.remove("listening", "speaking");
+    if (cls) { faceEl.classList.add(cls); fbEl.classList.add(cls); }
+  }
+  function addCaption(who, text) {
+    var ph = capsEl.querySelector("[data-ph]");
+    if (ph) { ph.remove(); }
+    var div = document.createElement("div");
+    div.className = (who === "You") ? "you" : "mira";
+    var b = document.createElement("span");
+    b.className = "who";
+    b.textContent = who + ": ";
+    div.appendChild(b);
+    div.appendChild(document.createTextNode(text));
+    capsEl.appendChild(div);
+    while (capsEl.children.length > 8) {
+      capsEl.removeChild(capsEl.firstChild);
+    }
+    capsEl.scrollTop = capsEl.scrollHeight;
+  }
+
+  function playChunk(buf) {
+    if (!actx) { return; }
+    var n = Math.floor(buf.byteLength / 2);
+    if (n === 0) { return; }
+    var view = new DataView(buf);
+    var audioBuf = actx.createBuffer(1, n, OUT_RATE);
+    var ch = audioBuf.getChannelData(0);
+    for (var i = 0; i < n; i++) {
+      ch[i] = view.getInt16(i * 2, true) / 32768;
+    }
+    var src = actx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(actx.destination);
+    var start = Math.max(actx.currentTime + 0.05, nextStart);
+    src.start(start);
+    nextStart = start + audioBuf.duration;
+    sources.push(src);
+    src.onended = function () {
+      var ix = sources.indexOf(src);
+      if (ix >= 0) { sources.splice(ix, 1); }
+    };
+    setFace("speaking");
+    setStatus("Mira is speaking...");
+  }
+  function flushPlayback() {
+    for (var i = 0; i < sources.length; i++) {
+      try { sources[i].onended = null; sources[i].stop(); } catch (e) {}
+    }
+    sources = [];
+    if (actx) { nextStart = actx.currentTime; }
+    serverDone = false;
+  }
+
+  function downsample(f32, fromRate) {
+    if (fromRate === IN_RATE) { return f32; }
+    var ratio = fromRate / IN_RATE;
+    var outLen = Math.floor(f32.length / ratio);
+    var out = new Float32Array(outLen);
+    for (var i = 0; i < outLen; i++) {
+      var pos = i * ratio;
+      var idx = Math.floor(pos);
+      var frac = pos - idx;
+      var a = f32[idx];
+      var b = (idx + 1 < f32.length) ? f32[idx + 1] : a;
+      out[i] = a + (b - a) * frac;
+    }
+    return out;
+  }
+  function floatTo16(f32) {
+    var out = new Int16Array(f32.length);
+    for (var i = 0; i < f32.length; i++) {
+      var s = Math.max(-1, Math.min(1, f32[i]));
+      out[i] = (s < 0) ? s * 32768 : s * 32767;
+    }
+    return out;
+  }
+  function startMic() {
+    micSrc = actx.createMediaStreamSource(micStream);
+    micNode = actx.createScriptProcessor(4096, 1, 1);
+    micSrc.connect(micNode);
+    micNode.connect(actx.destination);
+    micNode.onaudioprocess = function (e) {
+      if (!ready || !ws || ws.readyState !== 1) { return; }
+      var f32 = e.inputBuffer.getChannelData(0);
+      var i16 = floatTo16(downsample(f32, actx.sampleRate));
+      if (i16.length > 0) { ws.send(i16.buffer); }
+    };
+  }
+
+  function onMessage(ev) {
+    if (typeof ev.data !== "string") { playChunk(ev.data); return; }
+    var msg = null;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (!msg || !msg.type) { return; }
+    if (msg.type === "Welcome") {
+      ws.send(JSON.stringify(SETTINGS));
+    } else if (msg.type === "SettingsApplied") {
+      ready = true;
+      setFace("listening");
+      setStatus("Listening - just talk");
+      startMic();
+    } else if (msg.type === "ConversationText") {
+      if (msg.content) {
+        addCaption(msg.role === "user" ? "You" : "Mira", msg.content);
+      }
+    } else if (msg.type === "UserStartedSpeaking") {
+      flushPlayback();
+      setFace("listening");
+      setStatus("Listening - just talk");
+    } else if (msg.type === "AgentThinking") {
+      if (sources.length === 0) { setStatus("Mira is thinking..."); }
+    } else if (msg.type === "AgentStartedSpeaking") {
+      setFace("speaking");
+      setStatus("Mira is speaking...");
+    } else if (msg.type === "AgentAudioDone") {
+      serverDone = true;
+    } else if (msg.type === "Error") {
+      showErr("Something went wrong on the call: " +
+        (msg.description || msg.message || "connection error") +
+        ". You can end the call and try again.");
+    }
+  }
+
+  function endCall() {
+    if (ended) { return; }
+    ended = true;
+    if (keepAlive) { clearInterval(keepAlive); }
+    if (drainTimer) { clearInterval(drainTimer); }
+    if (micNode) { try { micNode.disconnect(); } catch (e) {} }
+    if (micSrc) { try { micSrc.disconnect(); } catch (e) {} }
+    if (micStream) {
+      micStream.getTracks().forEach(function (t) { t.stop(); });
+    }
+    flushPlayback();
+    if (ws) { try { ws.close(); } catch (e) {} }
+    if (actx) { try { actx.close(); } catch (e) {} }
+    setFace(null);
+    setStatus("Call ended - tap Call Mira to talk again.");
+    endBtn.disabled = true;
+  }
+
+  function start() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus("This browser cannot use the microphone here.");
+      showErr("Please open the app in Chrome and allow microphone access.");
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      micStream = stream;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      actx = new AC();
+      if (actx.state === "suspended") { actx.resume(); }
+      nextStart = 0;
+      ws = new WebSocket(WS_URL, ["__SUBPROTO__", TOKEN]);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = function () { setStatus("Connected - saying hello..."); };
+      ws.onmessage = onMessage;
+      ws.onerror = function () {
+        if (!ended) {
+          showErr("The call connection hit a problem. Please end the call and try again.");
+        }
+      };
+      ws.onclose = function () {
+        if (!ended) {
+          setFace(null);
+          setStatus("Call disconnected.");
+        }
+      };
+      keepAlive = setInterval(function () {
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "KeepAlive" }));
+        }
+      }, 8000);
+      drainTimer = setInterval(function () {
+        if (serverDone && actx && sources.length === 0 &&
+            actx.currentTime >= nextStart - 0.05) {
+          serverDone = false;
+          setFace("listening");
+          setStatus("Listening - just talk");
+        }
+      }, 200);
+    }).catch(function () {
+      setStatus("Microphone is blocked.");
+      showErr("Please allow microphone access for this site, then end the call and tap Call Mira again.");
+    });
+  }
+
+  endBtn.addEventListener("click", endCall);
+  document.getElementById("miraCard").addEventListener("click", function () {
+    if (actx && actx.state === "suspended") { actx.resume(); }
+  });
+  start();
+})();
+</script>
+"""
+
 
 st.markdown(
     """
@@ -2703,7 +2999,30 @@ else:
     with st.container(key="assistant_panel"):
         _head_l, _head_r = st.columns([5, 1])
         with _head_l:
-            if _MIRA_AVATAR:
+            _mira_saying = st.session_state.get("mira_say")
+            if _MIRA_AVATAR and _mira_saying:
+                try:
+                    import base64 as _b64
+                    _img64 = _b64.b64encode(
+                        open(_MIRA_AVATAR, "rb").read()
+                    ).decode()
+                    _pulses = max(
+                        2, int(len(_mira_saying) / 16) + 2)
+                    st.markdown(
+                        "<style>@keyframes miraPulse"
+                        "{0%,100%{box-shadow:0 0 0 0 "
+                        "rgba(20,184,166,.45)}50%{box-shadow:"
+                        "0 0 0 12px rgba(20,184,166,0)}}"
+                        "</style>"
+                        "<img src='data:image/png;base64,"
+                        + _img64 + "' style='width:44px;"
+                        "border-radius:24%;animation:"
+                        "miraPulse 1.2s ease-in-out "
+                        + str(_pulses) + "'>",
+                        unsafe_allow_html=True)
+                except Exception:
+                    st.image(_MIRA_AVATAR, width=44)
+            elif _MIRA_AVATAR:
                 st.image(_MIRA_AVATAR, width=44)
             st.markdown("**Mira**")
             st.caption("\U0001F7E2 Your AI assistant"
@@ -2713,6 +3032,93 @@ else:
                 st.session_state["panel_open"] = False
                 st.rerun()
         st.divider()
+        st.toggle("\U0001F50A Mira speaks her replies",
+                  key="mira_voice_on", value=True)
+        if st.session_state.get("mira_call"):
+            import time as _time
+            # v48: local call mode skips the token grant
+            # (a Default-role key cannot mint one) and
+            # connects with the raw key instead. Local
+            # mode OFF = the v47 token flow, unchanged.
+            _local_call = bool(st.session_state.get(
+                "mira_local_call"))
+            _tok = None
+            if _local_call:
+                _tok = _raw_key()
+                if not _tok:
+                    st.session_state["mira_call"] = False
+                    st.error("\U0001F4DE No Deepgram API key "
+                             "found for local call mode. Add "
+                             "DEEPGRAM_API_KEY to the .env "
+                             "file on this computer, then tap "
+                             "Call Mira again.")
+            else:
+                _tok = st.session_state.get("mira_call_token")
+                _tok_age = _time.time() - st.session_state.get(
+                    "mira_call_token_at", 0)
+                if not _tok or _tok_age > 120:
+                    _tok, _tok_err = _call_token()
+                    if _tok_err or not _tok:
+                        st.session_state["mira_call"] = False
+                        st.error("\U0001F4DE " + (
+                            _tok_err or
+                            "Could not start the call."))
+                        _tok = None
+                    else:
+                        st.session_state["mira_call_token"] = (
+                            _tok)
+                        st.session_state[
+                            "mira_call_token_at"] = (
+                            _time.time())
+            if _tok:
+                import json as _json
+                _avatar64 = ""
+                if _MIRA_AVATAR:
+                    try:
+                        import base64 as _b64
+                        _avatar64 = (
+                            "data:image/png;base64,"
+                            + _b64.b64encode(open(
+                                _MIRA_AVATAR, "rb").read()
+                            ).decode())
+                    except Exception:
+                        _avatar64 = ""
+                _call_html = _MIRA_CALL_HTML.replace(
+                    "__TOKEN__", _tok).replace(
+                    "__SUBPROTO__",
+                    "token" if _local_call else "bearer"
+                    ).replace(
+                    "__AVATAR__", _avatar64).replace(
+                    "__SETTINGS__",
+                    _json.dumps(_MIRA_CALL_SETTINGS))
+                try:
+                    import streamlit.components.v1 as _components
+                    _components.html(_call_html, height=460)
+                except Exception:
+                    st.caption("The call window could not "
+                               "load here.")
+                if st.button("\U0001F4F4 End call",
+                             key="mira_call_hide_btn"):
+                    st.session_state["mira_call"] = False
+                    st.rerun()
+        elif st.button("\U0001F4DE Call Mira",
+                       key="mira_call_btn",
+                       help="Talk to Mira out loud, hands-free"):
+            st.session_state["mira_call"] = True
+            st.rerun()
+        st.checkbox("\U0001F4BB Local call mode"
+                    " - this computer only",
+                    key="mira_local_call", value=False,
+                    help="Only for the app running on your "
+                         "own computer: the call connects "
+                         "with your Deepgram key directly, "
+                         "because a standard key cannot "
+                         "mint call tokens.")
+        if st.session_state.get("mira_local_call"):
+            st.caption("Local mode uses your API key "
+                       "directly in this browser, on this "
+                       "computer only. Do not use it on "
+                       "the public or shared site.")
         if not st.session_state["panel_msgs"]:
             with st.chat_message("assistant", avatar=_MIRA_AVATAR):
                 st.write("Hi! \U0001F44B I'm Mira, your AI assistant. "
@@ -2726,6 +3132,18 @@ else:
                          if _msg["role"] == "assistant" else None)
             with st.chat_message(_msg["role"], avatar=_m_avatar):
                 st.write(_msg["text"])
+        _say_text = st.session_state.pop("mira_say", None)
+        if _say_text and st.session_state.get(
+                "mira_voice_on", True):
+            _audio, _speak_err = _speak_voice(_say_text)
+            if _audio:
+                try:
+                    st.audio(_audio, format="audio/mp3",
+                             autoplay=True)
+                except TypeError:
+                    st.audio(_audio, format="audio/mp3")
+            elif _speak_err:
+                st.caption("\U0001F507 " + _speak_err)
         with st.form("panel_form", clear_on_submit=True):
             _typed = st.text_input(
                 "Message", label_visibility="collapsed",
@@ -2738,6 +3156,8 @@ else:
                 _reply = _panel_ask(_typed.strip())
             st.session_state["panel_msgs"].append(
                 {"role": "assistant", "text": _reply})
+            if st.session_state.get("mira_voice_on", True):
+                st.session_state["mira_say"] = _reply
             st.rerun()
         st.caption("\U0001F3A4 Or ask with your voice - tap the "
                    "microphone, speak, then tap stop.")
@@ -2762,6 +3182,10 @@ else:
                     st.session_state["panel_msgs"].append(
                         {"role": "assistant",
                          "text": _voice_reply})
+                    if st.session_state.get(
+                            "mira_voice_on", True):
+                        st.session_state["mira_say"] = (
+                            _voice_reply)
                     st.rerun()
                 else:
                     st.caption("I could not hear any speech in "

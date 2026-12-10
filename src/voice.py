@@ -59,3 +59,120 @@ def transcribe(audio_bytes):
     except Exception:
         return "", "The speech service sent back an unreadable reply."
     return (text or "").strip(), ""
+# --- Mira's voice (v46): text -> spoken audio ---------------
+# speak(text) returns (audio_bytes, error) in the same style
+# as transcribe: (b"mp3...", "") on success, (b"", "reason")
+# when something went wrong. Uses the SAME Deepgram key as
+# transcribe (see _api_key). The voice is Deepgram's Aura
+# "asteria" - a warm, friendly American female voice.
+
+import re as _re
+
+_SPEAK_URL = "https://api.deepgram.com/v1/speak"
+_SPEAK_PARAMS = {"model": "aura-asteria-en", "encoding": "mp3"}
+
+
+def _speech_text(text):
+    """Make a chat reply safe to say out loud: strip markdown
+    and emoji, collapse whitespace, and cap the length at the
+    last full sentence under ~700 characters, so a spoken
+    reply stays short and costs almost nothing."""
+    t = text or ""
+    t = _re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = _re.sub(r"[*_#`>]", "", t)
+    t = _re.sub(r"^\s*[-\u2022]\s*", "", t, flags=_re.M)
+    t = "".join(
+        ch for ch in t
+        if not (0x1F000 <= ord(ch) <= 0x1FAFF
+                or 0x2600 <= ord(ch) <= 0x27BF
+                or ord(ch) in (0xFE0F, 0x200D)))
+    t = _re.sub(r"\s+", " ", t).strip()
+    if len(t) > 700:
+        cut = t[:700]
+        end = max(cut.rfind(". "), cut.rfind("! "),
+                  cut.rfind("? "))
+        t = cut[:end + 1] if end > 200 else cut
+    return t
+
+
+def speak(text):
+    key = _api_key()
+    if not key:
+        return b"", ("No Deepgram API key found. Add "
+                     "DEEPGRAM_API_KEY to .env or Streamlit "
+                     "Secrets.")
+    clean = _speech_text(text)
+    if not clean:
+        return b"", ""
+    try:
+        resp = requests.post(
+            _SPEAK_URL,
+            params=_SPEAK_PARAMS,
+            headers={"Authorization": "Token " + key,
+                     "Content-Type": "application/json"},
+            json={"text": clean},
+            timeout=60,
+        )
+    except Exception as exc:
+        return b"", "Could not reach the voice service: " + str(exc)
+    if resp.status_code != 200:
+        return b"", ("The voice service answered with status "
+                     + str(resp.status_code) + ".")
+    return resp.content, ""
+# --- Call Mira (v47): short-lived token for the browser -----
+# call_token() mints a temporary Deepgram token (JWT) via
+# /v1/auth/grant, using the SAME _api_key() as transcribe and
+# speak. The browser uses the token - never the real key -
+# to open the Voice Agent WebSocket. The token only has to
+# be valid for the handshake; the call stays up after it
+# expires. Returns (token, None) on success, or
+# (None, "reason") when something went wrong.
+
+_GRANT_URL = "https://api.deepgram.com/v1/auth/grant"
+
+
+def call_token(ttl_seconds=600):
+    key = _api_key()
+    if not key:
+        return None, ("No Deepgram API key found. Add "
+                      "DEEPGRAM_API_KEY to .env or Streamlit "
+                      "Secrets.")
+    try:
+        resp = requests.post(
+            _GRANT_URL,
+            headers={"Authorization": "Token " + key,
+                     "Content-Type": "application/json"},
+            json={"ttl_seconds": int(ttl_seconds)},
+            timeout=30,
+        )
+    except Exception as exc:
+        return None, ("Could not reach the voice service: "
+                      + str(exc))
+    if resp.status_code != 200:
+        return None, ("The voice service answered with status "
+                      + str(resp.status_code)
+                      + " while starting the call.")
+    try:
+        token = resp.json()["access_token"]
+    except Exception:
+        return None, ("The voice service sent back an "
+                      "unreadable reply.")
+    if not token:
+        return None, "The voice service did not return a token."
+    return token, None
+
+# --- Call Mira local mode (v48): the raw key itself --------
+# raw_key() returns the Deepgram API key itself, using the
+# exact same lookup as transcribe/speak/call_token - it calls
+# their shared _api_key() (the DEEPGRAM_API_KEY environment
+# variable / .env first, then Streamlit Secrets). Returns
+# None when no key is configured. It exists ONLY for the
+# local call mode in app.py: on his own computer the browser
+# connects to the Voice Agent with the raw key (WebSocket
+# subprotocol "token") because a Default-role key cannot
+# mint /v1/auth/grant tokens - that endpoint needs a Member
+# key. NEVER use this on the public site: the v47 token
+# flow above stays the default there.
+
+def raw_key():
+    return _api_key()
