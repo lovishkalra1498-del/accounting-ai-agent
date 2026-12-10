@@ -1543,6 +1543,55 @@ elif _page in ("Accounts Payable", "Accounts Receivable"):
                 _apar_detail, _apar_open, _apar_unmatched = _apar_reconcile(
                     _apar_inv, _apar_pay
                 )
+                # --- v42: duplicate-payment warnings (AP side) ---
+                _apar_dup_warnings = []
+                if _apar_side == "Accounts Payable":
+                    try:
+                        from src.duplicates import (
+                            find_duplicate_warnings as _dup_find)
+
+
+                        def _dup_records(_frame, _kind):
+                            _recs = []
+                            _cols = list(_frame.columns)
+
+                            def _pick(_names):
+                                for _n in _names:
+                                    if _n in _cols:
+                                        return _n
+                                return None
+
+                            _c_party = _pick(["party", "vendor", "name"])
+                            _c_amt = _pick(["amount", "invoice_amount"])
+                            _c_date = _pick(
+                                ["date", "invoice_date", "bill_date"])
+                            _c_inv = _pick(
+                                ["invoice_no", "invoice", "invoice_number"])
+                            for _i, _row in _frame.iterrows():
+                                _recs.append({
+                                    "vendor": (_row.get(_c_party)
+                                               if _c_party else ""),
+                                    "amount": (_row.get(_c_amt)
+                                               if _c_amt else None),
+                                    "date": (_row.get(_c_date)
+                                             if _c_date else None),
+                                    "invoice_no": (
+                                        (_row.get(_c_inv) if _c_inv else "")
+                                        if _kind == "bill" else ""),
+                                    "ref": (
+                                        ("Bill" if _kind == "bill"
+                                         else "Payment")
+                                        + " (row " + str(len(_recs) + 2) + ")"),
+                                })
+                            return _recs
+
+
+                        _apar_dup_warnings = _dup_find(
+                            _dup_records(_apar_inv, "bill"))
+                        _apar_dup_warnings += _dup_find(
+                            _dup_records(_apar_pay, "payment"))
+                    except Exception:
+                        _apar_dup_warnings = []
                 _apar_buf = _apar_io.BytesIO()
                 with _apar_pd.ExcelWriter(_apar_buf, engine="openpyxl") as _w:
                     _apar_detail.to_excel(_w, sheet_name="All Invoices", index=False)
@@ -1555,6 +1604,7 @@ elif _page in ("Accounts Payable", "Accounts Receivable"):
                     "open": _apar_open,
                     "unmatched": _apar_unmatched,
                     "xlsx": _apar_buf.getvalue(),
+                    "dup_warnings": _apar_dup_warnings,
                 }
             except Exception as _apar_exc:
                 _apar_st.error("AP/AR run failed: " + str(_apar_exc))
@@ -1574,6 +1624,16 @@ elif _page in ("Accounts Payable", "Accounts Receivable"):
             "Still open", round(float(_apar_o["remaining"].sum()), 2) if len(_apar_o) else 0.0
         )
         _apar_c4.metric("Payments with no " + _apar_doc_word.lower(), len(_apar_u))
+        _apar_dups = _apar_r.get("dup_warnings") or []
+        if _apar_dups:
+            _apar_st.subheader("Duplicate-payment warnings")
+            for _w in _apar_dups:
+                _apar_st.warning(_w["message"])
+            _apar_st.caption(
+                "Warnings only - nothing was changed or blocked. "
+                "If a pair is a genuine repeat payment, you can "
+                "ignore its warning."
+            )
         _apar_st.subheader("All " + _apar_doc_word.lower() + "s — paid, partial, unpaid")
         _apar_st.dataframe(_apar_d)
         _apar_st.subheader("Open items — who still owes / is still owed")
