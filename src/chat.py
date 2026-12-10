@@ -68,3 +68,130 @@ def ask_chat(question, context=""):
         if text:
             return text
     return "The assistant did not return any text."
+
+
+# --- v50: Mira reads uploads -------------------------------------
+# attachment_from_bytes turns raw uploaded bytes into the
+# normalized attachment dict the panel stores:
+#   {"kind": "image" | "pdf" | "csv_text",
+#    "media_type": str, "data_b64": str | None,
+#    "text": str | None, "name": str}
+# Detection mirrors src/receipt_import.py: magic bytes
+# first, then the file extension. CSVs are decoded as
+# UTF-8 (bad characters replaced, never a crash) and
+# capped at the first 60 rows / about 8,000 characters,
+# with a plain note in the text when the file was cut.
+# Anything unreadable raises ValueError with a friendly
+# message - the panel shows it as a warning, not a crash.
+
+_CSV_MAX_ROWS = 60
+_CSV_MAX_CHARS = 8000
+
+
+def attachment_from_bytes(name, data):
+    import base64 as _b64
+
+    _name = str(name or "attachment")
+    _lower = _name.lower()
+    if _lower.endswith(".csv"):
+        _text = bytes(data).decode("utf-8", errors="replace")
+        _lines = _text.splitlines()
+        _note = ""
+        if len(_lines) > _CSV_MAX_ROWS:
+            _lines = _lines[:_CSV_MAX_ROWS]
+            _note = ("\n[Note: this file has more rows - only "
+                     "the first 60 are shown.]")
+        _text = "\n".join(_lines)
+        if len(_text) > _CSV_MAX_CHARS:
+            _text = _text[:_CSV_MAX_CHARS]
+            _note = ("\n[Note: this file is long - the text "
+                     "was cut at 8000 characters.]")
+        return {"kind": "csv_text", "media_type": "text/csv",
+                "data_b64": None, "text": _text + _note,
+                "name": _name}
+    if data[:4] == b"%PDF" or _lower.endswith(".pdf"):
+        return {"kind": "pdf",
+                "media_type": "application/pdf",
+                "data_b64": _b64.b64encode(data).decode("ascii"),
+                "text": None, "name": _name}
+    if data[:8] == b"\x89PNG\r\n\x1a\n" or _lower.endswith(".png"):
+        _media = "image/png"
+    elif (data[:3] == b"\xff\xd8\xff"
+          or _lower.endswith((".jpg", ".jpeg"))):
+        _media = "image/jpeg"
+    else:
+        raise ValueError(
+            "please use a PNG or JPG photo, a PDF, or a CSV file.")
+    return {"kind": "image", "media_type": _media,
+            "data_b64": _b64.b64encode(data).decode("ascii"),
+            "text": None, "name": _name}
+
+
+RULES_ATTACH = (
+    RULES
+    + " When the user shares a file with you, read it "
+      "carefully and answer their questions about what "
+      "is in it. If any part of the file is blurry or "
+      "unreadable, say so honestly instead of guessing."
+)
+
+
+def ask_chat_with_attachment(question, attachment, context=""):
+    """Ask Mira about one attached file.
+
+    Same style and same return as ask_chat (a plain reply
+    string). The file reaches Claude the way the Receipt
+    and Invoice Readers send it: an image content block
+    for a photo, a document content block for a PDF, and
+    a labelled text block for a CSV.
+    """
+    key = os.getenv("ANTHROPIC_API_KEY")
+    if not key:
+        try:
+            import streamlit as st
+
+            key = st.secrets["ANTHROPIC_API_KEY"]
+        except Exception:
+            key = None
+    if not key:
+        return "No API key found. Check the .env file (Step 21)."
+    from anthropic import Anthropic
+
+    client = Anthropic(api_key=key)
+    _att = attachment or {}
+    _content = []
+    _kind = _att.get("kind")
+    if _kind == "image":
+        _content.append({
+            "type": "image",
+            "source": {"type": "base64",
+                       "media_type": _att.get("media_type"),
+                       "data": _att.get("data_b64")},
+        })
+    elif _kind == "pdf":
+        _content.append({
+            "type": "document",
+            "source": {"type": "base64",
+                       "media_type": "application/pdf",
+                       "data": _att.get("data_b64")},
+        })
+    elif _kind == "csv_text":
+        _content.append({
+            "type": "text",
+            "text": ("Attached file: "
+                     + str(_att.get("name", "file"))
+                     + "\n" + str(_att.get("text", ""))),
+        })
+    _content.append(
+        {"type": "text", "text": context + "\n" + question})
+    msg = client.messages.create(
+        model="claude-opus-5-5",
+        max_tokens=1000,
+        system=RULES_ATTACH,
+        messages=[{"role": "user", "content": _content}],
+    )
+    for block in msg.content:
+        text = getattr(block, "text", None)
+        if text:
+            return text
+    return "The assistant did not return any text."

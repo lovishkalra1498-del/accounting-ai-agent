@@ -2571,6 +2571,8 @@ elif _page == "Settings":
 # docked on the right side: header on top, chat in the middle,
 # type-and-Send box at the bottom. Brain: src/chat.py ask_chat.
 from src.chat import ask_chat as _panel_ask
+from src.chat import ask_chat_with_attachment as _panel_ask_attach
+from src.chat import attachment_from_bytes as _panel_make_attachment
 from src.voice import transcribe as _transcribe_voice
 from src.voice import speak as _speak_voice
 from src.voice import call_token as _call_token
@@ -2607,6 +2609,90 @@ _MIRA_CALL_SETTINGS = {
         "greeting": "Hi! I'm Mira, your AI assistant. Ask me anything about your books.",
     },
 }
+
+
+def _mira_call_settings():
+    """Settings dict for the Call Mira payload (v50.2).
+
+    The live voice agent is a separate conversation and
+    cannot see panel uploads on its own, so when the
+    user attached a file before the call, the think
+    prompt gains an "ATTACHED FILE" note with the
+    file's content: CSV text directly (truncated), or
+    a one-time spoken-briefing description for a photo
+    or PDF, cached in session state by the attachment's
+    content signature so repeat calls do not re-bill.
+    With no attachment - or if anything goes wrong
+    while building the note - the original settings are
+    returned untouched: a call must never break over
+    this feature.
+    """
+    try:
+        _att = st.session_state.get("mira_attachment")
+        if not _att:
+            return _MIRA_CALL_SETTINGS
+        import copy as _copy
+        import hashlib as _hl
+
+        _kind = str(_att.get("kind", ""))
+        _name = str(_att.get("name", "file"))
+        _sig = _hl.md5((
+            _kind + "|" + _name + "|"
+            + str(_att.get("data_b64")
+                  or _att.get("text") or "")
+        ).encode("utf-8", "replace")).hexdigest()
+        _content = None
+        if _kind == "csv_text":
+            _content = str(_att.get("text") or "")
+            if len(_content) > 6000:
+                _content = (_content[:6000]
+                            + "\n[truncated]")
+        elif _kind in ("image", "pdf"):
+            if (st.session_state.get(
+                    "mira_call_att_sig") == _sig
+                    and st.session_state.get(
+                        "mira_call_att_note")):
+                _content = st.session_state[
+                    "mira_call_att_note"]
+            else:
+                _desc = _panel_ask_attach(
+                    "Describe this file in detail for a "
+                    "voice briefing: read out all visible "
+                    "text, names, dates, numbers and "
+                    "totals exactly.", _att)
+                if (not _desc
+                        or str(_desc).startswith(
+                            "No API key found")):
+                    return _MIRA_CALL_SETTINGS
+                _content = str(_desc)
+                st.session_state["mira_call_att_sig"] = (
+                    _sig)
+                st.session_state["mira_call_att_note"] = (
+                    _content)
+        if not _content:
+            return _MIRA_CALL_SETTINGS
+        _note = (
+            "\n\n--- ATTACHED FILE ---\n"
+            "The user attached a file named \"" + _name
+            + "\" in the chat panel before this call. "
+            "Its content follows. When the user says "
+            "'the photo I sent', 'the file I sent', or "
+            "asks about what they uploaded, answer from "
+            "this content. Do not say you cannot see "
+            "attachments - for this call, the file's "
+            "content is right here.\n"
+            + _content)
+        if len(_note) > 8000:
+            _note = _note[:8000]
+        _settings = _copy.deepcopy(_MIRA_CALL_SETTINGS)
+        _settings["agent"]["think"]["prompt"] = (
+            _MIRA_CALL_SETTINGS["agent"]["think"]["prompt"]
+            + _note)
+        return _settings
+    except Exception:
+        return _MIRA_CALL_SETTINGS
+
+
 _MIRA_CALL_HTML = """<style>
   body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
   .mira-card { background: linear-gradient(160deg, #14665a, #0d4d44);
@@ -3112,7 +3198,7 @@ else:
                     ).replace(
                     "__AVATAR__", _avatar64).replace(
                     "__SETTINGS__",
-                    _json.dumps(_MIRA_CALL_SETTINGS))
+                    _json.dumps(_mira_call_settings()))
                 try:
                     import streamlit.components.v1 as _components
                     _components.html(_call_html, height=460)
@@ -3141,6 +3227,73 @@ else:
                        "directly in this browser, on this "
                        "computer only. Do not use it on "
                        "the public or shared site.")
+        # --- v50: attach a photo, PDF or CSV for Mira ---
+        # The expander holds a file uploader and a camera
+        # input (on a phone the camera opens the real
+        # camera). Whichever changed most recently wins,
+        # tracked by a content signature per widget. The
+        # normalized attachment stays in
+        # session_state["mira_attachment"] until the user
+        # removes it, so follow-up questions about the
+        # same file keep working.
+        with st.expander("\u2795 Attach a photo, PDF or CSV"):
+            _mira_up = st.file_uploader(
+                "Attach a photo, PDF or CSV",
+                type=["png", "jpg", "jpeg", "pdf", "csv"],
+                key="mira_file", label_visibility="collapsed")
+            # v50.1: a rendered st.camera_input shows a
+            # live camera preview immediately, which put
+            # people on camera just for opening this
+            # section. The camera now only exists on the
+            # page when the user ticks the box below.
+            # Unticked, _mira_cam stays None - exactly
+            # what the change detection after the
+            # expander already treats as "no new camera
+            # photo" - so hiding the camera can never
+            # clear an existing attachment.
+            _mira_cam = None
+            if st.checkbox("\U0001F4F7 Take a photo",
+                           key="mira_cam_on", value=False):
+                _mira_cam = st.camera_input(
+                    "\U0001F4F7 Or take a photo",
+                    key="mira_cam")
+        for _att_src, _att_up in (("file", _mira_up),
+                                  ("cam", _mira_cam)):
+            if _att_up is not None:
+                try:
+                    _att_raw = _att_up.getvalue()
+                except Exception:
+                    _att_raw = None
+                if _att_raw:
+                    import hashlib as _att_hl
+                    _att_sig = _att_hl.md5(_att_raw).hexdigest()
+                    _att_seen = "mira_att_seen_" + _att_src
+                    if (st.session_state.get(_att_seen)
+                            != _att_sig):
+                        st.session_state[_att_seen] = _att_sig
+                        try:
+                            st.session_state[
+                                "mira_attachment"] = (
+                                _panel_make_attachment(
+                                    getattr(_att_up, "name", "")
+                                    or "attachment",
+                                    _att_raw))
+                        except Exception as _att_err:
+                            st.warning(
+                                "\U0001F4CE I could not read "
+                                "that file: " + str(_att_err))
+        _mira_att = st.session_state.get("mira_attachment")
+        if _mira_att:
+            _att_cap_l, _att_cap_r = st.columns([5, 1])
+            with _att_cap_l:
+                st.caption("\U0001F4CE Attached: "
+                           + str(_mira_att.get("name", "file"))
+                           + " - ask me about it")
+            with _att_cap_r:
+                if st.button("\u2716 Remove",
+                             key="mira_att_remove"):
+                    st.session_state["mira_attachment"] = None
+                    st.rerun()
         if not st.session_state["panel_msgs"]:
             with st.chat_message("assistant", avatar=_MIRA_AVATAR):
                 st.write("Hi! \U0001F44B I'm Mira, your AI assistant. "
@@ -3171,11 +3324,27 @@ else:
                 "Message", label_visibility="collapsed",
                 placeholder="Type your question...")
             _sent = st.form_submit_button("Send")
-        if _sent and _typed and _typed.strip():
+        _mira_att_now = st.session_state.get("mira_attachment")
+        if _sent and ((_typed and _typed.strip())
+                      or _mira_att_now):
+            _question = (
+                _typed.strip() if _typed and _typed.strip()
+                else "Please read the attached file and tell "
+                     "me what it is and the key details I "
+                     "should know.")
+            _shown = _question
+            if _mira_att_now:
+                _shown = ("\U0001F4CE "
+                          + str(_mira_att_now.get("name", "file"))
+                          + " - " + _question)
             st.session_state["panel_msgs"].append(
-                {"role": "user", "text": _typed.strip()})
+                {"role": "user", "text": _shown})
             with st.spinner("Thinking..."):
-                _reply = _panel_ask(_typed.strip())
+                if _mira_att_now:
+                    _reply = _panel_ask_attach(
+                        _question, _mira_att_now)
+                else:
+                    _reply = _panel_ask(_question)
             st.session_state["panel_msgs"].append(
                 {"role": "assistant", "text": _reply})
             if st.session_state.get("mira_voice_on", True):
@@ -3200,7 +3369,14 @@ else:
                     st.session_state["panel_msgs"].append(
                         {"role": "user", "text": _heard})
                     with st.spinner("Thinking..."):
-                        _voice_reply = _panel_ask(_heard)
+                        if st.session_state.get(
+                                "mira_attachment"):
+                            _voice_reply = _panel_ask_attach(
+                                _heard,
+                                st.session_state[
+                                    "mira_attachment"])
+                        else:
+                            _voice_reply = _panel_ask(_heard)
                     st.session_state["panel_msgs"].append(
                         {"role": "assistant",
                          "text": _voice_reply})
