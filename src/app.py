@@ -408,7 +408,7 @@ if _page == "Dashboard":
                 width="stretch",
             )
         st.button(
-            "💬  **AI Assistant**\n"
+            "💬  **Ask Mira**\n"
             "bottom right, on every page: ask anything, by "
             "text or voice.",
             key="tool_btn_assistant",
@@ -2688,32 +2688,43 @@ if "panel_open" not in st.session_state:
 if "panel_msgs" not in st.session_state:
     st.session_state["panel_msgs"] = []
 
+_MIRA_AVATAR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "mira_avatar.png")
+if not os.path.exists(_MIRA_AVATAR):
+    _MIRA_AVATAR = None
+
 if not st.session_state["panel_open"]:
-    if st.button("\U0001F4AC AI Assistant", key="panel_open_btn",
-                 help="Open the AI assistant"):
+    if st.button("\U0001F4AC Ask Mira", key="panel_open_btn",
+                 help="Chat with Mira, your AI assistant"):
         st.session_state["panel_open"] = True
         st.rerun()
 else:
     with st.container(key="assistant_panel"):
         _head_l, _head_r = st.columns([5, 1])
         with _head_l:
-            st.markdown("**\U0001F9FE AI Assistant**")
-            st.caption("\U0001F7E2 Ready to help")
+            if _MIRA_AVATAR:
+                st.image(_MIRA_AVATAR, width=44)
+            st.markdown("**Mira**")
+            st.caption("\U0001F7E2 Your AI assistant"
+                       " - ready to help")
         with _head_r:
             if st.button("\u2715", key="panel_close_btn"):
                 st.session_state["panel_open"] = False
                 st.rerun()
         st.divider()
         if not st.session_state["panel_msgs"]:
-            with st.chat_message("assistant"):
-                st.write("Hi! \U0001F44B I'm your AI assistant. "
+            with st.chat_message("assistant", avatar=_MIRA_AVATAR):
+                st.write("Hi! \U0001F44B I'm Mira, your AI assistant. "
                          "Ask me anything about your books - an "
                          "error, an unmatched item, or a draft "
                          "journal. Type below, or tap the "
                          "microphone and speak. I draft - you "
                          "review and decide.")
         for _msg in st.session_state["panel_msgs"]:
-            with st.chat_message(_msg["role"]):
+            _m_avatar = (_MIRA_AVATAR
+                         if _msg["role"] == "assistant" else None)
+            with st.chat_message(_msg["role"], avatar=_m_avatar):
                 st.write(_msg["text"])
         with st.form("panel_form", clear_on_submit=True):
             _typed = st.text_input(
