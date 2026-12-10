@@ -2197,6 +2197,51 @@ elif _page == "Payroll":
                 file_name="payroll_ledger.csv",
                 key="pay_ledger_download")
 
+        # --- v43: Reviewer Agent - payroll ledger review ---
+        _pay_st.divider()
+        _pay_st.subheader("Reviewer Agent")
+        _pay_st.caption(
+            "A second pair of eyes. The Reviewer independently "
+            "re-checks every saved paycheck in the ledger - "
+            "gross minus deductions equals net, Social Security "
+            "and Medicare recomputed - and only flags problems. "
+            "It changes nothing; you decide.")
+        if len(_pay_ledger) == 0:
+            _pay_st.caption(
+                "Save a paycheck to the ledger first - the "
+                "Reviewer checks saved paychecks.")
+        elif _pay_st.button(
+                "Review this page", key="pay_review_btn"):
+            try:
+                from src.reviewer import (
+                    review_payroll_ledger as _rev_payroll)
+                _pay_st.session_state["pay_review_findings"] = (
+                    _rev_payroll(_pay_ledger.to_dict("records")))
+            except Exception as _rev_exc:
+                _pay_st.error("Review failed: " + str(_rev_exc))
+        if "pay_review_findings" in _pay_st.session_state:
+            _rev_findings = _pay_st.session_state[
+                "pay_review_findings"]
+            _rev_problems = [
+                _f for _f in _rev_findings
+                if _f.get("level") == "problem"]
+            _rev_notes = [
+                _f for _f in _rev_findings
+                if _f.get("level") != "problem"]
+            if _rev_problems:
+                _pay_st.error(
+                    "Reviewer found " + str(len(_rev_problems))
+                    + " problem(s):")
+                for _f in _rev_problems:
+                    _pay_st.warning(_f["message"])
+            elif len(_pay_ledger) > 0:
+                _pay_st.success(
+                    "Reviewer: everything verified - every "
+                    "saved paycheck re-checked, no problems "
+                    "found.")
+            for _f in _rev_notes:
+                _pay_st.info(_f["message"])
+
     with _pay_tab_w2:
         _pay_st.subheader("W-2 draft")
         _pay_st.caption(
