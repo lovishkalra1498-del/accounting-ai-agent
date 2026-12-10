@@ -2998,39 +2998,61 @@ if not st.session_state["panel_open"]:
 else:
     with st.container(key="assistant_panel"):
         _head_l, _head_r = st.columns([5, 1])
-        with _head_l:
-            _mira_saying = st.session_state.get("mira_say")
-            if _MIRA_AVATAR and _mira_saying:
-                try:
-                    import base64 as _b64
-                    _img64 = _b64.b64encode(
-                        open(_MIRA_AVATAR, "rb").read()
-                    ).decode()
+        with _head_r:
+            if st.button("\u2715", key="panel_close_btn"):
+                st.session_state["panel_open"] = False
+                st.rerun()
+        # v49: big centered profile header - large round
+        # avatar in the middle of the panel, name and
+        # status centered beneath it (profile-card look).
+        # While a spoken reply is pending (mira_say set),
+        # the avatar keeps the v46 pulsing-ring glow.
+        _mira_saying = st.session_state.get("mira_say")
+        _profile_img = ""
+        if _MIRA_AVATAR:
+            try:
+                import base64 as _b64
+                _img64 = _b64.b64encode(
+                    open(_MIRA_AVATAR, "rb").read()
+                ).decode()
+                _img_style = (
+                    "width:120px;height:120px;"
+                    "object-fit:cover;border-radius:50%;"
+                    "border:3px solid rgba(20,184,166,.55);"
+                    "box-shadow:0 0 0 5px "
+                    "rgba(20,184,166,.15);")
+                if _mira_saying:
                     _pulses = max(
                         2, int(len(_mira_saying) / 16) + 2)
-                    st.markdown(
+                    _profile_img = (
                         "<style>@keyframes miraPulse"
                         "{0%,100%{box-shadow:0 0 0 0 "
                         "rgba(20,184,166,.45)}50%{box-shadow:"
                         "0 0 0 12px rgba(20,184,166,0)}}"
                         "</style>"
                         "<img src='data:image/png;base64,"
-                        + _img64 + "' style='width:44px;"
-                        "border-radius:24%;animation:"
-                        "miraPulse 1.2s ease-in-out "
-                        + str(_pulses) + "'>",
-                        unsafe_allow_html=True)
-                except Exception:
-                    st.image(_MIRA_AVATAR, width=44)
-            elif _MIRA_AVATAR:
-                st.image(_MIRA_AVATAR, width=44)
-            st.markdown("**Mira**")
-            st.caption("\U0001F7E2 Your AI assistant"
-                       " - ready to help")
-        with _head_r:
-            if st.button("\u2715", key="panel_close_btn"):
-                st.session_state["panel_open"] = False
-                st.rerun()
+                        + _img64 + "' style='" + _img_style
+                        + "animation:miraPulse 1.2s "
+                        "ease-in-out " + str(_pulses) + "'>")
+                else:
+                    _profile_img = (
+                        "<img src='data:image/png;base64,"
+                        + _img64 + "' style='" + _img_style
+                        + "'>")
+            except Exception:
+                _profile_img = ""
+        st.markdown(
+            "<div style='text-align:center;"
+            "padding:0.1rem 0 0.2rem'>"
+            + _profile_img
+            + "<div style='font-size:1.35rem;"
+            "font-weight:700;margin-top:0.45rem'>"
+            "Mira</div>"
+            "<div style='color:#5b7a72;font-size:0.85rem;"
+            "margin-top:0.1rem'>"
+            "\U0001F7E2 Your AI assistant"
+            " - ready to help</div></div>",
+            unsafe_allow_html=True)
         st.divider()
         st.toggle("\U0001F50A Mira speaks her replies",
                   key="mira_voice_on", value=True)
