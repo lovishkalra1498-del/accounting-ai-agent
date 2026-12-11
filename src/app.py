@@ -362,6 +362,121 @@ def _top_bytes(uploaded, kind):
     return frame.to_csv(index=False).encode("utf-8")
 
 
+# --- v67: fit-to-container upload previews ---------
+# st.dataframe sizes its columns to the CONTENT and
+# scrolls internally when the total is wider than
+# the container, so on the Credit Card page the
+# statement preview hid its amount column behind
+# the widget's own scrollbar (the header showed
+# truncated as "am...") and the books preview
+# clipped its date column - the user could not see
+# what a line cost without scrolling inside the
+# table. These previews are small and read-only,
+# so they render as a static table styled like the
+# dataframe widget, at width:100% of the container,
+# with wrapping text cells and no-wrap number
+# cells: every column - date, description AND
+# amount - is on screen at once, at full width and
+# at the narrower v66 panel-open width. The rows,
+# values and order rendered are exactly the
+# frame's; floats are formatted the way the widget
+# showed them (trailing zeros trimmed: 120.0 ->
+# "120", 45.67 -> "45.67"). Result tables and the
+# data_editor work surfaces are NOT touched.
+_V67_PREVIEW_CSS = (
+    "<style>"
+    ".v67-preview { width: 100%; margin: 0 0 1rem 0; }"
+    ".v67-preview table { width: 100%;"
+    " border-collapse: collapse;"
+    " font-size: 0.875rem; color: #31333f; }"
+    ".v67-preview th, .v67-preview td {"
+    " border: 1px solid rgba(49, 51, 63, 0.12);"
+    " padding: 0.3rem 0.6rem; text-align: left;"
+    " vertical-align: top; }"
+    ".v67-preview thead th { background: #f0f2f6;"
+    " font-weight: 600;"
+    " border-bottom: 1px solid rgba(49, 51, 63, 0.25); }"
+    ".v67-preview td.v67-num, .v67-preview th.v67-num {"
+    " text-align: right; white-space: nowrap; }"
+    ".v67-preview td.v67-txt { overflow-wrap: anywhere; }"
+    ".v67-preview td.v67-idx, .v67-preview th.v67-idx {"
+    " color: rgba(49, 51, 63, 0.55); text-align: right;"
+    " white-space: nowrap; width: 1%; }"
+    "</style>")
+
+
+def _v67_cell_text(_value):
+    """One preview cell, as text, formatted the way
+    the dataframe widget displayed it."""
+    import datetime as _v67_dt
+    if _value is None:
+        return ""
+    try:
+        if _value != _value:  # NaN / NaT
+            return ""
+    except Exception:
+        pass
+    if isinstance(_value, bool):
+        return "true" if _value else "false"
+    if isinstance(_value, float):
+        _text = ("%.10f" % _value).rstrip("0").rstrip(".")
+        return "0" if _text in ("", "-") else _text
+    if isinstance(_value, _v67_dt.datetime):
+        return _value.strftime("%Y-%m-%d")
+    if isinstance(_value, _v67_dt.date):
+        return _value.strftime("%Y-%m-%d")
+    return str(_value)
+
+
+def _v67_preview_table(_frame):
+    """Render a small read-only preview frame as a
+    static table that fits its container: every
+    column visible at once, no internal scrolling.
+    Same rows, same values, same order as the
+    dataframe widget showed."""
+    import html as _v67_html
+    _cols = [str(_c) for _c in _frame.columns]
+    _numeric = []
+    for _c in _frame.columns:
+        try:
+            _numeric.append(
+                bool(_frame[_c].dtype.kind in "biufc"))
+        except Exception:
+            _numeric.append(False)
+    _head = ["<th class=\"v67-idx\"></th>"]
+    for _j, _name in enumerate(_cols):
+        _cls = " class=\"v67-num\"" if _numeric[_j] else ""
+        _head.append("<th" + _cls + ">"
+                     + _v67_html.escape(_name) + "</th>")
+    _rows = []
+    for _idx, _row in zip(
+            _frame.index,
+            _frame.itertuples(index=False, name=None)):
+        _cells = ["<td class=\"v67-idx\">"
+                  + _v67_html.escape(_v67_cell_text(_idx))
+                  + "</td>"]
+        for _j, _val in enumerate(_row):
+            if _numeric[_j]:
+                _cells.append(
+                    "<td class=\"v67-num\">"
+                    + _v67_html.escape(_v67_cell_text(_val))
+                    + "</td>")
+            else:
+                _cells.append(
+                    "<td class=\"v67-txt\">"
+                    + _v67_html.escape(_v67_cell_text(_val))
+                    + "</td>")
+        _rows.append("<tr>" + "".join(_cells) + "</tr>")
+    _table = (
+        _V67_PREVIEW_CSS
+        + "<div class=\"v67-preview\"><table><thead><tr>"
+        + "".join(_head)
+        + "</tr></thead><tbody>"
+        + "".join(_rows)
+        + "</tbody></table></div>")
+    st.markdown(_table, unsafe_allow_html=True)
+
+
 def _top_preview(uploaded, kind, label):
     if uploaded is None or _top_kind(uploaded) == "csv":
         return
@@ -372,7 +487,7 @@ def _top_preview(uploaded, kind, label):
         st.caption("I read " + str(len(frame)) + " rows from your "
                    + _top_kind(uploaded) + " - please check them, "
                    "then click Run.")
-        st.dataframe(frame)
+        _v67_preview_table(frame)
 
 
 # --- v3.1 sidebar layout: one feature page at a time ---
@@ -1859,7 +1974,7 @@ elif _page == "Credit Card Reconciliation":
         _card_st.caption(
             "Statement read: " + str(len(_card_recs)) + " lines.")
         if _card_recs:
-            _card_st.dataframe(_card_pd.DataFrame(_card_recs)[
+            _v67_preview_table(_card_pd.DataFrame(_card_recs)[
                 ["date", "description", "amount"]])
         if _card_stmt_data.get("opening") is not None and \
                 _card_stmt_data.get("closing") is not None:
@@ -1881,7 +1996,7 @@ elif _page == "Credit Card Reconciliation":
         _card_st.caption(
             "Books read: " + str(len(_card_brecs)) + " records.")
         if _card_brecs:
-            _card_st.dataframe(_card_pd.DataFrame(_card_brecs)[
+            _v67_preview_table(_card_pd.DataFrame(_card_brecs)[
                 ["date", "description", "amount"]])
 
     if _card_st.button("Run credit card reconciliation",
@@ -5854,6 +5969,31 @@ if st.session_state.get("mira_call"):
         st.session_state.get("_page"))
 elif "mira_call_page" in st.session_state:
     st.session_state.pop("mira_call_page", None)
+
+# --- v67: use the screen ---------------------------
+# The app runs with layout="centered", whose block
+# container Streamlit caps at 46rem (~736px) no
+# matter how wide the monitor is - on a desktop the
+# pages sat in a narrow strip with dead space on
+# both sides, and once v66's panel-open padding was
+# subtracted the content column was ~330px wide,
+# which is what squeezed the preview tables in the
+# first place. This one unconditional rule raises
+# the cap to a generous desktop width (1500px);
+# the container still shrinks naturally on smaller
+# screens, the Mono & Electric design is untouched,
+# and v66's panel-open padding keeps working on
+# top of it. Emitted on every run, panel open or
+# closed.
+_V67_WIDE_CSS = (
+    "<style>"
+    "[data-testid=\"stMain\"] .block-container, "
+    "[data-testid=\"stMainBlockContainer\"], "
+    "section.main > .block-container { "
+    "max-width: 1500px !important; }"
+    "</style>")
+
+st.markdown(_V67_WIDE_CSS, unsafe_allow_html=True)
 
 # --- v66: room for the open panel -------------------
 # The assistant panel is position:fixed at the
