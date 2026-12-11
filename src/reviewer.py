@@ -617,6 +617,172 @@ def review_bundles(bundles):
     return findings
 
 
+# ------------------------------------------------------------------
+# Credit Card Reconciliation (v59)
+# ------------------------------------------------------------------
+
+def review_card_rec(pairs, statement_rows=None, book_rows=None,
+                    tie_out=None):
+    """Re-check a finished credit card reconciliation.
+
+    pairs: the matcher's pairs - dicts with "statement"
+    and "book" row dicts, a "kind" ("charge" or
+    "payment"), and "statement_index" / "book_index"
+    positions. statement_rows / book_rows: the full
+    input lists (used to count statement charges no pair
+    claims). tie_out: the check_tie_out result dict from
+    src.card_rec, or None.
+
+    Checks, independently of the matcher: every pair's
+    two amounts agree (absolute value for payments,
+    where the two sides carry opposite signs); no
+    statement line serves in two pairs; no book record
+    serves in two pairs; and the statement tie-out
+    re-adds when the file carried balances. Statement
+    charges matched to nothing are a note, not a
+    problem - the page already lists them as possible
+    unrecorded charges."""
+    findings = []
+
+    def _label(row, fallback):
+        text = str((row or {}).get("description")
+                   or (row or {}).get("vendor") or "").strip()
+        when = str((row or {}).get("date") or "").strip()
+        if text:
+            return text + (" on " + when if when else "")
+        return fallback
+
+    seen_stmt = {}
+    seen_book = {}
+    for pos, pair in enumerate(pairs or [], start=1):
+        srow = (pair or {}).get("statement") or {}
+        brow = (pair or {}).get("book") or {}
+        kind = str((pair or {}).get("kind") or "charge")
+        label = _label(srow, "Statement line %d" % pos)
+        samount = _pick(srow, ["amount"])
+        bamount = _pick(brow, ["amount"])
+        if samount is None or bamount is None:
+            findings.append({
+                "level": "problem",
+                "message": ("Pair %d (%s): an amount in "
+                            "this pair cannot be read, so "
+                            "the pair cannot be verified."
+                            % (pos, label)),
+            })
+        elif kind == "payment":
+            if abs(abs(samount) - abs(bamount)) > 0.005:
+                findings.append({
+                    "level": "problem",
+                    "message": (
+                        "Card payment %s: the statement "
+                        "shows %s paid but the book record "
+                        "shows %s - a difference of %s."
+                        % (label, _money(abs(samount)),
+                           _money(abs(bamount)),
+                           _money(abs(abs(samount)
+                                      - abs(bamount))))),
+                })
+        elif abs(samount - bamount) > 0.005:
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "Card charge %s: the statement shows "
+                    "%s but the book record shows %s - a "
+                    "difference of %s."
+                    % (label, _money(samount),
+                       _money(bamount),
+                       _money(abs(samount - bamount)))),
+            })
+        si = (pair or {}).get("statement_index")
+        if si is not None:
+            seen_stmt.setdefault(si, []).append(pos)
+        bj = (pair or {}).get("book_index")
+        if bj is not None:
+            seen_book.setdefault(bj, []).append(pos)
+    for si, positions in seen_stmt.items():
+        if len(positions) > 1:
+            row = {}
+            if statement_rows and isinstance(si, int) \
+                    and 0 <= si < len(statement_rows):
+                row = statement_rows[si]
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "Statement line %s appears in %d "
+                    "pairs (pairs %s) - one statement line "
+                    "cannot settle two book records."
+                    % (_label(row, "at position %d"
+                              % (si + 1)),
+                       len(positions),
+                       " and ".join(str(p) for p in positions))),
+            })
+    for bj, positions in seen_book.items():
+        if len(positions) > 1:
+            row = {}
+            if book_rows and isinstance(bj, int) \
+                    and 0 <= bj < len(book_rows):
+                row = book_rows[bj]
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "Book record %s appears in %d pairs "
+                    "(pairs %s) - one book record cannot "
+                    "settle two statement lines."
+                    % (_label(row, "at position %d"
+                              % (bj + 1)),
+                       len(positions),
+                       " and ".join(str(p) for p in positions))),
+            })
+    if tie_out is not None:
+        if tie_out.get("available"):
+            if not tie_out.get("ok"):
+                findings.append({
+                    "level": "problem",
+                    "message": (
+                        "Card statement tie-out is off by "
+                        "%s: opening %s plus the statement "
+                        "lines comes to %s, but the "
+                        "statement closing balance is %s."
+                        % (_money(abs(
+                            tie_out.get("difference") or 0)),
+                           _money(tie_out.get("opening")),
+                           _money(tie_out.get(
+                               "closing_computed")),
+                           _money(tie_out.get(
+                               "closing_stated")))),
+                })
+        else:
+            findings.append({
+                "level": "note",
+                "message": (
+                    "The statement file carried no "
+                    "opening/closing balances, so the "
+                    "balance tie-out could not be "
+                    "re-checked - the pair checks above "
+                    "still stand."),
+            })
+    if statement_rows:
+        claimed = {(pair or {}).get("statement_index")
+                   for pair in (pairs or [])}
+        unclaimed = 0
+        for i, row in enumerate(statement_rows):
+            amount = _pick(row, ["amount"])
+            if amount is not None and amount > 0 \
+                    and i not in claimed:
+                unclaimed += 1
+        if unclaimed:
+            findings.append({
+                "level": "note",
+                "message": (
+                    "%d statement charge(s) matched no "
+                    "book record - they may be unrecorded "
+                    "expenses; they are listed on the "
+                    "page, and nothing was created for "
+                    "them." % unclaimed),
+            })
+    return findings
+
+
 def summarize(findings):
     """(problems, notes) counts for a review-note header."""
     problems = sum(1 for f in findings if f.get("level") == "problem")

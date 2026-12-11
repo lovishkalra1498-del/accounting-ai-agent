@@ -201,6 +201,7 @@ _NAV_PAGES = [
     ("⌂ Dashboard", "Dashboard"),
     ("▦ Month-End Close", "Month-End Close"),
     ("⚖ Bank Reconciliation", "Bank Reconciliation"),
+    ("▭ Credit Card Reconciliation", "Credit Card Reconciliation"),
     ("▤ Receipt Reader", "Receipt Reader"),
     ("▥ Invoice Reader", "Invoice Reader"),
     ("↩ Accounts Payable", "Accounts Payable"),
@@ -213,6 +214,7 @@ _NAV_KEYS = {
     "Dashboard": "nav_btn_dashboard",
     "Month-End Close": "nav_btn_close",
     "Bank Reconciliation": "nav_btn_bank",
+    "Credit Card Reconciliation": "nav_btn_card",
     "Receipt Reader": "nav_btn_receipts",
     "Invoice Reader": "nav_btn_invoices",
     "Accounts Payable": "nav_btn_ap",
@@ -1439,6 +1441,588 @@ elif _page == "Bank Reconciliation":
                             "problems found.")
                     for _f in _rev_notes:
                         _stmt_st.info(_f["message"])
+
+elif _page == "Credit Card Reconciliation":
+    # --- v59: Credit Card Reconciliation ---
+    # A sibling of the Bank Reconciliation and AP/AR pages,
+    # built from their patterns: the statement arrives any
+    # way it arrives (CSV, a PDF statement, or a photo -
+    # the bank statement extractors read card statements
+    # too, and photos go through the v52 downscale cache),
+    # the books side is an expenses/GL extract, and the
+    # pure-python engine in src/card_rec.py lines the two
+    # up. Statement charges with no book record are
+    # flagged as possible unrecorded charges - the tool
+    # never creates or posts anything. The v55 Reviewer
+    # and the v56 Anomaly Radar watch this page from day
+    # one, exactly as they do on AP/AR.
+    import hashlib as _card_hl
+    import io as _card_io
+
+    import pandas as _card_pd
+    import streamlit as _card_st
+
+    from src.card_rec import check_tie_out as _card_tie_out
+    from src.card_rec import extract_balances as _card_balances
+    from src.card_rec import match_card_records as _card_match
+    from src.card_rec import normalize_amount as _card_norm_amt
+    from src.pdf_import import extract_bank_pdf as _card_pdf_extract
+    from src.photo_import import \
+        extract_bank_photo as _card_photo_extract
+
+
+    def _card_frame_records(_df):
+        """Any uploaded frame -> clean record dicts with
+        date / description / vendor / amount / type.
+        Column names are picked flexibly, amounts are
+        folded into the signed convention by
+        card_rec.normalize_amount (a type column wins
+        over the amount's own sign), and rows whose date
+        or amount cannot be read are dropped - the same
+        discipline as the bank statement CSV reader."""
+        _df = _df.copy()
+        _df.columns = [str(c).strip().lower() for c in _df.columns]
+        _cols = list(_df.columns)
+
+
+        def _pick(_names):
+            for _n in _names:
+                if _n in _cols:
+                    return _n
+            return None
+
+
+        _c_date = _pick(["date", "transaction_date",
+                         "posted_date", "trans_date"])
+        _c_desc = _pick(["description", "desc", "details",
+                         "narration", "particulars", "memo"])
+        _c_vendor = _pick(["vendor", "party", "name", "payee"])
+        _c_amt = _pick(["amount", "charge", "charges", "debit"])
+        _c_type = _pick(["type", "kind", "transaction_type"])
+        if _c_date is None or _c_amt is None or (
+                _c_desc is None and _c_vendor is None):
+            raise ValueError(
+                "This file needs date, description and "
+                "amount columns.")
+        _recs = []
+        for _, _row in _df.iterrows():
+            _desc = (_row.get(_c_desc)
+                     if _c_desc else None)
+            _vend = (_row.get(_c_vendor)
+                     if _c_vendor else None)
+            _desc_t = "" if _desc is None else str(_desc).strip()
+            if _desc_t.lower() == "nan":
+                _desc_t = ""
+            _vend_t = "" if _vend is None else str(_vend).strip()
+            if _vend_t.lower() == "nan":
+                _vend_t = ""
+            _type_t = ""
+            if _c_type:
+                _tv = _row.get(_c_type)
+                if _tv is not None and str(_tv).lower() != "nan":
+                    _type_t = str(_tv).strip()
+            _amt = _card_norm_amt(_row.get(_c_amt), _type_t)
+            if _amt is None:
+                continue
+            _d = _card_pd.to_datetime(
+                _row.get(_c_date), errors="coerce")
+            if _card_pd.isna(_d):
+                continue
+            _recs.append({
+                "date": _d.strftime("%Y-%m-%d"),
+                "description": _desc_t or _vend_t,
+                "vendor": _vend_t or _desc_t,
+                "amount": _amt,
+                "type": _type_t,
+            })
+        return _recs
+
+
+    def _card_load(_uploaded, _tag, _is_statement):
+        """One upload -> (records, opening, closing).
+        Balances only exist on statement CSVs; PDF and
+        photo statements carry none, so their tie-out is
+        reported unavailable rather than guessed."""
+        _ext = _uploaded.name.rsplit(".", 1)[-1].lower()
+        if _ext == "csv":
+            _df = _card_pd.read_csv(
+                _card_io.BytesIO(_uploaded.getvalue()))
+            _opening, _closing = None, None
+            if _is_statement:
+                _raw = _df.copy()
+                _raw.columns = [str(c).strip().lower()
+                                for c in _raw.columns]
+                _opening, _closing = _card_balances(
+                    _raw.to_dict("records"))
+            return _card_frame_records(_df), _opening, _closing
+        if _ext == "pdf":
+            _frame = _cached_extract(
+                _tag, _uploaded.getvalue(), _card_pdf_extract)
+        else:
+            _frame = _cached_extract(
+                _tag, _uploaded.getvalue(), _card_photo_extract)
+        return _card_frame_records(_frame), None, None
+
+
+    def _card_cached(_uploaded, _tag, _state_key, _is_statement):
+        """Load an upload once per file content this
+        session (the Bank Reconciliation pattern)."""
+        if _uploaded is None:
+            return None
+        _fid = (_uploaded.name + ":"
+                + _card_hl.md5(_uploaded.getvalue()).hexdigest())
+        _cached = _card_st.session_state.get(_state_key)
+        if not _cached or _cached.get("id") != _fid:
+            try:
+                _recs, _op, _cl = _card_load(
+                    _uploaded, _tag, _is_statement)
+                _card_st.session_state[_state_key] = {
+                    "id": _fid, "records": _recs,
+                    "opening": _op, "closing": _cl,
+                }
+            except Exception as _exc:
+                _card_st.session_state[_state_key] = {
+                    "id": _fid, "records": None,
+                    "opening": None, "closing": None,
+                }
+                _card_st.error(
+                    "Could not read this file: " + str(_exc))
+        return _card_st.session_state.get(_state_key)
+
+
+    _card_st.divider()
+    _card_st.header("Credit Card Reconciliation")
+    _card_st.caption(
+        "Upload the card statement (CSV, PDF or a photo of it) "
+        "and the books side - the expense records from your GL "
+        "or an expenses CSV (date, description, amount). The "
+        "tool matches charges to book records and card "
+        "payments to the payments recorded in the books, flags "
+        "statement charges with no book record as possible "
+        "unrecorded charges, and re-adds the statement "
+        "balance when the file carries opening/closing "
+        "balances. It never posts or creates anything."
+    )
+
+    _card_stmt_file = _card_st.file_uploader(
+        "Card statement (CSV, PDF or photo)",
+        type=["csv", "pdf", "png", "jpg", "jpeg"],
+        key="card_stmt_file",
+    )
+    _card_books_file = _card_st.file_uploader(
+        "Books - expense records (CSV, PDF or photo)",
+        type=["csv", "pdf", "png", "jpg", "jpeg"],
+        key="card_books_file",
+    )
+
+    _card_stmt_data = _card_cached(
+        _card_stmt_file, "card_stmt", "card_stmt", True)
+    if _card_stmt_data and _card_stmt_data.get("records") is not None:
+        _card_recs = _card_stmt_data["records"]
+        _card_st.caption(
+            "Statement read: " + str(len(_card_recs)) + " lines.")
+        if _card_recs:
+            _card_st.dataframe(_card_pd.DataFrame(_card_recs)[
+                ["date", "description", "amount"]])
+        if _card_stmt_data.get("opening") is not None and \
+                _card_stmt_data.get("closing") is not None:
+            _card_st.caption(
+                "Balances found on the statement file - "
+                "opening " + str(_card_stmt_data["opening"])
+                + ", closing " + str(_card_stmt_data["closing"])
+                + ". The tie-out below re-adds them.")
+        else:
+            _card_st.caption(
+                "No opening/closing balances on this "
+                "statement file, so the balance tie-out "
+                "cannot be checked - the line matching "
+                "still stands.")
+    _card_books_data = _card_cached(
+        _card_books_file, "card_books", "card_books", False)
+    if _card_books_data and _card_books_data.get("records") is not None:
+        _card_brecs = _card_books_data["records"]
+        _card_st.caption(
+            "Books read: " + str(len(_card_brecs)) + " records.")
+        if _card_brecs:
+            _card_st.dataframe(_card_pd.DataFrame(_card_brecs)[
+                ["date", "description", "amount"]])
+
+    if _card_st.button("Run credit card reconciliation",
+                       key="card_run"):
+        if not _card_stmt_data or \
+                _card_stmt_data.get("records") is None or \
+                not _card_books_data or \
+                _card_books_data.get("records") is None:
+            _card_st.error(
+                "Please upload both files first - the card "
+                "statement and the books records.")
+        else:
+            try:
+                _card_res = _card_match(
+                    _card_stmt_data["records"],
+                    _card_books_data["records"])
+                _card_tie = _card_tie_out(
+                    _card_stmt_data["records"],
+                    _card_stmt_data.get("opening"),
+                    _card_stmt_data.get("closing"))
+                _card_st.session_state["card_result"] = {
+                    "pairs": _card_res["pairs"],
+                    "statement_unmatched":
+                        _card_res["statement_unmatched"],
+                    "book_unmatched": _card_res["book_unmatched"],
+                    "tie_out": _card_tie,
+                    "statement": _card_stmt_data["records"],
+                    "books": _card_books_data["records"],
+                }
+            except Exception as _card_exc:
+                _card_st.error(
+                    "Credit card run failed: " + str(_card_exc))
+
+    if "card_result" in _card_st.session_state:
+        _card_r = _card_st.session_state["card_result"]
+        _card_pairs = _card_r["pairs"]
+        _card_su = _card_r["statement_unmatched"]
+        _card_bu = _card_r["book_unmatched"]
+        _card_charges = [
+            _s for _s in _card_r["statement"]
+            if (_s.get("amount") or 0) > 0]
+        _card_c1, _card_c2, _card_c3, _card_c4 = \
+            _card_st.columns(4)
+        _card_c1.metric("Statement lines",
+                        len(_card_r["statement"]))
+        _card_c2.metric(
+            "Charges total",
+            round(float(sum(
+                _s["amount"] for _s in _card_charges)), 2))
+        _card_c3.metric("Matched pairs", len(_card_pairs))
+        _card_c4.metric(
+            "Statement lines with no match", len(_card_su))
+        _card_pair_rows = []
+        for _p in _card_pairs:
+            _card_pair_rows.append({
+                "kind": _p["kind"],
+                "statement date": _p["statement"].get("date"),
+                "statement description":
+                    _p["statement"].get("description"),
+                "statement amount": _p["statement"].get("amount"),
+                "book date": _p["book"].get("date"),
+                "book description": _p["book"].get("description"),
+                "book amount": _p["book"].get("amount"),
+            })
+        _card_st.subheader("Matched pairs")
+        if _card_pair_rows:
+            _card_st.dataframe(
+                _card_pd.DataFrame(_card_pair_rows))
+        else:
+            _card_st.caption("No pairs matched yet.")
+        _card_st.subheader(
+            "Statement lines with no book record")
+        _card_su_charges = [
+            _s for _s in _card_su if (_s.get("amount") or 0) > 0]
+        if _card_su_charges:
+            _card_st.warning(
+                str(len(_card_su_charges)) + " statement "
+                "charge(s) have no book record - possible "
+                "unrecorded charges. They are flagged "
+                "only; nothing was created for them.")
+            _card_st.dataframe(_card_pd.DataFrame(
+                _card_su_charges)[
+                    ["date", "description", "amount"]])
+        _card_su_other = [
+            _s for _s in _card_su if (_s.get("amount") or 0) <= 0]
+        if _card_su_other:
+            _card_st.caption(
+                str(len(_card_su_other)) + " payment/credit "
+                "line(s) also matched nothing in the books:")
+            _card_st.dataframe(_card_pd.DataFrame(
+                _card_su_other)[
+                    ["date", "description", "amount"]])
+        if not _card_su:
+            _card_st.success(
+                "Every statement line matched a book record.")
+        _card_st.subheader("Book records with no statement line")
+        if _card_bu:
+            _card_st.dataframe(_card_pd.DataFrame(_card_bu)[
+                ["date", "description", "amount"]])
+            _card_st.caption(
+                "Worth a look - a book record the statement "
+                "does not show can be a duplicate entry, a "
+                "personal charge, or a charge on a "
+                "different card.")
+        else:
+            _card_st.success(
+                "Every book record appears on the statement.")
+
+        _card_st.subheader("Statement balance tie-out")
+        _card_tie = _card_r["tie_out"]
+        if _card_tie.get("available"):
+            _card_t1, _card_t2, _card_t3 = _card_st.columns(3)
+            _card_t1.metric("Opening balance",
+                            _card_tie["opening"])
+            _card_t2.metric("Computed closing",
+                            _card_tie["closing_computed"])
+            _card_t3.metric("Statement closing",
+                            _card_tie["closing_stated"])
+            if _card_tie.get("ok"):
+                _card_st.success(
+                    "Tie-out checks: opening + charges - "
+                    "payments = the closing balance, to "
+                    "the cent.")
+            else:
+                _card_st.error(
+                    "Tie-out is off by "
+                    + str(abs(_card_tie["difference"]))
+                    + " - the statement lines do not add "
+                    "up to the closing balance. A line may "
+                    "be missing or misread.")
+        else:
+            _card_st.caption(
+                "This statement file does not carry "
+                "opening/closing balances, so the balance "
+                "tie-out cannot be checked. Add "
+                "opening_balance and closing_balance "
+                "columns to the CSV to enable it - the "
+                "matching above still stands.")
+
+        _card_dl_rows = []
+        for _p in _card_pairs:
+            _card_dl_rows.append({
+                "section": "matched",
+                "kind": _p["kind"],
+                "date": _p["statement"].get("date"),
+                "description": _p["statement"].get("description"),
+                "amount": _p["statement"].get("amount"),
+                "pair date": _p["book"].get("date"),
+                "pair description": _p["book"].get("description"),
+                "pair amount": _p["book"].get("amount"),
+            })
+        for _s in _card_su:
+            _card_dl_rows.append({
+                "section": "statement_only",
+                "kind": ("charge" if (_s.get("amount") or 0) > 0
+                         else "payment"),
+                "date": _s.get("date"),
+                "description": _s.get("description"),
+                "amount": _s.get("amount"),
+                "pair date": "", "pair description": "",
+                "pair amount": "",
+            })
+        for _b in _card_bu:
+            _card_dl_rows.append({
+                "section": "books_only",
+                "kind": "",
+                "date": _b.get("date"),
+                "description": _b.get("description"),
+                "amount": _b.get("amount"),
+                "pair date": "", "pair description": "",
+                "pair amount": "",
+            })
+        _card_st.download_button(
+            "Download reconciliation results (CSV)",
+            data=_card_pd.DataFrame(_card_dl_rows).to_csv(
+                index=False).encode("utf-8"),
+            file_name="card_reconciliation.csv",
+            key="card_download",
+        )
+
+        # --- v59: Reviewer Agent - credit card review ---
+        _card_st.divider()
+        _card_st.subheader("Reviewer Agent")
+        _card_st.caption(
+            "A second pair of eyes. The Reviewer "
+            "independently re-checks this reconciliation - "
+            "every pair's two amounts agree, no statement "
+            "line or book record serves in two pairs, and "
+            "the statement tie-out re-adds when the file "
+            "carried balances - and only flags problems. "
+            "It changes nothing; you decide.")
+        if _card_st.button("Review this page",
+                           key="card_review_btn"):
+            try:
+                from src.reviewer import (
+                    review_card_rec as _rev_card)
+                _card_st.session_state[
+                    "card_review_findings"] = _rev_card(
+                        _card_pairs, _card_r["statement"],
+                        _card_r["books"], _card_r["tie_out"])
+            except Exception as _rev_exc:
+                _card_st.error(
+                    "Review failed: " + str(_rev_exc))
+        if "card_review_findings" in _card_st.session_state:
+            _rev_findings = _card_st.session_state[
+                "card_review_findings"]
+            _rev_problems = [
+                _f for _f in _rev_findings
+                if _f.get("level") == "problem"]
+            _rev_notes = [
+                _f for _f in _rev_findings
+                if _f.get("level") != "problem"]
+            if _rev_problems:
+                _card_st.error(
+                    "Reviewer found "
+                    + str(len(_rev_problems)) + " problem(s):")
+                for _f in _rev_problems:
+                    _card_st.warning(_f["message"])
+            else:
+                _card_st.success(
+                    "Reviewer: everything verified - every "
+                    "pair and the tie-out re-checked, no "
+                    "problems found.")
+            for _f in _rev_notes:
+                _card_st.info(_f["message"])
+
+        # --- v59: Anomaly Radar - card statement scan ---
+        _card_st.divider()
+        _card_st.subheader("Anomaly Radar")
+        _card_st.caption(
+            "A third look, hunting patterns no single line "
+            "shows: perfectly round amounts, weekend dates, "
+            "amounts sitting just under an approval limit, "
+            "a vendor suddenly charging far more than that "
+            "vendor usually does, and a Benford's Law check "
+            "on the first digits of the statement amounts. "
+            "Every flag carries its evidence, its "
+            "attention level, and why it matters. It only "
+            "flags patterns - plenty will be innocent - "
+            "and it changes nothing; you decide what "
+            "they mean.")
+        if _card_st.button("Run anomaly radar",
+                           key="card_radar_btn"):
+            try:
+                from src.anomalies import (
+                    scan_transactions as _radar_scan,
+                    run_summary as _radar_summary)
+                from datetime import datetime as _radar_now
+                _radar_records = []
+                for _cs in _card_r["statement"]:
+                    _radar_records.append({
+                        "date": _cs.get("date"),
+                        "vendor": _cs.get("description"),
+                        "amount": _cs.get("amount"),
+                    })
+                _card_st.session_state[
+                    "card_radar_findings"] = _radar_scan(
+                        _radar_records)
+                _radar_entry = _radar_summary(
+                    "Credit Card Reconciliation",
+                    _card_st.session_state[
+                        "card_radar_findings"],
+                    _radar_now.now().strftime("%Y-%m-%d %H:%M"))
+                if "radar_run_log" in _card_st.session_state:
+                    _card_st.session_state[
+                        "radar_run_log"].append(_radar_entry)
+                else:
+                    _card_st.session_state["radar_run_log"] = [
+                        _radar_entry]
+            except Exception as _radar_exc:
+                _card_st.error(
+                    "Anomaly radar failed: " + str(_radar_exc))
+        if "card_radar_findings" in _card_st.session_state:
+            try:
+                from src.anomalies import (
+                    finding_key as _radar_key,
+                    open_problems as _radar_open,
+                    findings_to_csv as _radar_csv)
+                _radar_findings = _card_st.session_state[
+                    "card_radar_findings"]
+                if ("card_radar_reviewed"
+                        not in _card_st.session_state):
+                    _card_st.session_state[
+                        "card_radar_reviewed"] = {}
+                _radar_reviewed = _card_st.session_state[
+                    "card_radar_reviewed"]
+                _radar_problems = [
+                    _f for _f in _radar_findings
+                    if _f.get("level") == "problem"]
+                _radar_notes = [
+                    _f for _f in _radar_findings
+                    if _f.get("level") != "problem"]
+                if _radar_problems:
+                    _card_st.error(
+                        "Anomaly radar found "
+                        + str(len(_radar_problems))
+                        + " problem(s) - highest attention "
+                        "first:")
+                    for _f in _radar_problems:
+                        _k = _radar_key(_f)
+                        _card_st.warning(
+                            "**" + str(_f.get("attention", ""))
+                            + " attention** - " + _f["message"])
+                        _card_st.caption(
+                            "Evidence: "
+                            + str(_f.get("evidence", "")))
+                        _card_st.caption(
+                            "Why this matters: "
+                            + str(_f.get("why", "")))
+                        _was_rev = _k in _radar_reviewed
+                        _chk = _card_st.checkbox(
+                            "Reviewed - I have checked "
+                            "this flag",
+                            key="card_rev_" + _k,
+                            value=_was_rev)
+                        if _chk:
+                            _rsn = _card_st.text_input(
+                                "Reason / what you found "
+                                "(optional)",
+                                key="card_rsn_" + _k,
+                                value=_radar_reviewed.get(
+                                    _k, {}).get("reason", ""))
+                            _radar_reviewed[_k] = {
+                                "reason": _rsn}
+                        elif _was_rev:
+                            del _radar_reviewed[_k]
+                    _open_n = _radar_open(
+                        _radar_findings, set(_radar_reviewed))
+                    if _open_n:
+                        _card_st.warning(
+                            str(_open_n) + " anomaly problem "
+                            "flag(s) above are still "
+                            "unreviewed.")
+                    else:
+                        _card_st.success(
+                            "Every anomaly problem flag "
+                            "above has been reviewed.")
+                else:
+                    _card_st.success(
+                        "Anomaly radar: no problem "
+                        "patterns found on this statement.")
+                for _f in _radar_notes:
+                    _card_st.info(_f["message"])
+                    _card_st.caption(
+                        "Evidence: "
+                        + str(_f.get("evidence", ""))
+                        + "  Why this matters: "
+                        + str(_f.get("why", "")))
+                if _radar_findings:
+                    _card_st.download_button(
+                        "Download findings CSV (audit "
+                        "artifact)",
+                        data=_radar_csv(
+                            _radar_findings,
+                            set(_radar_reviewed)),
+                        file_name="anomaly_findings.csv",
+                        mime="text/csv", key="card_radar_csv")
+                if "radar_run_log" in _card_st.session_state:
+                    _rlog = _card_st.session_state[
+                        "radar_run_log"]
+                else:
+                    _rlog = []
+                if _rlog:
+                    _last = _rlog[-1]
+                    _card_st.caption(
+                        "Radar run log: " + str(len(_rlog))
+                        + " run(s) this session. Latest: "
+                        + str(_last.get("timestamp", ""))
+                        + " on " + str(_last.get("page", ""))
+                        + " - "
+                        + str(_last.get("problems", 0))
+                        + " problem(s), "
+                        + str(_last.get("notes", 0))
+                        + " note(s).")
+            except Exception as _radar_exc:
+                _card_st.error(
+                    "Anomaly radar display failed: "
+                    + str(_radar_exc))
 
 elif _page == "Receipt Reader":
     _rcpt_stmt = st.session_state.get("stmt_result") or {}
