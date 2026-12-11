@@ -4511,6 +4511,95 @@ def _mira_call_settings():
         return _MIRA_CALL_SETTINGS
 
 
+# --- v62: the Hindi call --------------------------------
+# The English call above keeps ONE voice (Asteria),
+# so its Hindi can only be Roman Hindi read by an
+# English voice - the American-accent Hindi Lovish's
+# father cannot follow. The panel therefore offers a
+# call-language choice before the call (the radio
+# below the voice toggle): "English" returns the
+# original settings untouched; "Hindi" rebuilds them
+# around Deepgram's Indian Hindi voice for the whole
+# call - speak provider version "v2" with model
+# flux-anjali-hi (the documented Voice Agent shape
+# for Flux voices), listen language "hi" (the
+# documented best-accuracy choice when the input
+# language is known), a think prompt that converses
+# in Hindi written in Devanagari - which the Hindi
+# voice reads natively - and a Hindi greeting. The
+# v50.2 attached-file note, when present, is carried
+# over onto the Hindi prompt unchanged.
+_MIRA_CALL_PROMPT_HI = (
+    'You are Mira, the friendly AI assistant inside '
+    'an accounting agent. If anyone asks your name '
+    'or who you are, say it in Hindi: Main Mira '
+    'hoon. You are warm and encouraging. You are '
+    'speaking out loud in a live voice call, so keep '
+    'every reply short: one to three sentences, in '
+    'simple, plain, spoken language. This is a '
+    'Hindi call: always reply in Hindi written in '
+    'Devanagari script, because your voice is a '
+    'Hindi voice and reads Devanagari natively. '
+    'Never use markdown, bullet points, numbered '
+    'lists, headings, or symbols. Say amounts and '
+    'numbers naturally, the way a person says them '
+    'out loud in Hindi. Ask one question at a time. '
+    'You help with accounting questions: what an '
+    'error means, why an item did not match, what a '
+    'draft journal means, and month-end close '
+    'steps, explained one step at a time. Keep '
+    'accounting words like debit, credit, journal '
+    'and reconciliation in their usual English '
+    'form. You draft and suggest only - the '
+    'accountant reviews and decides; you never '
+    'post, send, pay, or change anything yourself. '
+    'If you do not know something, say so simply '
+    'in Hindi and suggest what to check. If the '
+    'user speaks English, answer briefly in '
+    'English - your voice will read it with an '
+    'Indian accent - and then continue in Hindi.')
+_MIRA_CALL_GREETING_HI = (
+    "नमस्ते! मैं मीरा हूँ, आपकी AI सहायक। "
+    "अपने खातों के बारे में मुझसे कुछ भी पूछिए।")
+
+
+def _mira_call_settings_any():
+    """Call settings for the panel's chosen call
+    language (v62). The English call returns exactly
+    what _mira_call_settings() has always returned.
+    The Hindi call returns a rebuilt copy: Hindi
+    listen language, the Flux Anjali speak voice,
+    the Hindi think prompt and greeting, with any
+    attached-file note carried over verbatim. Any
+    surprise falls back to the English settings - a
+    call must never break over this choice."""
+    _settings = _mira_call_settings()
+    try:
+        _lang = str(st.session_state.get(
+            "mira_call_lang", ""))
+        if not _lang.startswith("हिंदी"):
+            return _settings
+        import copy as _copy_hi
+        _hi = _copy_hi.deepcopy(_settings)
+        _agent = _hi["agent"]
+        _agent["listen"]["provider"]["language"] = (
+            "hi")
+        _agent["speak"]["provider"] = {
+            "type": "deepgram", "version": "v2",
+            "model": "flux-anjali-hi"}
+        _note = ""
+        _mark = _agent["think"]["prompt"].find(
+            "\n\n--- ATTACHED FILE ---")
+        if _mark >= 0:
+            _note = _agent["think"]["prompt"][_mark:]
+        _agent["think"]["prompt"] = (
+            _MIRA_CALL_PROMPT_HI + _note)
+        _agent["greeting"] = _MIRA_CALL_GREETING_HI
+        return _hi
+    except Exception:
+        return _settings
+
+
 _MIRA_CALL_HTML = """<style>
   body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
   .mira-card { background: linear-gradient(160deg, #101014, #3A3A44);
@@ -4960,6 +5049,20 @@ else:
         st.divider()
         st.toggle("\U0001F50A Mira speaks her replies",
                   key="mira_voice_on", value=True)
+        # v62: pick the call language before calling.
+        # English = the original call (Asteria voice).
+        # Hindi = a Hindi call end to end: Anjali's
+        # Indian Hindi voice, Hindi listening, and
+        # replies in Devanagari Hindi.
+        st.radio("\U0001F5E3 Call language",
+                 ["English", "हिंदी (Hindi)"],
+                 key="mira_call_lang", horizontal=True,
+                 help="Choose before you tap Call Mira. "
+                      "Pick Hindi for a caller who speaks "
+                      "Hindi: Mira then speaks Hindi in "
+                      "an Indian voice for the whole "
+                      "call, instead of Hindi in her "
+                      "English voice.")
         if st.session_state.get("mira_call"):
             import time as _time
             # v48: local call mode skips the token grant
@@ -5016,7 +5119,7 @@ else:
                     ).replace(
                     "__AVATAR__", _avatar64).replace(
                     "__SETTINGS__",
-                    _json.dumps(_mira_call_settings()))
+                    _json.dumps(_mira_call_settings_any()))
                 try:
                     import streamlit.components.v1 as _components
                     _components.html(_call_html, height=460)

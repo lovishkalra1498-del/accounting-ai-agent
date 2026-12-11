@@ -90,15 +90,65 @@ _HINDI_SPEAK_URL = "https://api.deepgram.com/v2/speak"
 _HINDI_SPEAK_PARAMS = {"model": "flux-anjali-hi"}
 
 
+# v62: Roman Hindi (Hinglish) detection for
+# _voice_for. Mira's chat rules make her answer
+# Hinglish in Latin letters when the user writes or
+# speaks that way, and v51's picker only recognised
+# Devanagari - so a Roman Hindi reply was read out
+# by the English Aura voice, Hindi words pronounced
+# as if they were English (the American-accent
+# Hindi Lovish reported). The words below are
+# everyday Roman-Hindi words that do not occur in
+# ordinary English replies; near-misses like "to",
+# "main", "par" and "hi" are deliberately left out
+# - they are common English words too.
+_HINDI_WORDS = frozenset("""
+    hai hain nahi nahin mera meri mere mujhe aap
+    aapka aapki aapke tum tumhara hum hamara kya
+    kyun kyon kab kahan kaise kaun kitna kitne aur
+    lekin magar kyunki isliye agar jab tab bhi toh
+    theek achha accha bahut zyada abhi phir pehle
+    aaj kal wala wali wale liye saath andar bahar
+    chalo haan ji gaya gayi gaye raha rahi rahe
+    hua hue hui tha thi hoga hogi chahiye karo
+    karna karne karke batao bataiye samajh samjhao
+    dekho suno bolo mila mili mile diya liya aaya
+    aayi jao aao khaata khaate hisaab hisab paisa
+    paise
+    """.split())
+
+
+def _looks_hindi_roman(clean_text):
+    """True when a Latin-script reply is really
+    Hindi (Hinglish) rather than English: enough of
+    its words are everyday Roman-Hindi words.
+    Conservative on purpose - a plain English reply
+    must never flip to the Hindi voice by accident."""
+    _words = _re.findall(r"[a-z]+",
+                         clean_text.lower())
+    if len(_words) < 2:
+        return False
+    _hits = sum(1 for _w in _words
+                if _w in _HINDI_WORDS)
+    if _hits >= 5:
+        return True
+    if _hits >= 3 and _hits >= 0.15 * len(_words):
+        return True
+    return _hits >= 2 and _hits >= 0.5 * len(_words)
+
+
 def _voice_for(clean_text):
     """Pick the TTS endpoint + params for a cleaned
-    reply: any Devanagari character (U+0900-U+097F)
-    means the reply is Hindi and goes to the Flux
-    Hindi voice; anything else keeps Mira's Aura
-    voice on /v1/speak."""
+    reply, by the reply's own language (v62): Hindi
+    in Devanagari script, and Hindi in Latin letters
+    (Roman Hindi / Hinglish), both go to the Flux
+    Hindi voice on /v2/speak; English keeps Mira's
+    Aura voice on /v1/speak, exactly as before."""
     for _ch in clean_text:
         if "\u0900" <= _ch <= "\u097f":
             return _HINDI_SPEAK_URL, _HINDI_SPEAK_PARAMS
+    if _looks_hindi_roman(clean_text):
+        return _HINDI_SPEAK_URL, _HINDI_SPEAK_PARAMS
     return _SPEAK_URL, _SPEAK_PARAMS
 
 
