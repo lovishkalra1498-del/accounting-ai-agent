@@ -174,6 +174,105 @@ def _pair_candidates(tag, row, bank, fn):
     return _result
 
 
+def _file_sig(_path):
+    """(mtime_ns, size) of a data file, or None when
+    it cannot be stat'ed. The fingerprint the v64
+    memos below key on: a file that changes on disk
+    always changes its fingerprint, so a memo can
+    never serve stale content."""
+    import os as _fs_os
+
+    try:
+        _st = _fs_os.stat(_path)
+        return (_st.st_mtime_ns, _st.st_size)
+    except Exception:
+        return None
+
+
+def _file_memo(_path, _kind, _load):
+    """Run _load once per (path, kind, file
+    version) this session (v64 smoothness patch).
+
+    The Cash-Flow page used to re-read and re-parse
+    data/recurring.csv and data/payroll_ledger.csv
+    on EVERY rerun - every widget interaction on
+    that page, including each cell edit in its
+    manual-entry grid - and the Dashboard re-counted
+    the ledger file's lines on every one of its
+    reruns. The parse is a pure function of the
+    file's bytes, so the result is kept in session
+    state keyed by the file's (mtime, size)
+    fingerprint: identical file, instant answer; a
+    changed file re-loads on the next pass. Session
+    state only - nothing is shared between users or
+    sessions - and a load error is never memoised,
+    so a failed read can always be retried (the
+    callers keep their own try/except, exactly as
+    before)."""
+    _sig = _file_sig(_path)
+    _store = st.session_state.get("_speed_file_cache")
+    if _store is None:
+        _store = {}
+        st.session_state["_speed_file_cache"] = _store
+    _key = _kind + ":" + _path
+    if _sig is not None:
+        _hit = _store.get(_key)
+        if _hit is not None and _hit[0] == _sig:
+            return _hit[1]
+    _result = _load(_path)
+    if _sig is not None:
+        _store[_key] = (_sig, _result)
+    return _result
+
+
+def _file_csv_records(_path):
+    """pd.read_csv(path).to_dict("records"),
+    memoised per file version (see _file_memo).
+    Raises exactly like the un-memoised calls
+    did."""
+    return _file_memo(
+        _path, "records",
+        lambda _p: pd.read_csv(_p).to_dict("records"))
+
+
+def _file_csv_frame(_path):
+    """pd.read_csv(path), memoised per file
+    version (see _file_memo). Raises exactly like
+    the un-memoised call did."""
+    return _file_memo(_path, "frame", pd.read_csv)
+
+
+def _file_nonempty_lines(_path):
+    """Count of non-empty lines in a text file,
+    memoised per file version (see _file_memo)."""
+    def _count(_p):
+        with open(_p, encoding="utf-8") as _f:
+            return sum(1 for _line in _f
+                       if _line.strip())
+
+    return _file_memo(_path, "lines", _count)
+
+
+def _avatar_b64(_path):
+    """base64 of the Mira avatar PNG, read and
+    encoded once per file version this session
+    (v64).
+
+    The panel header used to re-read and re-encode
+    the 154 KB avatar on every rerun while the
+    panel was open - and the panel sits on every
+    page. Raises on a read error, exactly like the
+    open() it replaces, so the caller's try/except
+    still falls back to no image."""
+    import base64 as _av_b64
+
+    def _load(_p):
+        with open(_p, "rb") as _f:
+            return _av_b64.b64encode(_f.read()).decode()
+
+    return _file_memo(_path, "avatar", _load)
+
+
 def _top_frame(uploaded, kind):
     """Photo/PDF upload -> (frame, error), extracted once and cached.
     CSV upload or no upload -> (None, None): the raw file is used
@@ -413,11 +512,9 @@ if _page == "Dashboard":
     if _mk_pay_n is None and os.path.exists(
             "data/payroll_ledger.csv"):
         try:
-            with open("data/payroll_ledger.csv",
-                      encoding="utf-8") as _mk_f:
-                _mk_pay_n = max(
-                    0, sum(1 for _mk_line in _mk_f
-                           if _mk_line.strip()) - 1)
+            _mk_pay_n = max(
+                0, _file_nonempty_lines(
+                    "data/payroll_ledger.csv") - 1)
         except Exception:
             _mk_pay_n = None
 
@@ -4092,8 +4189,8 @@ elif _page == "Cash-Flow Lookahead":
     _cf_rec_rows = None
     if _cf_os.path.exists("data/recurring.csv"):
         try:
-            _cf_rec_rows = _cf_pd.read_csv(
-                "data/recurring.csv").to_dict("records")
+            _cf_rec_rows = _file_csv_records(
+                "data/recurring.csv")
         except Exception:
             _cf_rec_rows = None
     _cf_use_rec = False
@@ -4119,7 +4216,7 @@ elif _page == "Cash-Flow Lookahead":
     if _cf_led_frame is None and _cf_os.path.exists(
             "data/payroll_ledger.csv"):
         try:
-            _cf_led_frame = _cf_pd.read_csv(
+            _cf_led_frame = _file_csv_frame(
                 "data/payroll_ledger.csv")
         except Exception:
             _cf_led_frame = None
@@ -5035,10 +5132,7 @@ else:
         _profile_img = ""
         if _MIRA_AVATAR:
             try:
-                import base64 as _b64
-                _img64 = _b64.b64encode(
-                    open(_MIRA_AVATAR, "rb").read()
-                ).decode()
+                _img64 = _avatar_b64(_MIRA_AVATAR)
                 _img_style = (
                     "width:120px;height:120px;"
                     "object-fit:cover;border-radius:50%;"
