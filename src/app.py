@@ -2779,7 +2779,10 @@ elif _page == "Month-End Close":
     if "result" in st.session_state:
         r = st.session_state["result"]
         st.success("Done - here are your results.")
-        st.write("Matched lines:", len(r["matched"]))
+        st.write("Matched lines - exact matches only:",
+                 len(r["matched"]))
+        st.write("Smart matches (Exact and Likely - "
+                 "the table below):", len(r["smart"]))
         st.write("Unmatched lines:", len(r["unmatched"]))
         if _v65_toggle(
                 "v65_close_tables",
@@ -6806,6 +6809,26 @@ st.markdown(
         button:hover {
         background: linear-gradient(90deg, #C9D7FC,
         #E1E9FE); }
+    /* v70: page content can always scroll clear of
+    the floating Ask Mira pill. The pill is
+    position:fixed at the viewport's bottom right
+    (bottom: 88px in the v3.1 block), so it floats
+    over the page - on the Dashboard it sat on a
+    stat card, and on the reconciliation pages it
+    covered the tail of an upload hint. This rule
+    gives the main block container enough bottom
+    padding that the last content on every page can
+    be scrolled fully above the pill's band, so no
+    card, table row or hint text is ever trapped
+    underneath it. The pill itself - position, size,
+    pulse, clicks - is untouched, as is the panel.
+    Pure CSS in this end-of-file block, per the v69
+    maintenance rule: nothing is emitted above
+    Part 10, and no emission is added at all. */
+    [data-testid="stMain"] .block-container,
+    [data-testid="stMainBlockContainer"],
+    section.main > .block-container {
+        padding-bottom: 9.5rem !important; }
     </style>
     """,
     unsafe_allow_html=True,
