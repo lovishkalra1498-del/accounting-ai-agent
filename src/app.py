@@ -4804,6 +4804,15 @@ _MIRA_CALL_HTML = """<style>
     setFace(null);
     setStatus("Call ended - tap Call Mira to talk again.");
     endBtn.disabled = true;
+    // v63: collapse the card the instant End call is
+    // tapped, so the end of the call is obvious right
+    // away. The teardown above (socket, mic tracks,
+    // audio) is entirely local and already done -
+    // nothing here waits on the server.
+    faceEl.style.display = "none";
+    fbEl.style.display = "none";
+    capsEl.style.display = "none";
+    endBtn.style.display = "none";
   }
 
   function start() {
@@ -4972,6 +4981,28 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# --- v63: Call Mira start / end callbacks ------------
+# st.button's on_click runs BEFORE the rerun the click
+# triggers, so the flag flip is already in place when
+# the script pass begins. The old inline handlers set
+# the flag mid-pass and then called st.rerun(), which
+# forced a SECOND full pass - and for End call, the
+# first pass still ran the whole call branch (token
+# check, card rebuild) before it reached the button.
+# One click now costs exactly one pass, and the End
+# call pass skips the call branch entirely.
+def _mira_start_call():
+    st.session_state["mira_call"] = True
+    # A new call always builds a fresh card (below);
+    # never reuse a previous call's pinned HTML.
+    st.session_state.pop("mira_call_html", None)
+
+
+def _mira_end_call():
+    st.session_state["mira_call"] = False
+    st.session_state.pop("mira_call_html", None)
+
+
 if "panel_open" not in st.session_state:
     st.session_state["panel_open"] = False
 if "panel_msgs" not in st.session_state:
@@ -5085,7 +5116,9 @@ else:
                 _tok = st.session_state.get("mira_call_token")
                 _tok_age = _time.time() - st.session_state.get(
                     "mira_call_token_at", 0)
-                if not _tok or _tok_age > 120:
+                if not _tok or (_tok_age > 120 and not
+                                st.session_state.get(
+                                    "mira_call_html")):
                     _tok, _tok_err = _call_token()
                     if _tok_err or not _tok:
                         st.session_state["mira_call"] = False
@@ -5101,40 +5134,57 @@ else:
                             _time.time())
             if _tok:
                 import json as _json
-                _avatar64 = ""
-                if _MIRA_AVATAR:
-                    try:
-                        import base64 as _b64
-                        _avatar64 = (
-                            "data:image/png;base64,"
-                            + _b64.b64encode(open(
-                                _MIRA_AVATAR, "rb").read()
-                            ).decode())
-                    except Exception:
-                        _avatar64 = ""
-                _call_html = _MIRA_CALL_HTML.replace(
-                    "__TOKEN__", _tok).replace(
-                    "__SUBPROTO__",
-                    "token" if _local_call else "bearer"
-                    ).replace(
-                    "__AVATAR__", _avatar64).replace(
-                    "__SETTINGS__",
-                    _json.dumps(_mira_call_settings_any()))
+                # v63: build the call card ONCE per call
+                # and pin the finished HTML in the
+                # session. While a call is live, every
+                # rerun re-renders this exact string, so
+                # the card's iframe keeps its identity
+                # and the live call is never reloaded by
+                # an unrelated interaction - and the
+                # avatar file is read only once per call
+                # instead of on every pass. The token
+                # only has to be valid for the handshake
+                # (see voice.call_token), so a pinned
+                # card stays valid for the whole call.
+                _call_html = st.session_state.get(
+                    "mira_call_html")
+                if not _call_html:
+                    _avatar64 = ""
+                    if _MIRA_AVATAR:
+                        try:
+                            import base64 as _b64
+                            _avatar64 = (
+                                "data:image/png;base64,"
+                                + _b64.b64encode(open(
+                                    _MIRA_AVATAR, "rb").read()
+                                ).decode())
+                        except Exception:
+                            _avatar64 = ""
+                    _call_html = _MIRA_CALL_HTML.replace(
+                        "__TOKEN__", _tok).replace(
+                        "__SUBPROTO__",
+                        "token" if _local_call else "bearer"
+                        ).replace(
+                        "__AVATAR__", _avatar64).replace(
+                        "__SETTINGS__",
+                        _json.dumps(
+                            _mira_call_settings_any()))
+                    st.session_state["mira_call_html"] = (
+                        _call_html)
                 try:
                     import streamlit.components.v1 as _components
                     _components.html(_call_html, height=460)
                 except Exception:
                     st.caption("The call window could not "
                                "load here.")
-                if st.button("\U0001F4F4 End call",
-                             key="mira_call_hide_btn"):
-                    st.session_state["mira_call"] = False
-                    st.rerun()
+                st.button("\U0001F4F4 End call",
+                          key="mira_call_hide_btn",
+                          on_click=_mira_end_call)
         elif st.button("\U0001F4DE Call Mira",
                        key="mira_call_btn",
+                       on_click=_mira_start_call,
                        help="Talk to Mira out loud, hands-free"):
-            st.session_state["mira_call"] = True
-            st.rerun()
+            pass  # v63: _mira_start_call (on_click) starts it
         st.checkbox("\U0001F4BB Local call mode"
                     " - this computer only",
                     key="mira_local_call", value=False,
