@@ -4608,6 +4608,438 @@ _MIRA_CALL_SETTINGS = {
 }
 
 
+def _v66_fmt_amount(_value):
+    """One amount as plain text for the call
+    notes (v66): 250.0 -> "250.00", -500.0 ->
+    "-500.00", anything unreadable -> "" (the
+    line is still worth reading out without
+    it)."""
+    try:
+        return "%.2f" % float(_value)
+    except Exception:
+        return ""
+
+
+def _v66_count(_thing):
+    """len() that never raises (v66)."""
+    try:
+        return len(_thing)
+    except Exception:
+        return 0
+
+
+def _v66_record_lines(_records, _limit=40):
+    """'date description amount' lines for a
+    list of record dicts - the shape the pages
+    store their lines in - capped per section
+    so no page can crowd out the rest of the
+    call note (v66)."""
+    _out = []
+    for _rec in (_records or [])[:_limit]:
+        try:
+            _parts = []
+            _date = _rec.get("date")
+            if _date:
+                _parts.append(str(_date))
+            for _key in ("description", "vendor",
+                         "party", "name"):
+                _val = _rec.get(_key)
+                if _val:
+                    _parts.append(str(_val))
+                    break
+            _amt = ""
+            for _key in ("amount", "total",
+                         "remaining",
+                         "invoice_amount"):
+                if _rec.get(_key) is not None:
+                    _amt = _v66_fmt_amount(
+                        _rec.get(_key))
+                    if _amt:
+                        break
+            if _amt:
+                _parts.append(_amt)
+            if _parts:
+                _out.append(" ".join(_parts))
+        except Exception:
+            continue
+    return _out
+
+
+def _v66_frame_records(_frame, _limit=40):
+    """A stored results table (a pandas
+    DataFrame on the pages that keep one) as
+    plain record dicts (v66). Duck-typed - no
+    imports, never raises - so the call-settings
+    segment stays self-contained."""
+    try:
+        if _frame is None:
+            return []
+        if isinstance(_frame, list):
+            return list(_frame)[:_limit]
+        _to_dict = getattr(_frame, "to_dict", None)
+        if _to_dict is not None:
+            return list(_to_dict("records"))[:_limit]
+    except Exception:
+        return []
+    return []
+
+
+def _mira_workspace_note():
+    """Plain-text summary of the user's current
+    working data, for the Call Mira prompt (v66).
+
+    Until v66 the call knew only a file attached
+    in Mira's own panel (v50.2): the pages'
+    uploads and results never reached the call,
+    so on the Credit Card page Mira answered
+    "which transaction is missing?" with "I can't
+    see your transactions or files" - while the
+    statement, the books and the run's unrecorded
+    charges sat in session state the whole time.
+    This builder reads that session state at call
+    start (the v50.2 snapshot rule: what was
+    uploaded and run BEFORE the call is what Mira
+    can see) and writes it down the way the pages
+    show it. Every section sits behind its own
+    guard - a surprise in one page's stored shape
+    costs that section, never the call - and the
+    builder returns "" when the session holds no
+    page data at all, so a data-free session
+    produces exactly the settings it produced
+    before v66."""
+    _ss = st.session_state
+    _sections = []
+
+    # --- Credit Card Reconciliation ---
+    try:
+        _card = _ss.get("card_result")
+        if _card:
+            _stmt = _card.get("statement") or []
+            _books = _card.get("books") or []
+            _pairs = _card.get("pairs") or []
+            _su = _card.get("statement_unmatched") or []
+            _bu = _card.get("book_unmatched") or []
+            _sec = ["CREDIT CARD RECONCILIATION"
+                    " - the user's latest run on"
+                    " the Credit Card page:"]
+            _sec.append("Statement lines ("
+                        + str(len(_stmt)) + "):")
+            _sec += _v66_record_lines(_stmt)
+            _sec.append("Books records ("
+                        + str(len(_books)) + "):")
+            _sec += _v66_record_lines(_books)
+            _sec.append("Matched pairs ("
+                        + str(len(_pairs)) + "):")
+            for _p in _pairs[:40]:
+                _s = _p.get("statement") or {}
+                _b = _p.get("book") or {}
+                _sec.append(
+                    "- statement: "
+                    + " ".join(_v66_record_lines([_s]))
+                    + " = book: "
+                    + " ".join(_v66_record_lines([_b])))
+            _unch = [_s for _s in _su
+                     if (_s.get("amount") or 0) > 0]
+            _uno = [_s for _s in _su
+                    if (_s.get("amount") or 0) <= 0]
+            _sec.append(
+                "Statement charges with NO book"
+                " record - possible unrecorded"
+                " charges ("
+                + str(len(_unch)) + "):")
+            _sec += _v66_record_lines(_unch)
+            if _uno:
+                _sec.append(
+                    "Statement payments/credits with"
+                    " no book record ("
+                    + str(len(_uno)) + "):")
+                _sec += _v66_record_lines(_uno)
+            _sec.append(
+                "Book records with no statement"
+                " line (" + str(len(_bu)) + "):")
+            _sec += _v66_record_lines(_bu)
+            _tie = _card.get("tie_out") or {}
+            if _tie.get("available"):
+                _sec.append(
+                    "Tie-out: opening balance "
+                    + _v66_fmt_amount(
+                        _tie.get("opening"))
+                    + "; opening plus the statement"
+                    " lines gives a computed closing"
+                    " of "
+                    + _v66_fmt_amount(
+                        _tie.get("closing_computed"))
+                    + "; the statement's closing"
+                    " balance is "
+                    + _v66_fmt_amount(
+                        _tie.get("closing_stated"))
+                    + ("; it ties out exactly."
+                       if _tie.get("ok") else
+                       "; it is off by "
+                       + _v66_fmt_amount(abs(
+                           _tie.get("difference")
+                           or 0)) + "."))
+            else:
+                _sec.append(
+                    "The statement file carried no"
+                    " opening/closing balances, so"
+                    " the balance tie-out could not"
+                    " be checked.")
+            _sections.append("\n".join(_sec))
+        else:
+            _cs = _ss.get("card_stmt") or {}
+            _cb = _ss.get("card_books") or {}
+            _srecs = _cs.get("records")
+            _brecs = _cb.get("records")
+            if _srecs or _brecs:
+                _sec = ["CREDIT CARD PAGE - files"
+                        " the user uploaded and the"
+                        " app read, but the user has"
+                        " NOT pressed Run yet, so"
+                        " there is no matching or"
+                        " tie-out yet:"]
+                if _srecs:
+                    _sec.append(
+                        "Statement lines ("
+                        + str(len(_srecs)) + "):")
+                    _sec += _v66_record_lines(_srecs)
+                if _brecs:
+                    _sec.append(
+                        "Books records ("
+                        + str(len(_brecs)) + "):")
+                    _sec += _v66_record_lines(_brecs)
+                _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Month-End Close run ---
+    try:
+        _res = _ss.get("result")
+        if _res:
+            _sec = ["MONTH-END CLOSE - the user's"
+                    " latest run:"]
+            _sec.append(
+                "Matched lines: "
+                + str(_v66_count(_res.get("matched")))
+                + ". Unmatched lines: "
+                + str(_v66_count(
+                    _res.get("unmatched"))) + ".")
+            _proof = _v66_frame_records(
+                _res.get("proof"), 100)
+            if _proof:
+                _diff = _v66_fmt_amount(
+                    _proof[-1].get("amount"))
+                if _diff:
+                    _sec.append(
+                        "Unexplained difference"
+                        " (must be 0): " + _diff
+                        + ".")
+            _un = _v66_record_lines(
+                _v66_frame_records(
+                    _res.get("unmatched"), 25), 25)
+            if _un:
+                _sec.append("Unmatched lines:")
+                _sec += _un
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Bank Reconciliation statement reader ---
+    try:
+        _stmt_r = _ss.get("stmt_result") or {}
+        _recs = _v66_frame_records(
+            _stmt_r.get("frame"), 40)
+        if _recs:
+            _sec = ["BANK STATEMENT - the lines"
+                    " the Bank Reconciliation page"
+                    " read from the user's uploaded"
+                    " statement:"]
+            _sec += _v66_record_lines(_recs)
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Accounts Payable / Receivable ---
+    try:
+        _apar = _ss.get("apar_result")
+        if _apar:
+            _detail = _apar.get("detail")
+            _open = _apar.get("open")
+            _unm = _apar.get("unmatched")
+            _sec = ["ACCOUNTS PAYABLE / RECEIVABLE"
+                    " - the user's latest run:"]
+            _line = (str(_v66_count(_detail))
+                     + " bills/invoices")
+            try:
+                _tot = float(
+                    _detail["invoice_amount"].sum())
+                _line += (" totalling "
+                          + _v66_fmt_amount(_tot))
+            except Exception:
+                pass
+            _line += ("; " + str(_v66_count(_open))
+                      + " still open")
+            try:
+                _otot = float(_open["remaining"].sum())
+                _line += (" with "
+                          + _v66_fmt_amount(_otot)
+                          + " remaining")
+            except Exception:
+                pass
+            _line += ("; " + str(_v66_count(_unm))
+                      + " payment(s) matched nothing.")
+            _sec.append(_line)
+            _open_lines = _v66_record_lines(
+                _v66_frame_records(_open, 20), 20)
+            if _open_lines:
+                _sec.append("Open items:")
+                _sec += _open_lines
+            _unm_lines = _v66_record_lines(
+                _v66_frame_records(_unm, 20), 20)
+            if _unm_lines:
+                _sec.append(
+                    "Payments that matched nothing:")
+                _sec += _unm_lines
+            for _w in (_apar.get("dup_warnings")
+                       or [])[:10]:
+                _msg = (_w.get("message")
+                        if isinstance(_w, dict)
+                        else str(_w))
+                if _msg:
+                    _sec.append(
+                        "Duplicate warning: "
+                        + str(_msg))
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Receipt Reader ---
+    try:
+        _rc = _ss.get("rcpt_result") or {}
+        _recs = _v66_frame_records(
+            _rc.get("frame"), 40)
+        if _recs:
+            _sec = ["RECEIPTS - the receipts the"
+                    " Receipt Reader page"
+                    " extracted:"]
+            _sec += _v66_record_lines(_recs)
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Invoice Reader ---
+    try:
+        _iv = _ss.get("inv_result") or {}
+        _recs = _v66_frame_records(
+            _iv.get("frame"), 40)
+        if _recs:
+            _sec = ["INVOICES - the invoices the"
+                    " Invoice Reader page"
+                    " extracted:"]
+            _sec += _v66_record_lines(_recs)
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Payroll ---
+    try:
+        _pay = _ss.get("pay_result")
+        if _pay:
+            _who = _ss.get("pay_result_name") or ""
+            _sec = ["PAYROLL - the latest paycheck"
+                    " calculation"
+                    + (" for " + str(_who)
+                       if _who else "")
+                    + ":"]
+            _bits = []
+            for _label, _key in (
+                    ("Gross pay", "gross"),
+                    ("Federal withholding",
+                     "federal"),
+                    ("State tax", "state_tax"),
+                    ("Total withheld",
+                     "total_withheld"),
+                    ("Net pay", "net")):
+                _amt = _v66_fmt_amount(
+                    _pay.get(_key))
+                if _amt:
+                    _bits.append(_label + " " + _amt)
+            if _bits:
+                _sec.append("; ".join(_bits) + ".")
+                _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Cash-Flow Lookahead ---
+    try:
+        _cf = _ss.get("cf_result")
+        if _cf:
+            _proj = _cf.get("projection") or {}
+            if _proj:
+                _sec = ["CASH-FLOW LOOKAHEAD - the"
+                        " latest projection:"]
+                _sec.append(
+                    "Opening "
+                    + _v66_fmt_amount(
+                        (_proj.get("opening_cents")
+                         or 0) / 100.0)
+                    + "; projected closing on "
+                    + str(_proj.get("end"))
+                    + " is "
+                    + _v66_fmt_amount(
+                        (_proj.get("closing_cents")
+                         or 0) / 100.0)
+                    + ".")
+                _low = _proj.get("lowest") or {}
+                if _low:
+                    _sec.append(
+                        "Lowest projected balance: "
+                        + _v66_fmt_amount(
+                            (_low.get("amount_cents")
+                             or 0) / 100.0)
+                        + " on "
+                        + str(_low.get("date")) + ".")
+                for _flag in (
+                        _proj.get("flags") or [])[:5]:
+                    _msg = (_flag.get("message")
+                            if isinstance(_flag, dict)
+                            else str(_flag))
+                    if _msg:
+                        _sec.append("Flag: "
+                                    + str(_msg))
+                _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    if not _sections:
+        return ""
+    _note = (
+        "\n\n--- WORKSPACE DATA ---\n"
+        "The user is working in this app right"
+        " now. What follows is their current"
+        " working data, captured when this call"
+        " started: the files they uploaded and"
+        " the results of the runs they already"
+        " did on the pages. Answer questions"
+        " about their transactions, amounts and"
+        " results from this data - it is right"
+        " here, so do not say you cannot see"
+        " their files or transactions. If they"
+        " upload or run something new during"
+        " this call you will not see it until"
+        " the next call; if they ask about"
+        " something that is not in this data,"
+        " say it is not in what was uploaded"
+        " and run before this call started.\n"
+        + "\n\n".join(_sections))
+    if len(_note) > 9000:
+        _note = (_note[:9000]
+                 + "\n[more data was left out -"
+                 " the pages themselves show"
+                 " everything]")
+    return _note
+
+
 def _mira_call_settings():
     """Settings dict for the Call Mira payload (v50.2).
 
@@ -4742,7 +5174,7 @@ _MIRA_CALL_GREETING_HI = (
     "अपने खातों के बारे में मुझसे कुछ भी पूछिए।")
 
 
-def _mira_call_settings_any():
+def _mira_call_settings_any_base():
     """Call settings for the panel's chosen call
     language (v62). The English call returns exactly
     what _mira_call_settings() has always returned.
@@ -4775,6 +5207,44 @@ def _mira_call_settings_any():
             _MIRA_CALL_PROMPT_HI + _note)
         _agent["greeting"] = _MIRA_CALL_GREETING_HI
         return _hi
+    except Exception:
+        return _settings
+
+
+def _mira_call_settings_any():
+    """Call settings in the panel's chosen
+    language, with the pages' working data
+    appended (v66).
+
+    The v62 function above (now
+    _mira_call_settings_any_base) picks the voice
+    and prompt for the chosen language and
+    carries the v50.2 attached-file note over.
+    What it never carried was the PAGES' data -
+    the uploads and results on the app's pages -
+    so a call started on the Credit Card page
+    knew nothing about the statement, the books
+    or the run, and Mira told the user she could
+    not see his transactions at all. The
+    workspace note (see _mira_workspace_note) is
+    appended here, after the language rebuild,
+    on a deep copy: the English and Hindi calls
+    carry the same facts, the attached-file note
+    keeps its place ahead of the workspace note,
+    and the shared settings are never mutated.
+    Any surprise returns the base settings
+    untouched - a call must never break over
+    this feature."""
+    _settings = _mira_call_settings_any_base()
+    try:
+        _ws = _mira_workspace_note()
+        if not _ws:
+            return _settings
+        import copy as _copy66
+        _out = _copy66.deepcopy(_settings)
+        _out["agent"]["think"]["prompt"] = (
+            _out["agent"]["think"]["prompt"] + _ws)
+        return _out
     except Exception:
         return _settings
 
@@ -5170,6 +5640,64 @@ st.markdown(
 # check, card rebuild) before it reached the button.
 # One click now costs exactly one pass, and the End
 # call pass skips the call branch entirely.
+# --- v66: the no-data call guidance ------------------
+# _v66_call_settings wraps _mira_call_settings_any
+# at the one place the call card is built. When
+# the finished prompt carries no data at all - no
+# attached file, no workspace note - Mira gains
+# one extra paragraph of instructions: she CAN see
+# the user's files and results when they were
+# uploaded and run before a call starts; this call
+# simply started before any of that happened, so
+# the honest answer is "end the call, upload and
+# run, then call me again" - never "I can't access
+# files", which is what she told the user in the
+# v65 build even while his card statement sat read
+# on the page behind her.
+_V66_NO_DATA_NOTE = (
+    "\n\n--- WHAT YOU CAN SEE ---\n"
+    "For this call you were NOT given any"
+    " uploaded file or page result, because"
+    " nothing was uploaded and run in the app"
+    " before this call started. You CAN see the"
+    " user's files and results: whatever is"
+    " uploaded and run on the pages before a"
+    " call begins is handed to you at the start"
+    " of that call. So never say you cannot"
+    " access, view or read files at all. If the"
+    " user asks about a file, a statement or a"
+    " result that is not in this prompt, say"
+    " plainly that it was not uploaded before"
+    " this call started, and ask them to end"
+    " the call, upload the file on the page and"
+    " press Run, then call you again so you can"
+    " see it.")
+
+
+def _v66_call_settings():
+    """The settings the call card actually
+    sends (v66): _mira_call_settings_any(), plus
+    the no-data guidance above when the prompt
+    carries no data note. With data present the
+    settings pass through untouched; any
+    surprise falls back to them untouched too -
+    a call must never break over this
+    guidance."""
+    _settings = _mira_call_settings_any()
+    try:
+        _prompt = _settings["agent"]["think"]["prompt"]
+        if ("--- ATTACHED FILE ---" in _prompt
+                or "--- WORKSPACE DATA ---" in _prompt):
+            return _settings
+        import copy as _copy66b
+        _out = _copy66b.deepcopy(_settings)
+        _out["agent"]["think"]["prompt"] = (
+            _prompt + _V66_NO_DATA_NOTE)
+        return _out
+    except Exception:
+        return _settings
+
+
 def _mira_start_call():
     st.session_state["mira_call"] = True
     # A new call always builds a fresh card (below);
@@ -5186,6 +5714,34 @@ if "panel_open" not in st.session_state:
     st.session_state["panel_open"] = False
 if "panel_msgs" not in st.session_state:
     st.session_state["panel_msgs"] = []
+
+# --- v66: room for the open panel -------------------
+# The assistant panel is position:fixed at the
+# right edge (width min(380px, 94vw) in the panel
+# CSS above), so it floats OVER the page and
+# hides whatever sits beneath it - on the Credit
+# Card page that was the amount column of the
+# statement and books preview tables, so the user
+# could not see what a line cost while talking to
+# Mira about it. While the panel is open, this
+# one extra rule gives the main block container
+# right padding equal to the panel's width plus
+# a gutter, so the whole page reflows to the
+# left of the panel and every column is visible.
+# Panel closed: the rule is not emitted and the
+# layout is exactly the v65 layout.
+_V66_PANEL_OPEN_CSS = (
+    "<style>"
+    "[data-testid=\"stMain\"] .block-container, "
+    "[data-testid=\"stMainBlockContainer\"], "
+    "section.main > .block-container { "
+    "padding-right: calc(min(380px, 94vw) + 1.5rem)"
+    " !important; }"
+    "</style>")
+
+if st.session_state["panel_open"]:
+    st.markdown(_V66_PANEL_OPEN_CSS,
+                unsafe_allow_html=True)
 
 _MIRA_AVATAR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
@@ -5344,7 +5900,7 @@ else:
                         "__AVATAR__", _avatar64).replace(
                         "__SETTINGS__",
                         _json.dumps(
-                            _mira_call_settings_any()))
+                            _v66_call_settings()))
                     st.session_state["mira_call_html"] = (
                         _call_html)
                 try:
