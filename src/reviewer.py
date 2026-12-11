@@ -1,4 +1,5 @@
-"""Reviewer Agent - rules core (v43, AP/AR added in v44).
+"""Reviewer Agent - rules core (v43, AP/AR added in v44,
+tie-out and bank statement checks added in v55).
 
 The second pair of eyes. The preparer agent does the work
 (matches, journals, payroll); this module independently
@@ -22,6 +23,16 @@ Checks in this module:
   invoices (paid more than the invoice, or a negative
   remaining balance) are flagged; payments that matched
   no invoice are counted as a note.
+- Tie-out proof (Month-End Close): the unexplained
+  difference must be exactly zero, and the proof's own
+  arithmetic is re-added independently - bank total
+  minus GL total, explained by the unmatched items,
+  leaves the unexplained difference.
+- Bank statement lines (Bank Reconciliation): a line
+  whose amount or date cannot be read is a problem; the
+  same line appearing twice (same date, description and
+  amount) is flagged as a likely double-read; lines the
+  reader marked "unsure" and zero-amount lines are notes.
 
 Every function returns a list of findings:
     {"level": "problem" | "note", "message": str}
@@ -307,6 +318,145 @@ def review_apar(detail_rows, unmatched_rows=None):
                         "bill/invoice'; worth a look, not "
                         "necessarily an error." % n_unmatched),
         })
+    return findings
+
+
+# ------------------------------------------------------------------
+# Tie-out proof (Month-End Close)
+# ------------------------------------------------------------------
+
+def review_tie_out(rows):
+    """Re-check the close pack's tie-out proof. Rows are
+    dicts with "item" / "amount" (the Tie-Out sheet). The
+    unexplained difference must be zero, and the proof's
+    own arithmetic is re-added from its parts."""
+    def _find(name):
+        for row in rows or []:
+            if str(row.get("item") or "").strip().lower() == name:
+                return _num(row.get("amount"))
+        return None
+
+    findings = []
+    unexplained = _find("unexplained difference (must be 0)")
+    if unexplained is None:
+        findings.append({
+            "level": "problem",
+            "message": ("The tie-out proof has no 'Unexplained "
+                        "difference' line, or its amount is "
+                        "unreadable - the tie-out cannot be "
+                        "verified."),
+        })
+        return findings
+    if abs(unexplained) > 0.005:
+        findings.append({
+            "level": "problem",
+            "message": (
+                "Tie-out: the unexplained difference is %s, not "
+                "zero - the bank and GL totals do not tie out, "
+                "and the unmatched items do not explain %s of "
+                "the gap." % (_money(unexplained),
+                              _money(abs(unexplained)))),
+        })
+    bank_total = _find("total per bank file")
+    gl_total = _find("total per gl file")
+    diff = _find("difference (bank - gl)")
+    ub = _find("unmatched bank items total")
+    ug = _find("unmatched gl items total")
+    explained = _find("difference explained by unmatched items")
+    parts = [bank_total, gl_total, diff, ub, ug, explained]
+    if all(p is not None for p in parts):
+        for label, shown, expect in (
+                ("Difference (bank - GL)", diff,
+                 round(bank_total - gl_total, 2)),
+                ("Difference explained by unmatched items",
+                 explained, round(ub - ug, 2)),
+                ("Unexplained difference", unexplained,
+                 round(diff - explained, 2))):
+            if abs(shown - expect) > 0.005:
+                findings.append({
+                    "level": "problem",
+                    "message": (
+                        "Tie-out proof: %s shows %s, but its own "
+                        "numbers re-add to %s - the proof itself "
+                        "does not add up."
+                        % (label, _money(shown), _money(expect))),
+                })
+    return findings
+
+
+# ------------------------------------------------------------------
+# Bank statement lines (Bank Reconciliation)
+# ------------------------------------------------------------------
+
+def review_bank_statement(rows):
+    """Re-check the reviewed bank statement lines (dicts
+    with date / description / amount, and an optional
+    confidence of "sure" | "unsure")."""
+    findings = []
+    groups = {}
+    for idx, row in enumerate(rows or [], start=1):
+        date = str(row.get("date") or "").strip()
+        desc = str(row.get("description") or "").strip()
+        label = "Statement line %d" % idx
+        if date or desc:
+            label += " (%s)" % " ".join(
+                p for p in (date, desc) if p)
+        amount = _num(row.get("amount"))
+        if amount is None:
+            findings.append({
+                "level": "problem",
+                "message": (label + ": the amount is missing or "
+                            "unreadable - this line cannot be "
+                            "reconciled as-is."),
+            })
+            continue
+        if not date:
+            findings.append({
+                "level": "problem",
+                "message": (label + ": the date is missing - "
+                            "this line cannot be placed in a "
+                            "period."),
+            })
+        if amount == 0:
+            findings.append({
+                "level": "note",
+                "message": (label + ": the amount is $0.00 - "
+                            "worth confirming against the "
+                            "statement."),
+            })
+        if str(row.get("confidence") or "").strip().lower() \
+                == "unsure":
+            findings.append({
+                "level": "note",
+                "message": (label + ": the reader was unsure "
+                            "about this line - worth a second "
+                            "look against the statement."),
+            })
+        key = (date, round(amount, 2))
+        groups.setdefault(key, []).append(desc)
+    for (date, amount), descs in groups.items():
+        if len(descs) < 2:
+            continue
+        where = "%s, %s" % (date or "(no date)", _money(amount))
+        if len(set(descs)) == 1:
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "Statement lines on %s appear %d times with "
+                    "the same description (%s) - if the "
+                    "statement shows this line once, one copy "
+                    "is a double-read."
+                    % (where, len(descs), descs[0] or "(blank)")),
+            })
+        else:
+            findings.append({
+                "level": "note",
+                "message": (
+                    "Statement lines on %s share the same date "
+                    "and amount but have different descriptions "
+                    "- possibly two real payments, worth a "
+                    "look." % where),
+            })
     return findings
 
 

@@ -647,6 +647,87 @@ elif _page == "Month-End Close":
                            file_name="close_pack.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
+        # --- v55: Reviewer Agent - close pack review ---
+        st.divider()
+        st.subheader("Reviewer Agent")
+        st.caption(
+            "A second pair of eyes. The Reviewer independently "
+            "re-checks this close pack - every draft journal "
+            "(including the recurring-task journals above) "
+            "must balance, debit equals credit, with an "
+            "account on every line, and the tie-out proof is "
+            "re-added from its parts - and only flags "
+            "problems. It changes nothing; you decide.")
+        if st.button("Review this page", key="close_review_btn"):
+            try:
+                from src.reviewer import (
+                    review_journals as _rev_journals)
+                from src.reviewer import (
+                    review_tie_out as _rev_tieout)
+                _close_entries = []
+                for _cj in r["journals"].to_dict("records"):
+                    _cj_amt = _cj.get("amount")
+                    _close_entries.append({
+                        "ref": str(_cj.get("item") or "journal"),
+                        "lines": [
+                            {"account": _cj.get("debit_account"),
+                             "debit": _cj_amt, "credit": 0},
+                            {"account": _cj.get("credit_account"),
+                             "debit": 0, "credit": _cj_amt},
+                        ],
+                    })
+                _close_findings = (
+                    _rev_journals(_close_entries)
+                    + _rev_tieout(r["proof"].to_dict("records")))
+                if not _close_entries:
+                    _close_findings.append({
+                        "level": "note",
+                        "message": (
+                            "This close pack has no draft "
+                            "journals - the Reviewer checked "
+                            "the tie-out proof only."),
+                    })
+                _close_likely = 0
+                if "match_type" in r["smart"].columns:
+                    _close_likely = int(
+                        (r["smart"]["match_type"]
+                         == "Likely").sum())
+                if _close_likely:
+                    _close_findings.append({
+                        "level": "note",
+                        "message": (
+                            "%d bank-to-GL match(es) were rated "
+                            "Likely rather than Exact - the "
+                            "amounts line up, but give them a "
+                            "second look." % _close_likely),
+                    })
+                st.session_state["close_review_findings"] = (
+                    _close_findings)
+            except Exception as _rev_exc:
+                st.error("Review failed: " + str(_rev_exc))
+        if "close_review_findings" in st.session_state:
+            _rev_findings = st.session_state[
+                "close_review_findings"]
+            _rev_problems = [
+                _f for _f in _rev_findings
+                if _f.get("level") == "problem"]
+            _rev_notes = [
+                _f for _f in _rev_findings
+                if _f.get("level") != "problem"]
+            if _rev_problems:
+                st.error(
+                    "Reviewer found " + str(len(_rev_problems))
+                    + " problem(s):")
+                for _f in _rev_problems:
+                    st.warning(_f["message"])
+            else:
+                st.success(
+                    "Reviewer: everything verified - draft "
+                    "journals balance and the tie-out re-adds "
+                    "to zero.")
+            for _f in _rev_notes:
+                st.info(_f["message"])
+
 
 
     # --- Learn recurring tasks (v1.3: approve flow) ---
@@ -994,6 +1075,52 @@ elif _page == "Bank Reconciliation":
                         key="stmt_download",
                     )
 
+                # --- v55: Reviewer Agent - bank statement review ---
+                _stmt_st.divider()
+                _stmt_st.subheader("Reviewer Agent")
+                _stmt_st.caption(
+                    "A second pair of eyes. The Reviewer "
+                    "independently re-checks the statement lines "
+                    "in the table above - amounts and dates that "
+                    "cannot be read, the same line appearing "
+                    "twice (a likely double-read), lines the "
+                    "reader was unsure about - and only flags "
+                    "problems. It changes nothing; you decide.")
+                if _stmt_st.button(
+                        "Review this page", key="stmt_review_btn"):
+                    try:
+                        from src.reviewer import (
+                            review_bank_statement as _rev_stmt)
+                        _stmt_st.session_state[
+                            "stmt_review_findings"] = _rev_stmt(
+                                _stmt_edited.to_dict("records"))
+                    except Exception as _rev_exc:
+                        _stmt_st.error(
+                            "Review failed: " + str(_rev_exc))
+                if "stmt_review_findings" in _stmt_st.session_state:
+                    _rev_findings = _stmt_st.session_state[
+                        "stmt_review_findings"]
+                    _rev_problems = [
+                        _f for _f in _rev_findings
+                        if _f.get("level") == "problem"]
+                    _rev_notes = [
+                        _f for _f in _rev_findings
+                        if _f.get("level") != "problem"]
+                    if _rev_problems:
+                        _stmt_st.error(
+                            "Reviewer found "
+                            + str(len(_rev_problems))
+                            + " problem(s):")
+                        for _f in _rev_problems:
+                            _stmt_st.warning(_f["message"])
+                    else:
+                        _stmt_st.success(
+                            "Reviewer: everything verified - "
+                            "every statement line re-checked, no "
+                            "problems found.")
+                    for _f in _rev_notes:
+                        _stmt_st.info(_f["message"])
+
 elif _page == "Receipt Reader":
     _rcpt_stmt = st.session_state.get("stmt_result") or {}
     _rcpt_stmt_frame = _rcpt_stmt.get("frame")
@@ -1264,6 +1391,64 @@ elif _page == "Receipt Reader":
                 file_name="receipt_pairings.csv",
                 key="pair_download",
             )
+
+        # --- v55: Reviewer Agent - receipt pairing review ---
+        _pair_st.divider()
+        _pair_st.subheader("Reviewer Agent")
+        _pair_st.caption(
+            "A second pair of eyes. The Reviewer independently "
+            "re-checks every pairing you confirmed above - "
+            "each receipt total against the bank line it was "
+            "paired with - and only flags problems. It "
+            "changes nothing; you decide.")
+        _rcpt_pairs_now = (
+            _pair_st.session_state.get("rcpt_pairings") or [])
+        if not _rcpt_pairs_now:
+            _pair_st.caption(
+                "Confirm at least one pairing above first - "
+                "the Reviewer checks confirmed pairings.")
+        elif _pair_st.button(
+                "Review this page", key="rcpt_review_btn"):
+            try:
+                from src.reviewer import (
+                    review_pairings as _rev_pairings)
+                _rev_pairs_in = [{
+                    "ref": (str(_p.get("vendor") or "Receipt")
+                            + " " + str(
+                                _p.get("receipt_date") or "")),
+                    "doc_amount": _p.get("receipt_total"),
+                    "bank_amount": (
+                        abs(float(_p["bank_amount"]))
+                        if _p.get("bank_amount") is not None
+                        else None),
+                } for _p in _rcpt_pairs_now]
+                _pair_st.session_state[
+                    "rcpt_review_findings"] = _rev_pairings(
+                        _rev_pairs_in)
+            except Exception as _rev_exc:
+                _pair_st.error("Review failed: " + str(_rev_exc))
+        if "rcpt_review_findings" in _pair_st.session_state:
+            _rev_findings = _pair_st.session_state[
+                "rcpt_review_findings"]
+            _rev_problems = [
+                _f for _f in _rev_findings
+                if _f.get("level") == "problem"]
+            _rev_notes = [
+                _f for _f in _rev_findings
+                if _f.get("level") != "problem"]
+            if _rev_problems:
+                _pair_st.error(
+                    "Reviewer found " + str(len(_rev_problems))
+                    + " problem(s):")
+                for _f in _rev_problems:
+                    _pair_st.warning(_f["message"])
+            else:
+                _pair_st.success(
+                    "Reviewer: everything verified - every "
+                    "confirmed pairing re-checked, no problems "
+                    "found.")
+            for _f in _rev_notes:
+                _pair_st.info(_f["message"])
 
 elif _page == "Invoice Reader":
     _inv_stmt = st.session_state.get("stmt_result") or {}
@@ -1550,6 +1735,64 @@ elif _page == "Invoice Reader":
                 file_name="invoice_pairings.csv",
                 key="inv_pair_download",
             )
+
+        # --- v55: Reviewer Agent - invoice pairing review ---
+        _invpair_st.divider()
+        _invpair_st.subheader("Reviewer Agent")
+        _invpair_st.caption(
+            "A second pair of eyes. The Reviewer independently "
+            "re-checks every pairing you confirmed above - "
+            "each invoice total against the bank line that "
+            "paid it - and only flags problems. It changes "
+            "nothing; you decide.")
+        _inv_pairs_now = (
+            _invpair_st.session_state.get("inv_pairings") or [])
+        if not _inv_pairs_now:
+            _invpair_st.caption(
+                "Confirm at least one pairing above first - "
+                "the Reviewer checks confirmed pairings.")
+        elif _invpair_st.button(
+                "Review this page", key="inv_review_btn"):
+            try:
+                from src.reviewer import (
+                    review_pairings as _rev_pairings)
+                _rev_pairs_in = [{
+                    "ref": (str(_p.get("vendor") or "Invoice")
+                            + " " + str(
+                                _p.get("invoice_no") or "")),
+                    "doc_amount": _p.get("invoice_total"),
+                    "bank_amount": (
+                        abs(float(_p["bank_amount"]))
+                        if _p.get("bank_amount") is not None
+                        else None),
+                } for _p in _inv_pairs_now]
+                _invpair_st.session_state[
+                    "inv_review_findings"] = _rev_pairings(
+                        _rev_pairs_in)
+            except Exception as _rev_exc:
+                _invpair_st.error("Review failed: " + str(_rev_exc))
+        if "inv_review_findings" in _invpair_st.session_state:
+            _rev_findings = _invpair_st.session_state[
+                "inv_review_findings"]
+            _rev_problems = [
+                _f for _f in _rev_findings
+                if _f.get("level") == "problem"]
+            _rev_notes = [
+                _f for _f in _rev_findings
+                if _f.get("level") != "problem"]
+            if _rev_problems:
+                _invpair_st.error(
+                    "Reviewer found " + str(len(_rev_problems))
+                    + " problem(s):")
+                for _f in _rev_problems:
+                    _invpair_st.warning(_f["message"])
+            else:
+                _invpair_st.success(
+                    "Reviewer: everything verified - every "
+                    "confirmed pairing re-checked, no problems "
+                    "found.")
+            for _f in _rev_notes:
+                _invpair_st.info(_f["message"])
 
 elif _page in ("Accounts Payable", "Accounts Receivable"):
     if st.session_state.get("_apar_page_seen") != _page:
