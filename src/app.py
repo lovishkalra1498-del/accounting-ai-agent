@@ -128,6 +128,52 @@ def _cached_extract(tag, data, fn):
     return _result
 
 
+def _pair_candidates(tag, row, bank, fn):
+    """Pairing candidates for one receipt/invoice
+    row, computed once per unique (row, bank frame)
+    content this session (v61 speed patch 2).
+
+    find_matches (receipt_match / invoice_match) is
+    a pure, deterministic function of the row and
+    the bank frame, but the pairing sections used to
+    call it for EVERY receipt/invoice on EVERY
+    rerun - so one radio click re-scored every row
+    against every bank line (~115 ms per row
+    against a 300-line statement, measured). The
+    result is kept in session state keyed by the
+    MD5 of the row's content plus the MD5 of the
+    bank frame's content hash: identical inputs
+    come back from the store, and any change to
+    the row or the bank frame re-computes. Session
+    state only - nothing is shared between users
+    or sessions. If the content hash cannot be
+    built, fn is called directly, exactly as
+    before."""
+    import hashlib as _hl
+
+    try:
+        _bank_sig = _hl.md5(
+            pd.util.hash_pandas_object(bank, index=True)
+            .values.tobytes()).hexdigest()
+        _row_sig = _hl.md5(
+            row.to_json(default_handler=str)
+            .encode("utf-8")).hexdigest()
+    except Exception:
+        return fn(row, bank)
+    _store = st.session_state.get("_speed_pair_cache")
+    if _store is None:
+        _store = {}
+        st.session_state["_speed_pair_cache"] = _store
+    _key = tag + ":" + _bank_sig + ":" + _row_sig
+    if _key in _store:
+        return _store[_key]
+    _result = fn(row, bank)
+    if len(_store) >= 400:
+        _store.clear()
+    _store[_key] = _result
+    return _result
+
+
 def _top_frame(uploaded, kind):
     """Photo/PDF upload -> (frame, error), extracted once and cached.
     CSV upload or no upload -> (None, None): the raw file is used
@@ -2230,7 +2276,8 @@ elif _page == "Receipt Reader":
                     expanded=(_pair_i == _pair_first_open),
                 )
                 with _pair_exp:
-                    _pair_cands = _pair_find(_pair_row, _pair_bank)
+                    _pair_cands = _pair_candidates(
+                        "rcpt", _pair_row, _pair_bank, _pair_find)
                     if len(_pair_cands) == 0:
                         _pair_st.info(
                             "No likely bank lines found for this "
@@ -2566,8 +2613,9 @@ elif _page == "Invoice Reader":
                     expanded=(_invpair_i == _invpair_first_open),
                 )
                 with _invpair_exp:
-                    _invpair_cands = _invpair_find(
-                        _invpair_row, _invpair_bank)
+                    _invpair_cands = _pair_candidates(
+                        "inv", _invpair_row, _invpair_bank,
+                        _invpair_find)
                     if len(_invpair_cands) == 0:
                         _invpair_st.info(
                             "No likely bank lines found for this "
