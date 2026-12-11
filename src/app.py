@@ -208,6 +208,7 @@ _NAV_PAGES = [
     ("↪ Accounts Receivable", "Accounts Receivable"),
     ("$ Payroll", "Payroll"),
     ("↗ Reports", "Reports"),
+    ("▲ Cash-Flow Lookahead", "Cash-Flow Lookahead"),
     ("⚙ Settings", "Settings"),
 ]
 _NAV_KEYS = {
@@ -221,6 +222,7 @@ _NAV_KEYS = {
     "Accounts Receivable": "nav_btn_ar",
     "Payroll": "nav_btn_payroll",
     "Reports": "nav_btn_reports",
+    "Cash-Flow Lookahead": "nav_btn_cashflow",
     "Settings": "nav_btn_settings",
 }
 
@@ -3911,6 +3913,394 @@ elif _page == "Reports":
                 data=_rep_f.read(),
                 file_name="payroll_ledger.csv",
                 key="reports_ledger")
+
+elif _page == "Cash-Flow Lookahead":
+    # --- v60: Cash-Flow Lookahead (30/60/90 days) ---
+    # A planning projection built ONLY from data the
+    # app already holds - the AP/AR session's open
+    # items, the recurring list, the saved payroll
+    # ledger - plus rows the user adds by hand on this
+    # page. Every source is optional and labelled; a
+    # source that is not there shows a "nothing yet"
+    # caption instead of a number, the Dashboard rule.
+    # The engine is src/cashflow.py (pure python, all
+    # money in integer cents, events kept on their
+    # given dates - no business-day shifting). Nothing
+    # here posts, pays or changes anything.
+    import datetime as _cf_dtm
+    import os as _cf_os
+
+    import pandas as _cf_pd
+
+    from src import cashflow as _cf
+
+    st.write(
+        "See where your cash is heading: your balance "
+        "projected day by day, built only from what the "
+        "app already holds plus anything you add by "
+        "hand below. AI drafts - you review and decide; "
+        "this page changes nothing.")
+    _cf_start = st.date_input(
+        "Start from", value=_cf_dtm.date.today(), key="cf_start")
+    _cf_horizon = st.radio(
+        "Look ahead", [30, 60, 90], index=0, horizontal=True,
+        format_func=lambda _d: str(_d) + " days", key="cf_horizon")
+    _cf_cushion = st.number_input(
+        "Warn me if the balance falls below ($)",
+        value=0.0, step=100.0, key="cf_cushion")
+
+    st.subheader("Starting balance")
+    _cf_stmt = (st.session_state.get("stmt_result")
+                or {}).get("frame")
+    _cf_stmt_balance = None
+    if _cf_stmt is not None and "balance" in list(
+            getattr(_cf_stmt, "columns", [])):
+        try:
+            _cf_bal_rows = _cf_stmt.dropna(subset=["balance"])
+            if len(_cf_bal_rows):
+                _cf_stmt_balance = float(
+                    _cf_bal_rows.iloc[-1]["balance"])
+        except Exception:
+            _cf_stmt_balance = None
+    if _cf_stmt_balance is not None:
+        st.caption(
+            "Taken from your imported bank statement's "
+            "latest balance - change it below if today "
+            "is different.")
+        _cf_open_default = _cf_stmt_balance
+    elif _cf_stmt is not None and len(_cf_stmt):
+        st.caption(
+            "A bank statement is imported in this "
+            "session, but the statement reader keeps "
+            "only dates and amounts - no balance - so "
+            "enter the current balance yourself.")
+        _cf_open_default = 0.0
+    else:
+        st.caption(
+            "No bank statement imported in this session "
+            "- enter the current balance yourself. "
+            "Nothing is guessed.")
+        _cf_open_default = 0.0
+    _cf_opening = st.number_input(
+        "Starting balance ($)", value=float(_cf_open_default),
+        step=100.0, key="cf_opening")
+
+    st.subheader("From your books so far")
+
+    # AP/AR open items. The session result does not
+    # record which side ran, so the page asks - it
+    # never guesses whether the money is in or out.
+    _cf_apar = st.session_state.get("apar_result") or {}
+    _cf_open_frame = _cf_apar.get("open")
+    _cf_use_apar = False
+    _cf_apar_kind = "out"
+    _cf_terms = 30
+    if _cf_open_frame is not None and len(_cf_open_frame):
+        _cf_open_total = 0.0
+        if "remaining" in _cf_open_frame.columns:
+            try:
+                _cf_open_total = float(
+                    _cf_open_frame["remaining"].sum())
+            except Exception:
+                _cf_open_total = 0.0
+        _cf_use_apar = st.checkbox(
+            "Include the AP/AR open items ("
+            + str(len(_cf_open_frame)) + " items, "
+            + _cf.fmt_money(
+                _cf.parse_amount_cents(_cf_open_total) or 0)
+            + " still open)",
+            value=True, key="cf_use_apar")
+        if _cf_use_apar:
+            _cf_kind_label = st.radio(
+                "Those open items are",
+                ["Money I owe (Accounts Payable)",
+                 "Money owed to me (Accounts Receivable)"],
+                key="cf_apar_kind")
+            _cf_apar_kind = (
+                "in" if "owed to me" in _cf_kind_label
+                else "out")
+            _cf_terms = st.selectbox(
+                "Expected to settle (days after the "
+                "item's date)",
+                [0, 15, 30, 45, 60], index=2, key="cf_terms",
+                format_func=lambda _d: (
+                    "Due on receipt" if _d == 0
+                    else "Net " + str(_d)))
+            st.caption(
+                "The AP/AR files carry the item's date, "
+                "not a due date, so the expected date is "
+                "that date plus the terms you pick. An "
+                "item already past its expected date "
+                "counts as expected now.")
+    else:
+        st.caption(
+            "AP/AR open items: nothing yet - run the "
+            "Accounts Payable or Accounts Receivable "
+            "page and its open items can feed this "
+            "projection.")
+
+    # Recurring list (data/recurring.csv). Off by
+    # default: many recurring journals are non-cash.
+    _cf_rec_rows = None
+    if _cf_os.path.exists("data/recurring.csv"):
+        try:
+            _cf_rec_rows = _cf_pd.read_csv(
+                "data/recurring.csv").to_dict("records")
+        except Exception:
+            _cf_rec_rows = None
+    _cf_use_rec = False
+    if _cf_rec_rows:
+        _cf_use_rec = st.checkbox(
+            "Include recurring monthly amounts as "
+            "outflows (from the recurring list)",
+            value=False, key="cf_use_rec")
+        st.caption(
+            "Off by default on purpose: many recurring "
+            "journals are non-cash (accruals, "
+            "depreciation). Tick this only if these "
+            "amounts are real monthly cash payments, "
+            "like rent. Each amount is placed on the "
+            "1st of each month.")
+    else:
+        st.caption(
+            "Recurring list: no data/recurring.csv "
+            "found, so nothing to include.")
+
+    # Payroll pattern from the saved ledger.
+    _cf_led_frame = st.session_state.get("pay_ledger")
+    if _cf_led_frame is None and _cf_os.path.exists(
+            "data/payroll_ledger.csv"):
+        try:
+            _cf_led_frame = _cf_pd.read_csv(
+                "data/payroll_ledger.csv")
+        except Exception:
+            _cf_led_frame = None
+    _cf_use_pay = False
+    _cf_freq_days = 14
+    if _cf_led_frame is not None and len(_cf_led_frame):
+        _cf_use_pay = st.checkbox(
+            "Include payroll, estimated from the saved "
+            "payroll ledger",
+            value=True, key="cf_use_pay")
+        if _cf_use_pay:
+            _cf_freq_label = st.selectbox(
+                "Pay frequency",
+                ["Weekly", "Every 2 weeks",
+                 "Twice a month", "Monthly"],
+                index=1, key="cf_freq")
+            _cf_freq_days = {
+                "Weekly": 7, "Every 2 weeks": 14,
+                "Twice a month": 15, "Monthly": 30,
+            }[_cf_freq_label]
+            st.caption(
+                "The amount is the average total net "
+                "pay per run in the ledger, repeated at "
+                "the frequency you pick. Twice a month "
+                "is approximated as every 15 days.")
+    else:
+        st.caption(
+            "Payroll: no saved paychecks yet - save a "
+            "paycheck on the Payroll page and its "
+            "pattern can feed this projection.")
+
+    st.subheader("Add your own expected money in or out")
+    st.caption(
+        "Anything the app does not know yet: a tax "
+        "payment coming, a big receipt you expect. "
+        "Amount is a size - the In/Out column sets the "
+        "direction.")
+    if "cf_manual" not in st.session_state:
+        st.session_state["cf_manual"] = _cf_pd.DataFrame(
+            columns=["kind", "description", "amount", "date"])
+    _cf_manual_edited = st.data_editor(
+        st.session_state["cf_manual"],
+        num_rows="dynamic",
+        key="cf_manual_editor",
+        column_config={
+            "kind": st.column_config.SelectboxColumn(
+                "In or out", options=["In", "Out"]),
+            "description": st.column_config.TextColumn(
+                "Description"),
+            "amount": st.column_config.NumberColumn(
+                "Amount ($)", min_value=0.0, format="%.2f"),
+            "date": st.column_config.DateColumn(
+                "Expected date"),
+        })
+
+    if st.button("Run lookahead", key="cf_run"):
+        try:
+            _cf_events = []
+            _cf_skipped = 0
+            _cf_pay_stats = None
+            if _cf_use_apar:
+                _cf_evs, _cf_sk = _cf.events_from_open_items(
+                    _cf_open_frame.to_dict("records"),
+                    _cf_apar_kind, _cf_terms, _cf_start)
+                _cf_events += _cf_evs
+                _cf_skipped += _cf_sk
+            if _cf_use_rec:
+                _cf_evs, _cf_sk = _cf.events_from_recurring(
+                    _cf_rec_rows, _cf_start, int(_cf_horizon))
+                _cf_events += _cf_evs
+                _cf_skipped += _cf_sk
+            if _cf_use_pay:
+                (_cf_evs, _cf_sk,
+                 _cf_pay_stats) = _cf.events_from_payroll(
+                    _cf_led_frame.to_dict("records"),
+                    _cf_start, int(_cf_horizon), _cf_freq_days)
+                _cf_events += _cf_evs
+                _cf_skipped += _cf_sk
+            _cf_manual_records = []
+            for _cf_mr in _cf_manual_edited.to_dict("records"):
+                _cf_clean = {}
+                for _cf_k, _cf_v in _cf_mr.items():
+                    if _cf_v is None or (
+                            isinstance(_cf_v, float)
+                            and _cf_v != _cf_v):
+                        _cf_clean[_cf_k] = None
+                    else:
+                        _cf_clean[_cf_k] = _cf_v
+                _cf_manual_records.append(_cf_clean)
+            _cf_evs, _cf_sk = _cf.events_from_manual(
+                _cf_manual_records)
+            _cf_events += _cf_evs
+            _cf_skipped += _cf_sk
+            _cf_opening_cents = (
+                _cf.parse_amount_cents(_cf_opening) or 0)
+            _cf_cushion_cents = (
+                _cf.parse_amount_cents(_cf_cushion) or 0)
+            _cf_proj = _cf.project(
+                _cf_opening_cents, _cf_events, _cf_start,
+                int(_cf_horizon), _cf_cushion_cents)
+            st.session_state["cf_result"] = {
+                "projection": _cf_proj,
+                "events": _cf_events,
+                "skipped": _cf_skipped,
+                "opening_cents": _cf_opening_cents,
+                "payroll_stats": _cf_pay_stats,
+                "payroll_interval": _cf_freq_days,
+            }
+        except Exception as _cf_exc:
+            st.error("Lookahead failed: " + str(_cf_exc))
+
+    if "cf_result" in st.session_state:
+        _cf_r = st.session_state["cf_result"]
+        _cf_p = _cf_r["projection"]
+        _cf_c1, _cf_c2, _cf_c3, _cf_c4 = st.columns(4)
+        _cf_c1.metric(
+            "Projected closing ("
+            + _cf_p["end"].isoformat() + ")",
+            _cf.fmt_money(_cf_p["closing_cents"]))
+        _cf_c2.metric(
+            "Money in", _cf.fmt_money(_cf_p["total_in_cents"]))
+        _cf_c3.metric(
+            "Money out",
+            _cf.fmt_money(_cf_p["total_out_cents"]))
+        _cf_c4.metric(
+            "Lowest point",
+            _cf.fmt_money(_cf_p["lowest"]["amount_cents"]),
+            help="On " + _cf_p["lowest"]["date"].isoformat())
+        st.caption(
+            "Lowest point: "
+            + _cf.fmt_money(_cf_p["lowest"]["amount_cents"])
+            + " on " + _cf_p["lowest"]["date"].isoformat()
+            + " - built from "
+            + str(_cf_p["events_used"])
+            + " dated events inside the window.")
+        for _cf_flag in _cf_p["flags"]:
+            if _cf_flag["kind"] == "negative":
+                st.error(_cf_flag["message"])
+            else:
+                st.warning(_cf_flag["message"])
+        if _cf_r["skipped"]:
+            st.warning(
+                str(_cf_r["skipped"])
+                + " row(s) were skipped because their "
+                "amount or date could not be read - they "
+                "are not in this projection.")
+        if _cf_r.get("payroll_stats"):
+            _cf_ps = _cf_r["payroll_stats"]
+            st.caption(
+                "Payroll estimate: average net pay of "
+                + _cf.fmt_money(_cf_ps["average_cents"])
+                + " per run, from "
+                + str(_cf_ps["runs"])
+                + " saved run(s) in the ledger, repeated "
+                "every " + str(_cf_r["payroll_interval"])
+                + " days.")
+        _cf_bucket_rows = [{
+            "Week": _cf_b["label"],
+            "Start": _cf_b["start"].isoformat(),
+            "End": _cf_b["end"].isoformat(),
+            "Opening": _cf.fmt_money(_cf_b["opening_cents"]),
+            "Money in": _cf.fmt_money(_cf_b["inflows_cents"]),
+            "Money out": _cf.fmt_money(
+                _cf_b["outflows_cents"]),
+            "Closing": _cf.fmt_money(_cf_b["closing_cents"]),
+        } for _cf_b in _cf_p["buckets"]]
+        st.subheader("Week by week")
+        st.dataframe(_cf_pd.DataFrame(_cf_bucket_rows))
+        _cf_chart = _cf_pd.DataFrame(
+            {"Balance ($)": [
+                _cf_d["balance_cents"] / 100.0
+                for _cf_d in _cf_p["daily"]]},
+            index=_cf_pd.to_datetime(
+                [_cf_d["date"] for _cf_d in _cf_p["daily"]]))
+        st.line_chart(_cf_chart)
+        st.download_button(
+            "Download the projection (CSV)",
+            data=_cf.buckets_csv(_cf_p),
+            file_name="cashflow_lookahead.csv",
+            mime="text/csv",
+            key="cf_download")
+
+        # --- v60: Reviewer Agent - lookahead re-check ---
+        st.divider()
+        st.subheader("Reviewer Agent")
+        st.caption(
+            "A second pair of eyes. The Reviewer "
+            "recomputes this projection from the raw "
+            "events - opening plus every dated event "
+            "must re-add to the closing balance, and "
+            "the weekly buckets must chain - and only "
+            "flags problems. It changes nothing; you "
+            "decide.")
+        if st.button("Review this page", key="cf_review_btn"):
+            try:
+                st.session_state["cf_review_findings"] = (
+                    _cf.review_projection(
+                        _cf_r["opening_cents"],
+                        _cf_r["events"], _cf_p,
+                        _cf_r["skipped"]))
+            except Exception as _cf_rev_exc:
+                st.error("Review failed: " + str(_cf_rev_exc))
+        if "cf_review_findings" in st.session_state:
+            _cf_findings = st.session_state[
+                "cf_review_findings"]
+            _cf_problems = [
+                _cf_f for _cf_f in _cf_findings
+                if _cf_f.get("level") == "problem"]
+            _cf_notes = [
+                _cf_f for _cf_f in _cf_findings
+                if _cf_f.get("level") != "problem"]
+            if _cf_problems:
+                st.error(
+                    "Reviewer found "
+                    + str(len(_cf_problems)) + " problem(s):")
+                for _cf_f in _cf_problems:
+                    st.warning(_cf_f["message"])
+            else:
+                st.success(
+                    "Reviewer: everything verified - this "
+                    "projection re-adds to the cent, no "
+                    "problems found.")
+            for _cf_f in _cf_notes:
+                st.info(_cf_f["message"])
+
+    st.caption(
+        "Projection from the data currently in the app "
+        "plus what you added - a planning aid, not a "
+        "guarantee.")
 
 elif _page == "Settings":
     st.subheader("How the agent works")
