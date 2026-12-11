@@ -135,7 +135,7 @@ def advise(unmatched, why=None):
 
     client = Anthropic(api_key=key)
     msg = client.messages.create(
-        model="claude-opus-5-5",
+        model="claude-sonnet-5-5",
         max_tokens=1200,
         system=ADVISOR_RULES,
         messages=[{"role": "user",

@@ -156,7 +156,7 @@ def extract_bank_photo(source):
 
     client = anthropic.Anthropic(api_key=key)
     resp = client.messages.create(
-        model="claude-opus-5-5",
+        model="claude-sonnet-5-5",
         max_tokens=2000,
         messages=[{
             "role": "user",

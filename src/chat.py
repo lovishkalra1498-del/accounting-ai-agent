@@ -68,8 +68,8 @@ def ask_chat(question, context=""):
 
     client = Anthropic(api_key=key)
     msg = client.messages.create(
-        model="claude-opus-5-5",
-        max_tokens=800,
+        model="claude-sonnet-5-5",
+        max_tokens=4096,
         system=RULES,
         messages=[{"role": "user", "content": context + "\n" + question}],
     )
@@ -237,8 +237,8 @@ def ask_chat_with_attachment(question, attachment, context=""):
     _content.append(
         {"type": "text", "text": context + "\n" + question})
     msg = client.messages.create(
-        model="claude-opus-5-5",
-        max_tokens=1000,
+        model="claude-sonnet-5-5",
+        max_tokens=4096,
         system=RULES_ATTACH,
         messages=[{"role": "user", "content": _content}],
     )

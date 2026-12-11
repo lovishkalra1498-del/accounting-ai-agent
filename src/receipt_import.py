@@ -195,7 +195,7 @@ def _ask_claude(data, media_type):
                  "source": {"type": "base64", "media_type": media_type,
                             "data": base64.b64encode(data).decode("ascii")}}
     resp = client.messages.create(
-        model="claude-opus-5-5",
+        model="claude-sonnet-5-5",
         max_tokens=1000,
         messages=[{
             "role": "user",
