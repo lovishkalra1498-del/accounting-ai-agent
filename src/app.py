@@ -728,6 +728,172 @@ elif _page == "Month-End Close":
             for _f in _rev_notes:
                 st.info(_f["message"])
 
+        # --- v56: Anomaly Radar - close pack pattern scan ---
+        st.divider()
+        st.subheader("Anomaly Radar")
+        st.caption(
+            "A third look, hunting patterns no single line "
+            "shows: perfectly round amounts, weekend "
+            "postings, amounts sitting just under an "
+            "approval limit, one name suddenly charging far "
+            "more than usual, and a Benford's Law check on "
+            "the first digits of every amount in this "
+            "close. Every flag carries its evidence, its "
+            "attention level, and why it matters. It only "
+            "flags patterns - plenty will be innocent - "
+            "and it changes nothing; you decide what "
+            "they mean.")
+        if st.button("Run anomaly radar", key="close_radar_btn"):
+            try:
+                from src.anomalies import (
+                    scan_transactions as _radar_scan,
+                    run_summary as _radar_summary)
+                from datetime import datetime as _radar_now
+                _radar_records = []
+                for _sm in r["smart"].to_dict("records"):
+                    _radar_records.append({
+                        "date": _sm.get("date_bank"),
+                        "vendor": _sm.get("description_bank"),
+                        "amount": _sm.get("amount"),
+                    })
+                for _um in r["unmatched"].to_dict("records"):
+                    _um_desc = _um.get("description_bank")
+                    _um_text = str(_um_desc or "").strip()
+                    if not _um_text or _um_text.lower() == "nan":
+                        _um_desc = _um.get("description_gl")
+                    _radar_records.append({
+                        "date": _um.get("date"),
+                        "vendor": _um_desc,
+                        "amount": _um.get("amount"),
+                    })
+                st.session_state["close_radar_findings"] = (
+                    _radar_scan(_radar_records))
+                _radar_entry = _radar_summary(
+                    "Month-End Close",
+                    st.session_state["close_radar_findings"],
+                    _radar_now.now().strftime("%Y-%m-%d %H:%M"))
+                if "radar_run_log" in st.session_state:
+                    st.session_state["radar_run_log"].append(
+                        _radar_entry)
+                else:
+                    st.session_state["radar_run_log"] = [
+                        _radar_entry]
+            except Exception as _radar_exc:
+                st.error("Anomaly radar failed: " + str(_radar_exc))
+        if "close_radar_findings" in st.session_state:
+            try:
+                from src.anomalies import (
+                    finding_key as _radar_key,
+                    open_problems as _radar_open,
+                    findings_to_csv as _radar_csv)
+                _radar_findings = st.session_state[
+                    "close_radar_findings"]
+                if "close_radar_reviewed" not in st.session_state:
+                    st.session_state["close_radar_reviewed"] = {}
+                _radar_reviewed = st.session_state[
+                    "close_radar_reviewed"]
+                _radar_problems = [
+                    _f for _f in _radar_findings
+                    if _f.get("level") == "problem"]
+                _radar_notes = [
+                    _f for _f in _radar_findings
+                    if _f.get("level") != "problem"]
+                if _radar_problems:
+                    st.error(
+                        "Anomaly radar found "
+                        + str(len(_radar_problems))
+                        + " problem(s) - highest attention "
+                        "first:")
+                    for _f in _radar_problems:
+                        _k = _radar_key(_f)
+                        st.warning(
+                            "**" + str(_f.get("attention", ""))
+                            + " attention** - " + _f["message"])
+                        st.caption(
+                            "Evidence: "
+                            + str(_f.get("evidence", "")))
+                        st.caption(
+                            "Why this matters: "
+                            + str(_f.get("why", "")))
+                        _was_rev = _k in _radar_reviewed
+                        _chk = st.checkbox(
+                            "Reviewed - I have checked "
+                            "this flag",
+                            key="close_rev_" + _k,
+                            value=_was_rev)
+                        if _chk:
+                            _rsn = st.text_input(
+                                "Reason / what you found "
+                                "(optional)",
+                                key="close_rsn_" + _k,
+                                value=_radar_reviewed.get(
+                                    _k, {}).get("reason", ""))
+                            _radar_reviewed[_k] = {
+                                "reason": _rsn}
+                        elif _was_rev:
+                            del _radar_reviewed[_k]
+                    _open_n = _radar_open(
+                        _radar_findings, set(_radar_reviewed))
+                    if _open_n:
+                        st.error(
+                            "CLOSE GATE: " + str(_open_n)
+                            + " anomaly problem flag(s) are "
+                            "still UNREVIEWED. Firm "
+                            "standard: a close is not "
+                            "treated as final while anomaly "
+                            "flags are unreviewed - review "
+                            "each flag above (with a reason "
+                            "where you can) before signing "
+                            "off this close. Nothing is "
+                            "blocked - but the open flags "
+                            "stay on the record.")
+                    else:
+                        st.success(
+                            "Close gate: every anomaly "
+                            "problem flag has been reviewed "
+                            "- no open anomaly flags on "
+                            "this close.")
+                else:
+                    st.success(
+                        "Anomaly radar: no problem patterns "
+                        "found in this close.")
+                for _f in _radar_notes:
+                    st.info(_f["message"])
+                    st.caption(
+                        "Evidence: "
+                        + str(_f.get("evidence", ""))
+                        + "  Why this matters: "
+                        + str(_f.get("why", "")))
+                if _radar_findings:
+                    st.download_button(
+                        "Download findings CSV (audit "
+                        "artifact)",
+                        data=_radar_csv(
+                            _radar_findings,
+                            set(_radar_reviewed)),
+                        file_name="anomaly_findings.csv",
+                        mime="text/csv", key="close_radar_csv")
+                if "radar_run_log" in st.session_state:
+                    _rlog = st.session_state["radar_run_log"]
+                else:
+                    _rlog = []
+                if _rlog:
+                    _last = _rlog[-1]
+                    st.caption(
+                        "Radar run log: " + str(len(_rlog))
+                        + " run(s) this session. Latest: "
+                        + str(_last.get("timestamp", ""))
+                        + " on " + str(_last.get("page", ""))
+                        + " - "
+                        + str(_last.get("problems", 0))
+                        + " problem(s), "
+                        + str(_last.get("notes", 0))
+                        + " note(s).")
+            except Exception as _radar_exc:
+                st.error(
+                    "Anomaly radar display failed: "
+                    + str(_radar_exc))
+
 
 
     # --- Learn recurring tasks (v1.3: approve flow) ---
@@ -2003,6 +2169,166 @@ elif _page in ("Accounts Payable", "Accounts Receivable"):
                     "no problems found.")
             for _f in _rev_notes:
                 _apar_st.info(_f["message"])
+
+        # --- v56: Anomaly Radar - AP/AR pattern scan ---
+        _apar_st.divider()
+        _apar_st.subheader("Anomaly Radar")
+        _apar_st.caption(
+            "A third look, hunting patterns no single row "
+            "shows: perfectly round amounts, weekend dates, "
+            "bills sitting just under an approval limit, a "
+            "vendor suddenly charging far more than that "
+            "vendor usually does, and a Benford's Law check "
+            "on the first digits of every amount above. "
+            "Every flag carries its evidence, its "
+            "attention level, and why it matters. It only "
+            "flags patterns - plenty will be innocent - "
+            "and it changes nothing; you decide what "
+            "they mean.")
+        if _apar_st.button("Run anomaly radar",
+                           key="apar_radar_btn"):
+            try:
+                from src.anomalies import (
+                    scan_transactions as _radar_scan,
+                    run_summary as _radar_summary)
+                from datetime import datetime as _radar_now
+                _radar_records = []
+                for _ad in _apar_d.to_dict("records"):
+                    _radar_records.append({
+                        "date": _ad.get("date"),
+                        "vendor": _ad.get("party"),
+                        "amount": _ad.get("invoice_amount"),
+                    })
+                for _au in _apar_u.to_dict("records"):
+                    _radar_records.append({
+                        "date": _au.get("date"),
+                        "vendor": _au.get("party"),
+                        "amount": _au.get("amount"),
+                    })
+                _apar_st.session_state[
+                    "apar_radar_findings"] = _radar_scan(
+                        _radar_records)
+                _radar_entry = _radar_summary(
+                    "Accounts Payable / Receivable",
+                    _apar_st.session_state[
+                        "apar_radar_findings"],
+                    _radar_now.now().strftime("%Y-%m-%d %H:%M"))
+                if "radar_run_log" in _apar_st.session_state:
+                    _apar_st.session_state[
+                        "radar_run_log"].append(_radar_entry)
+                else:
+                    _apar_st.session_state["radar_run_log"] = [
+                        _radar_entry]
+            except Exception as _radar_exc:
+                _apar_st.error(
+                    "Anomaly radar failed: " + str(_radar_exc))
+        if "apar_radar_findings" in _apar_st.session_state:
+            try:
+                from src.anomalies import (
+                    finding_key as _radar_key,
+                    open_problems as _radar_open,
+                    findings_to_csv as _radar_csv)
+                _radar_findings = _apar_st.session_state[
+                    "apar_radar_findings"]
+                if ("apar_radar_reviewed"
+                        not in _apar_st.session_state):
+                    _apar_st.session_state[
+                        "apar_radar_reviewed"] = {}
+                _radar_reviewed = _apar_st.session_state[
+                    "apar_radar_reviewed"]
+                _radar_problems = [
+                    _f for _f in _radar_findings
+                    if _f.get("level") == "problem"]
+                _radar_notes = [
+                    _f for _f in _radar_findings
+                    if _f.get("level") != "problem"]
+                if _radar_problems:
+                    _apar_st.error(
+                        "Anomaly radar found "
+                        + str(len(_radar_problems))
+                        + " problem(s) - highest attention "
+                        "first:")
+                    for _f in _radar_problems:
+                        _k = _radar_key(_f)
+                        _apar_st.warning(
+                            "**" + str(_f.get("attention", ""))
+                            + " attention** - " + _f["message"])
+                        _apar_st.caption(
+                            "Evidence: "
+                            + str(_f.get("evidence", "")))
+                        _apar_st.caption(
+                            "Why this matters: "
+                            + str(_f.get("why", "")))
+                        _was_rev = _k in _radar_reviewed
+                        _chk = _apar_st.checkbox(
+                            "Reviewed - I have checked "
+                            "this flag",
+                            key="apar_rev_" + _k,
+                            value=_was_rev)
+                        if _chk:
+                            _rsn = _apar_st.text_input(
+                                "Reason / what you found "
+                                "(optional)",
+                                key="apar_rsn_" + _k,
+                                value=_radar_reviewed.get(
+                                    _k, {}).get("reason", ""))
+                            _radar_reviewed[_k] = {
+                                "reason": _rsn}
+                        elif _was_rev:
+                            del _radar_reviewed[_k]
+                    _open_n = _radar_open(
+                        _radar_findings, set(_radar_reviewed))
+                    if _open_n:
+                        _apar_st.warning(
+                            str(_open_n) + " anomaly problem "
+                            "flag(s) above are still "
+                            "unreviewed.")
+                    else:
+                        _apar_st.success(
+                            "Every anomaly problem flag "
+                            "above has been reviewed.")
+                else:
+                    _apar_st.success(
+                        "Anomaly radar: no problem "
+                        "patterns found in this "
+                        "reconciliation.")
+                for _f in _radar_notes:
+                    _apar_st.info(_f["message"])
+                    _apar_st.caption(
+                        "Evidence: "
+                        + str(_f.get("evidence", ""))
+                        + "  Why this matters: "
+                        + str(_f.get("why", "")))
+                if _radar_findings:
+                    _apar_st.download_button(
+                        "Download findings CSV (audit "
+                        "artifact)",
+                        data=_radar_csv(
+                            _radar_findings,
+                            set(_radar_reviewed)),
+                        file_name="anomaly_findings.csv",
+                        mime="text/csv", key="apar_radar_csv")
+                if "radar_run_log" in _apar_st.session_state:
+                    _rlog = _apar_st.session_state[
+                        "radar_run_log"]
+                else:
+                    _rlog = []
+                if _rlog:
+                    _last = _rlog[-1]
+                    _apar_st.caption(
+                        "Radar run log: " + str(len(_rlog))
+                        + " run(s) this session. Latest: "
+                        + str(_last.get("timestamp", ""))
+                        + " on " + str(_last.get("page", ""))
+                        + " - "
+                        + str(_last.get("problems", 0))
+                        + " problem(s), "
+                        + str(_last.get("notes", 0))
+                        + " note(s).")
+            except Exception as _radar_exc:
+                _apar_st.error(
+                    "Anomaly radar display failed: "
+                    + str(_radar_exc))
 
 elif _page == "Payroll":
     # --- Payroll calculator (v3.0: organised into tabs) ---
