@@ -433,6 +433,35 @@ def _nav_go_settings():
 if "_page" not in st.session_state:
     st.session_state["_page"] = "Dashboard"
 
+# --- v68: notice a page change under a live call ---
+# The call card is a one-way components.html iframe
+# whose conversation lives inside it (browser <->
+# Deepgram); Streamlit identifies the iframe by its
+# position in the element tree, so a page switch -
+# which swaps the whole page branch above the panel -
+# remounts it: a fresh call session connects, the
+# greeting replays, and the spoken conversation is
+# gone (v63 pinned the card's HTML, which keeps
+# same-position reruns identical but cannot hold an
+# iframe's identity across a changed tree). Nothing
+# server-side can keep that audio alive; what the
+# server CAN do is notice it happened. While a call
+# is believed live, remember which page it is on;
+# when the page differs, flag the interruption so
+# the panel can say so once (below) instead of
+# letting the restart pass as amnesia.
+if st.session_state.get("mira_call"):
+    if (st.session_state.get("mira_call_page")
+            is not None
+            and st.session_state["mira_call_page"]
+            != st.session_state["_page"]):
+        st.session_state["mira_call_interrupted"] = (
+            True)
+    st.session_state["mira_call_page"] = (
+        st.session_state["_page"])
+elif "mira_call_page" in st.session_state:
+    st.session_state.pop("mira_call_page", None)
+
 
 with st.sidebar:
     st.markdown(
@@ -5698,6 +5727,99 @@ def _v66_call_settings():
         return _settings
 
 
+# --- v68: the call gains the chat's memory ------------
+# _v68_call_settings wraps _v66_call_settings at the
+# one place the call card is built (the payload site
+# below). When the panel chat has history, the call's
+# think prompt gains an EARLIER CONVERSATION section:
+# the chat so far, newest turns kept under a cap. A
+# call that (re)starts - after a page change remounted
+# its window, or simply a fresh call after chatting -
+# opens with Mira already knowing that conversation
+# instead of meeting the user for the first time. The
+# spoken turns of a previous call are NOT in it: they
+# never reach the server (the card is a one-way
+# iframe), and this note does not pretend otherwise.
+# No chat history: the note is "" and the v66
+# settings pass through untouched, so the v62/v66
+# contracts for a conversation-free session hold
+# byte-for-byte.
+def _v68_chat_note():
+    """The panel chat so far as a note for the
+    call prompt (v68): 'User: ...' / 'Mira: ...'
+    lines, oldest first, newest turns kept under
+    a ~3,500-character cap; "" when the chat is
+    empty. Reads only this session's panel_msgs -
+    per-session by construction, like everything
+    else in session_state."""
+    try:
+        _msgs = st.session_state.get("panel_msgs") or []
+        _turns = []
+        for _m in _msgs:
+            try:
+                _role = _m.get("role")
+                _text = str(_m.get("text") or "").strip()
+            except Exception:
+                continue
+            if not _text:
+                continue
+            if _role == "user":
+                _turns.append("User: " + _text)
+            elif _role == "assistant":
+                _turns.append("Mira: " + _text)
+        if not _turns:
+            return ""
+        _kept = []
+        _size = 0
+        for _t in reversed(_turns):
+            if _kept and _size + len(_t) > 3500:
+                break
+            _kept.append(_t)
+            _size += len(_t)
+        _kept.reverse()
+        _note = (
+            "\n\n--- EARLIER CONVERSATION ---\n"
+            "Before this call, you and the user"
+            " already talked in the chat panel of"
+            " this app. That conversation is below,"
+            " oldest first. You remember it: do not"
+            " introduce yourself as if you were"
+            " meeting for the first time, and if the"
+            " user refers back to it, answer from"
+            " it.\n"
+            + "\n".join(_kept))
+        if len(_kept) < len(_turns):
+            _note += (
+                "\n[the oldest part of the chat was"
+                " left out - the panel itself shows"
+                " everything]")
+        return _note
+    except Exception:
+        return ""
+
+
+def _v68_call_settings():
+    """The settings the call card actually
+    sends (v68): _v66_call_settings(), plus the
+    earlier-conversation note above when the
+    panel chat has history. With no chat history
+    the settings pass through untouched; any
+    surprise falls back to them untouched too -
+    a call must never break over this memory."""
+    _settings = _v66_call_settings()
+    try:
+        _note = _v68_chat_note()
+        if not _note:
+            return _settings
+        import copy as _copy68
+        _out = _copy68.deepcopy(_settings)
+        _out["agent"]["think"]["prompt"] = (
+            _out["agent"]["think"]["prompt"] + _note)
+        return _out
+    except Exception:
+        return _settings
+
+
 def _mira_start_call():
     st.session_state["mira_call"] = True
     # A new call always builds a fresh card (below);
@@ -5714,6 +5836,24 @@ if "panel_open" not in st.session_state:
     st.session_state["panel_open"] = False
 if "panel_msgs" not in st.session_state:
     st.session_state["panel_msgs"] = []
+
+# --- v68: the same page tracking, where the panel
+# state lives - the flag set here (or at the _page
+# init above) is what the panel caption below
+# consumes. Kept in both places so the bookkeeping
+# exists before the panel renders on the very pass
+# that changed the page.
+if st.session_state.get("mira_call"):
+    if (st.session_state.get("mira_call_page")
+            is not None
+            and st.session_state["mira_call_page"]
+            != st.session_state.get("_page")):
+        st.session_state["mira_call_interrupted"] = (
+            True)
+    st.session_state["mira_call_page"] = (
+        st.session_state.get("_page"))
+elif "mira_call_page" in st.session_state:
+    st.session_state.pop("mira_call_page", None)
 
 # --- v66: room for the open panel -------------------
 # The assistant panel is position:fixed at the
@@ -5743,6 +5883,59 @@ if st.session_state["panel_open"]:
     st.markdown(_V66_PANEL_OPEN_CSS,
                 unsafe_allow_html=True)
 
+
+def _panel_history_text(_msgs):
+    """The panel conversation so far, as plain
+    text for the ask context (v68).
+
+    Until v68 the transcript in panel_msgs was
+    decorative: it rendered for the user, but both
+    ask sites called _panel_ask / _panel_ask_attach
+    with no context, and chat.py's ask functions
+    are stateless - each sends exactly one user
+    message - so Mira answered every message as if
+    it were the first and "forgot" follow-ups the
+    user could plainly see on screen. This builder
+    turns the stored turns into the context those
+    functions have always accepted: 'User: ...' /
+    'Mira: ...' lines, oldest first, newest turns
+    kept under a ~4,000-character cap; "" when
+    there is nothing before the current question,
+    which reproduces the pre-v68 ask exactly."""
+    _lines = []
+    try:
+        for _m in (_msgs or []):
+            try:
+                _role = _m.get("role")
+                _text = str(_m.get("text") or "").strip()
+            except Exception:
+                continue
+            if not _text:
+                continue
+            if _role == "user":
+                _lines.append("User: " + _text)
+            elif _role == "assistant":
+                _lines.append("Mira: " + _text)
+    except Exception:
+        return ""
+    if not _lines:
+        return ""
+    _kept = []
+    _size = 0
+    for _line in reversed(_lines):
+        if _kept and _size + len(_line) > 4000:
+            break
+        _kept.append(_line)
+        _size += len(_line)
+    _kept.reverse()
+    _head = ("Earlier in this conversation "
+             "(oldest first):\n")
+    if len(_kept) < len(_lines):
+        _head += ("[the oldest messages were left "
+                  "out]\n")
+    return _head + "\n".join(_kept)
+
+
 _MIRA_AVATAR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
     "mira_avatar.png")
@@ -5759,6 +5952,14 @@ else:
         _head_l, _head_r = st.columns([5, 1])
         with _head_r:
             if st.button("\u2715", key="panel_close_btn"):
+                # v68: closing the panel unmounts
+                # the call card, which ends a live
+                # call the same way a page change
+                # does - flag it so the reopened
+                # panel says so once.
+                if st.session_state.get("mira_call"):
+                    st.session_state[
+                        "mira_call_interrupted"] = True
                 st.session_state["panel_open"] = False
                 st.rerun()
         # v49: big centered profile header - large round
@@ -5810,6 +6011,22 @@ else:
             " - ready to help</div></div>",
             unsafe_allow_html=True)
         st.divider()
+        # v68: if a page change (or a panel close)
+        # reloaded the call window mid-call, say so
+        # once: the spoken call restarted - its audio
+        # lived in that window - but the chat below
+        # and the pages' results are exactly where
+        # the user left them. The flag is consumed
+        # here, so the caption shows a single time.
+        if st.session_state.pop(
+                "mira_call_interrupted", False):
+            st.caption(
+                "\U0001F4DE That page change restarted "
+                "the call window, so the spoken call "
+                "ended - but nothing is lost: our chat "
+                "is still below, and your results are "
+                "still on the pages. Tap Call Mira and "
+                "we pick up from there.")
         st.toggle("\U0001F50A Mira speaks her replies",
                   key="mira_voice_on", value=True)
         # v62: pick the call language before calling.
@@ -5900,7 +6117,7 @@ else:
                         "__AVATAR__", _avatar64).replace(
                         "__SETTINGS__",
                         _json.dumps(
-                            _v66_call_settings()))
+                            _v68_call_settings()))
                     st.session_state["mira_call_html"] = (
                         _call_html)
                 try:
@@ -6045,9 +6262,16 @@ else:
             with st.spinner("Thinking..."):
                 if _mira_att_now:
                     _reply = _panel_ask_attach(
-                        _question, _mira_att_now)
+                        _question, _mira_att_now,
+                        _panel_history_text(
+                            st.session_state[
+                                "panel_msgs"][:-1]))
                 else:
-                    _reply = _panel_ask(_question)
+                    _reply = _panel_ask(
+                        _question,
+                        _panel_history_text(
+                            st.session_state[
+                                "panel_msgs"][:-1]))
             st.session_state["panel_msgs"].append(
                 {"role": "assistant", "text": _reply})
             if st.session_state.get("mira_voice_on", True):
@@ -6077,9 +6301,16 @@ else:
                             _voice_reply = _panel_ask_attach(
                                 _heard,
                                 st.session_state[
-                                    "mira_attachment"])
+                                    "mira_attachment"],
+                                _panel_history_text(
+                                    st.session_state[
+                                        "panel_msgs"][:-1]))
                         else:
-                            _voice_reply = _panel_ask(_heard)
+                            _voice_reply = _panel_ask(
+                                _heard,
+                                _panel_history_text(
+                                    st.session_state[
+                                        "panel_msgs"][:-1]))
                     st.session_state["panel_msgs"].append(
                         {"role": "assistant",
                          "text": _voice_reply})
