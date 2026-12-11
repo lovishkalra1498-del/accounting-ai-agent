@@ -1,5 +1,6 @@
 """Reviewer Agent - rules core (v43, AP/AR added in v44,
-tie-out and bank statement checks added in v55).
+tie-out and bank statement checks added in v55,
+confirmed-bundle check added in v57).
 
 The second pair of eyes. The preparer agent does the work
 (matches, journals, payroll); this module independently
@@ -33,6 +34,12 @@ Checks in this module:
   same line appearing twice (same date, description and
   amount) is flagged as a likely double-read; lines the
   reader marked "unsure" and zero-amount lines are notes.
+- Confirmed bundles (Month-End Close, v57): for every
+  bundle the accountant confirmed in the Bundle Finder,
+  the parts still in transit must re-add to the deposit
+  they explain, the parts plus anything that cleared
+  separately must re-add to the original bundle total,
+  and no receipt may serve in two confirmed bundles.
 
 Every function returns a list of findings:
     {"level": "problem" | "note", "message": str}
@@ -456,6 +463,156 @@ def review_bank_statement(rows):
                     "and amount but have different descriptions "
                     "- possibly two real payments, worth a "
                     "look." % where),
+            })
+    return findings
+
+
+# ------------------------------------------------------------------
+# Confirmed bundles (v57)
+# ------------------------------------------------------------------
+
+def review_bundles(bundles):
+    """Re-check bundles the accountant confirmed in the
+    Bundle Finder (src/bundles.py). Each bundle is a
+    suggestion dict: {"kind", "bank", "gl_rows",
+    "cleared_rows", "total", "bank_amount", "in_transit"}.
+
+    The confirmation was the accountant's decision; this
+    check only re-verifies the arithmetic and the
+    bookkeeping hygiene:
+    - The parts still in transit re-add to the deposit
+      they explain, and the parts plus anything that
+      cleared separately re-add to the bundle total.
+    - No receipt (same date, description and amount)
+      serves in two confirmed bundles, or twice in one -
+      one receipt cannot settle two deposits.
+    """
+    findings = []
+    if not bundles:
+        return findings
+
+    def _text(row, names):
+        for name in names:
+            if name in row and row.get(name) not in (None, ""):
+                return str(row.get(name)).strip()
+        return ""
+
+    def _amount(row):
+        return _pick(row, ("amount", "invoice_amount", "total"))
+
+    def _sum(rows):
+        total = 0.0
+        bad = False
+        for row in rows:
+            amount = _amount(row)
+            if amount is None:
+                bad = True
+            else:
+                total += amount
+        return round(total, 2), bad
+
+    seen = {}
+    for pos, bundle in enumerate(bundles):
+        if not isinstance(bundle, dict):
+            continue
+        bank = bundle.get("bank") or {}
+        bank_amount = _num(bundle.get("bank_amount"))
+        if bank_amount is None:
+            bank_amount = _amount(bank)
+        total = _num(bundle.get("total"))
+        in_transit = _num(bundle.get("in_transit"))
+        if in_transit is None:
+            in_transit = bank_amount
+        label = "Confirmed bundle %d (bank deposit %s, %s)" % (
+            pos + 1,
+            _text(bank, ("date",)) or "(no date)",
+            _money(bank_amount) if bank_amount is not None
+            else "(no amount)")
+
+        parts = bundle.get("gl_rows") or []
+        cleared = bundle.get("cleared_rows") or []
+        parts_sum, parts_bad = _sum(parts)
+        cleared_sum, cleared_bad = _sum(cleared)
+        if parts_bad or cleared_bad:
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "%s - one of its parts has no readable "
+                    "amount, so the bundle cannot be "
+                    "re-verified. Un-confirm it and look at "
+                    "the lines again." % label),
+            })
+        else:
+            if (in_transit is not None
+                    and abs(parts_sum - in_transit) >= _CENT):
+                findings.append({
+                    "level": "problem",
+                    "message": (
+                        "%s - the parts still in transit "
+                        "add up to %s, but the deposit they "
+                        "explain is %s - a difference of %s. "
+                        "The bundle no longer proves "
+                        "itself; un-confirm it and look "
+                        "again." % (label, _money(parts_sum),
+                                    _money(in_transit),
+                                    _money(abs(
+                                        parts_sum - in_transit)))),
+                })
+            if (total is not None
+                    and abs(parts_sum + cleared_sum - total)
+                    >= _CENT):
+                findings.append({
+                    "level": "problem",
+                    "message": (
+                        "%s - its parts plus the part that "
+                        "cleared separately add up to %s, "
+                        "but the bundle total on record is "
+                        "%s - a difference of %s. "
+                        "Un-confirm it and look again."
+                        % (label,
+                           _money(parts_sum + cleared_sum),
+                           _money(total),
+                           _money(abs(parts_sum + cleared_sum
+                                      - total)))),
+                })
+
+        for row in parts:
+            key = (_text(row, ("date",)),
+                   _text(row, ("description", "desc", "name",
+                               "vendor", "party")),
+                   _amount(row))
+            seen.setdefault(key, []).append(pos)
+
+    for (bdate, bdesc, bamount), positions in seen.items():
+        if len(positions) < 2:
+            continue
+        where = "%s, %s" % (bdesc or "(no description)",
+                            _money(bamount)
+                            if bamount is not None else "?")
+        if len(set(positions)) == 1:
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "Receipt %s (%s) is listed %d times "
+                    "inside confirmed bundle %d - a receipt "
+                    "cannot be spent twice. Un-confirm the "
+                    "bundle and look again."
+                    % (where, bdate or "(no date)",
+                       len(positions), positions[0] + 1)),
+            })
+        else:
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "Receipt %s (%s) serves in %d "
+                    "confirmed bundles (bundles %s) - one "
+                    "receipt cannot settle two deposits. "
+                    "Un-confirm the wrong one."
+                    % (where, bdate or "(no date)",
+                       len(set(positions)),
+                       " and ".join(str(p + 1)
+                                    for p in sorted(
+                                        set(positions))))),
             })
     return findings
 

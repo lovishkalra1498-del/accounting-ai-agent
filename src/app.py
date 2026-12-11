@@ -679,6 +679,15 @@ elif _page == "Month-End Close":
                 _close_findings = (
                     _rev_journals(_close_entries)
                     + _rev_tieout(r["proof"].to_dict("records")))
+                # --- v57: Reviewer re-checks confirmed bundles ---
+                from src.reviewer import (
+                    review_bundles as _rev_bundles)
+                _close_confirmed = st.session_state.get(
+                    "close_bundle_confirmed") or []
+                if _close_confirmed:
+                    _close_findings = (
+                        _close_findings
+                        + _rev_bundles(_close_confirmed))
                 if not _close_entries:
                     _close_findings.append({
                         "level": "note",
@@ -893,6 +902,150 @@ elif _page == "Month-End Close":
                 st.error(
                     "Anomaly radar display failed: "
                     + str(_radar_exc))
+
+        # --- v57: Bundle Finder - likely deposit bundles ---
+        st.divider()
+        st.subheader("Possible bundles")
+        st.caption(
+            "One bank deposit is often several receipts "
+            "bundled together, and the matcher above only "
+            "pairs one line to one line of the same amount "
+            "- so a bundled deposit and its receipts all "
+            "sit unmatched. The Bundle Finder checks the "
+            "unmatched lines for receipts that add up "
+            "exactly to a deposit - including a bundle "
+            "part of which already cleared on its own "
+            "line - and flags each likely bundle with the "
+            "full breakdown, the evidence behind it, and "
+            "a confidence rating. It matches nothing "
+            "itself: confirming a bundle only marks it "
+            "here as an explained timing item, every "
+            "decision is written to the decision log "
+            "below, and the Reviewer re-checks confirmed "
+            "bundles when you press Review this page. "
+            "You decide.")
+        if st.button("Find bundles", key="close_bundle_btn"):
+            try:
+                from src.bundles import (
+                    find_bundles as _find_bundles)
+                _bundle_bank = []
+                _bundle_gl = []
+                for _ag in r["age"].to_dict("records"):
+                    _ag_row = {
+                        "date": _ag.get("date"),
+                        "description": _ag.get("description"),
+                        "amount": _ag.get("amount"),
+                    }
+                    if str(_ag.get("side")) == "BANK":
+                        _bundle_bank.append(_ag_row)
+                    elif str(_ag.get("side")) == "GL":
+                        _bundle_gl.append(_ag_row)
+                _bundle_pairs = []
+                for _sm in r["smart"].to_dict("records"):
+                    _bundle_pairs.append({
+                        "bank": {
+                            "date": _sm.get("date_bank"),
+                            "description": _sm.get(
+                                "description_bank"),
+                            "amount": _sm.get("amount"),
+                        },
+                        "gl": {
+                            "date": _sm.get("date_gl"),
+                            "description": _sm.get(
+                                "description_gl"),
+                            "amount": _sm.get("amount"),
+                        },
+                    })
+                st.session_state[
+                    "close_bundle_suggestions"] = _find_bundles(
+                        _bundle_bank, _bundle_gl, _bundle_pairs)
+                st.session_state["close_bundle_decisions"] = {}
+            except Exception as _bundle_exc:
+                st.error("Bundle finder failed: "
+                         + str(_bundle_exc))
+        if "close_bundle_suggestions" in st.session_state:
+            _bundle_suggestions = st.session_state[
+                "close_bundle_suggestions"]
+            _bundle_decisions = st.session_state.get(
+                "close_bundle_decisions", {})
+            if not _bundle_suggestions:
+                st.success(
+                    "Bundle finder: no likely bundles found "
+                    "among the unmatched lines.")
+            for _bi, _bs in enumerate(_bundle_suggestions):
+                _bdecided = _bundle_decisions.get(_bi)
+                if _bdecided is True:
+                    st.success(_bs["message"])
+                elif _bdecided is False:
+                    st.info(_bs["message"])
+                else:
+                    st.warning(_bs["message"])
+                st.caption(
+                    "Confidence: %s - %s"
+                    % (_bs.get("confidence"),
+                       _bs.get("confidence_reason")))
+                st.caption("Why this matters: "
+                           + str(_bs.get("why")))
+                st.caption(
+                    "Evidence: "
+                    + str((_bs.get("evidence") or {}).get(
+                        "arithmetic")))
+                if _bdecided is None:
+                    _bcol1, _bcol2 = st.columns(2)
+                    if _bcol1.button(
+                            "Confirm bundle",
+                            key="bundle_yes_%d" % _bi):
+                        from src.bundles import (
+                            decision_log_row as _bundle_log_row)
+                        _bundle_log = st.session_state.get(
+                            "close_bundle_log", [])
+                        _bundle_log.append(
+                            _bundle_log_row(_bs, True))
+                        st.session_state[
+                            "close_bundle_log"] = _bundle_log
+                        _bundle_confirmed = st.session_state.get(
+                            "close_bundle_confirmed", [])
+                        _bundle_confirmed.append(_bs)
+                        st.session_state[
+                            "close_bundle_confirmed"] = (
+                                _bundle_confirmed)
+                        _bundle_decisions[_bi] = True
+                        st.session_state[
+                            "close_bundle_decisions"] = (
+                                _bundle_decisions)
+                        st.rerun()
+                    if _bcol2.button(
+                            "Not a bundle",
+                            key="bundle_no_%d" % _bi):
+                        from src.bundles import (
+                            decision_log_row as _bundle_log_row)
+                        _bundle_log = st.session_state.get(
+                            "close_bundle_log", [])
+                        _bundle_log.append(
+                            _bundle_log_row(_bs, False))
+                        st.session_state[
+                            "close_bundle_log"] = _bundle_log
+                        _bundle_decisions[_bi] = False
+                        st.session_state[
+                            "close_bundle_decisions"] = (
+                                _bundle_decisions)
+                        st.rerun()
+            _bundle_log = st.session_state.get(
+                "close_bundle_log") or []
+            if _bundle_log:
+                st.caption(
+                    "Decision log: %d decision(s) this "
+                    "session. Every decision is recorded "
+                    "with its evidence and timestamp; the "
+                    "log is kept for this session only."
+                    % len(_bundle_log))
+                st.download_button(
+                    "Download the decision log (CSV)",
+                    data=pd.DataFrame(
+                        _bundle_log).to_csv(index=False),
+                    file_name="bundle_decisions.csv",
+                    mime="text/csv",
+                    key="bundle_log_download")
 
 
 
