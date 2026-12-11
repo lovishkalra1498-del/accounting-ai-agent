@@ -273,6 +273,56 @@ def _avatar_b64(_path):
     return _file_memo(_path, "avatar", _load)
 
 
+def _v65_toggle(_key, _show_label, _hide_label):
+    """Show/Hide toggle for one heavy results
+    section (v65 page-switch smoothness).
+
+    The Month-End Close, AP/AR and Credit Card
+    pages keep their results in session state, and
+    until v65 they re-rendered every results table
+    - and every per-flag radar widget - on EVERY
+    pass: opening the page, switching back to it,
+    any unrelated click. A page open paid the full
+    render even when the accountant only came to
+    run something new. The heavy sections now sit
+    behind this toggle: the page paints its summary
+    and controls first, and a section renders only
+    when the accountant asks to see it - revealing
+    exactly what used to render on open, unchanged.
+
+    The state is one session-state flag per
+    section: nothing is shared between users or
+    sessions, no result is stored or altered by
+    the toggle, and a click flips the flag and
+    reruns, so the button label and the section
+    never disagree."""
+    if st.session_state.get(_key):
+        if st.button(_hide_label, key=_key + "_btn"):
+            st.session_state[_key] = False
+            st.rerun()
+        return True
+    if st.button(_show_label, key=_key + "_btn"):
+        st.session_state[_key] = True
+        st.rerun()
+    return False
+
+
+def _file_bytes(_path):
+    """Raw bytes of a data file, memoised per file
+    version through _file_memo (v65).
+
+    The Reports page re-read the whole payroll
+    ledger from disk on every pass just to offer
+    its download. The read now happens once per
+    file version; a changed file is re-read on
+    the next pass, so the download the page
+    offers is always the current file."""
+    def _load_bytes(_p):
+        with open(_p, "rb") as _f:
+            return _f.read()
+    return _file_memo(_path, "bytes", _load_bytes)
+
+
 def _top_frame(uploaded, kind):
     """Photo/PDF upload -> (frame, error), extracted once and cached.
     CSV upload or no upload -> (None, None): the raw file is used
@@ -770,26 +820,30 @@ elif _page == "Month-End Close":
         st.success("Done - here are your results.")
         st.write("Matched lines:", len(r["matched"]))
         st.write("Unmatched lines:", len(r["unmatched"]))
-        st.subheader("Smart matches (Exact and Likely)")
-        st.dataframe(r["smart"])
-        st.subheader("Tie-Out proof")
-        st.dataframe(r["proof"])
-        st.subheader("Unmatched lines")
-        st.dataframe(r["unmatched"])
-        st.subheader("Aging of unmatched items")
-        st.dataframe(r["age"])
-        st.subheader("Why these items are unmatched")
-        st.dataframe(r["why"])
-        if "advisor" in r:
-            st.subheader("Advisor suggestions")
-            st.dataframe(r["advisor"])
-        st.subheader("Possible near misses - check these")
-        if len(r["near"]):
-            st.dataframe(r["near"])
-        else:
-            st.write("No near misses found - no two unmatched items look like the same item with a small mistake.")
-        st.subheader("Draft journals - please review before posting")
-        st.dataframe(r["journals"])
+        if _v65_toggle(
+                "v65_close_tables",
+                "Show the close pack tables",
+                "Hide the close pack tables"):
+            st.subheader("Smart matches (Exact and Likely)")
+            st.dataframe(r["smart"])
+            st.subheader("Tie-Out proof")
+            st.dataframe(r["proof"])
+            st.subheader("Unmatched lines")
+            st.dataframe(r["unmatched"])
+            st.subheader("Aging of unmatched items")
+            st.dataframe(r["age"])
+            st.subheader("Why these items are unmatched")
+            st.dataframe(r["why"])
+            if "advisor" in r:
+                st.subheader("Advisor suggestions")
+                st.dataframe(r["advisor"])
+            st.subheader("Possible near misses - check these")
+            if len(r["near"]):
+                st.dataframe(r["near"])
+            else:
+                st.write("No near misses found - no two unmatched items look like the same item with a small mistake.")
+            st.subheader("Draft journals - please review before posting")
+            st.dataframe(r["journals"])
         st.download_button("Download the Excel close pack", data=r["excel"],
                            file_name="close_pack.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -936,7 +990,10 @@ elif _page == "Month-End Close":
                         _radar_entry]
             except Exception as _radar_exc:
                 st.error("Anomaly radar failed: " + str(_radar_exc))
-        if "close_radar_findings" in st.session_state:
+        if "close_radar_findings" in st.session_state and _v65_toggle(
+                "v65_close_radar",
+                "Show the anomaly radar findings",
+                "Hide the anomaly radar findings"):
             try:
                 from src.anomalies import (
                     finding_key as _radar_key,
@@ -1110,7 +1167,10 @@ elif _page == "Month-End Close":
             except Exception as _bundle_exc:
                 st.error("Bundle finder failed: "
                          + str(_bundle_exc))
-        if "close_bundle_suggestions" in st.session_state:
+        if "close_bundle_suggestions" in st.session_state and _v65_toggle(
+                "v65_close_bundles",
+                "Show the bundle suggestions",
+                "Hide the bundle suggestions"):
             _bundle_suggestions = st.session_state[
                 "close_bundle_suggestions"]
             _bundle_decisions = st.session_state.get(
@@ -1229,7 +1289,10 @@ elif _page == "Month-End Close":
         type=["csv", "pdf", "png", "jpg", "jpeg"], key="learn_file"
     )
 
-    if _learn_file is not None:
+    if _learn_file is not None and _v65_toggle(
+            "v65_close_learn",
+            "Show the learned suggestions",
+            "Hide the learned suggestions"):
         _learn_id = _learn_file.name + ":" + str(_learn_file.size)
         _learn_cached = _learn_st.session_state.get("learn_result")
         if not _learn_cached or _learn_cached["id"] != _learn_id:
@@ -1854,49 +1917,53 @@ elif _page == "Credit Card Reconciliation":
                 "book description": _p["book"].get("description"),
                 "book amount": _p["book"].get("amount"),
             })
-        _card_st.subheader("Matched pairs")
-        if _card_pair_rows:
-            _card_st.dataframe(
-                _card_pd.DataFrame(_card_pair_rows))
-        else:
-            _card_st.caption("No pairs matched yet.")
-        _card_st.subheader(
-            "Statement lines with no book record")
-        _card_su_charges = [
-            _s for _s in _card_su if (_s.get("amount") or 0) > 0]
-        if _card_su_charges:
-            _card_st.warning(
-                str(len(_card_su_charges)) + " statement "
-                "charge(s) have no book record - possible "
-                "unrecorded charges. They are flagged "
-                "only; nothing was created for them.")
-            _card_st.dataframe(_card_pd.DataFrame(
-                _card_su_charges)[
+        if _v65_toggle(
+                "v65_card_tables",
+                "Show the matching tables",
+                "Hide the matching tables"):
+            _card_st.subheader("Matched pairs")
+            if _card_pair_rows:
+                _card_st.dataframe(
+                    _card_pd.DataFrame(_card_pair_rows))
+            else:
+                _card_st.caption("No pairs matched yet.")
+            _card_st.subheader(
+                "Statement lines with no book record")
+            _card_su_charges = [
+                _s for _s in _card_su if (_s.get("amount") or 0) > 0]
+            if _card_su_charges:
+                _card_st.warning(
+                    str(len(_card_su_charges)) + " statement "
+                    "charge(s) have no book record - possible "
+                    "unrecorded charges. They are flagged "
+                    "only; nothing was created for them.")
+                _card_st.dataframe(_card_pd.DataFrame(
+                    _card_su_charges)[
+                        ["date", "description", "amount"]])
+            _card_su_other = [
+                _s for _s in _card_su if (_s.get("amount") or 0) <= 0]
+            if _card_su_other:
+                _card_st.caption(
+                    str(len(_card_su_other)) + " payment/credit "
+                    "line(s) also matched nothing in the books:")
+                _card_st.dataframe(_card_pd.DataFrame(
+                    _card_su_other)[
+                        ["date", "description", "amount"]])
+            if not _card_su:
+                _card_st.success(
+                    "Every statement line matched a book record.")
+            _card_st.subheader("Book records with no statement line")
+            if _card_bu:
+                _card_st.dataframe(_card_pd.DataFrame(_card_bu)[
                     ["date", "description", "amount"]])
-        _card_su_other = [
-            _s for _s in _card_su if (_s.get("amount") or 0) <= 0]
-        if _card_su_other:
-            _card_st.caption(
-                str(len(_card_su_other)) + " payment/credit "
-                "line(s) also matched nothing in the books:")
-            _card_st.dataframe(_card_pd.DataFrame(
-                _card_su_other)[
-                    ["date", "description", "amount"]])
-        if not _card_su:
-            _card_st.success(
-                "Every statement line matched a book record.")
-        _card_st.subheader("Book records with no statement line")
-        if _card_bu:
-            _card_st.dataframe(_card_pd.DataFrame(_card_bu)[
-                ["date", "description", "amount"]])
-            _card_st.caption(
-                "Worth a look - a book record the statement "
-                "does not show can be a duplicate entry, a "
-                "personal charge, or a charge on a "
-                "different card.")
-        else:
-            _card_st.success(
-                "Every book record appears on the statement.")
+                _card_st.caption(
+                    "Worth a look - a book record the statement "
+                    "does not show can be a duplicate entry, a "
+                    "personal charge, or a charge on a "
+                    "different card.")
+            else:
+                _card_st.success(
+                    "Every book record appears on the statement.")
 
         _card_st.subheader("Statement balance tie-out")
         _card_tie = _card_r["tie_out"]
@@ -2062,7 +2129,10 @@ elif _page == "Credit Card Reconciliation":
             except Exception as _radar_exc:
                 _card_st.error(
                     "Anomaly radar failed: " + str(_radar_exc))
-        if "card_radar_findings" in _card_st.session_state:
+        if "card_radar_findings" in _card_st.session_state and _v65_toggle(
+                "v65_card_radar",
+                "Show the anomaly radar findings",
+                "Hide the anomaly radar findings"):
             try:
                 from src.anomalies import (
                     finding_key as _radar_key,
@@ -2328,7 +2398,10 @@ elif _page == "Receipt Reader":
                 "bank lines, so there is only one place to upload "
                 "your bank file."
             )
-        if _pair_bank is not None:
+        if _pair_bank is not None and _v65_toggle(
+                "v65_rcpt_pairing",
+                "Show the pairing section",
+                "Hide the pairing section"):
             _pair_n = len(_pair_frame)
             _pair_existing = (
                 _pair_st.session_state.get("rcpt_pairings") or [])
@@ -2663,7 +2736,10 @@ elif _page == "Invoice Reader":
                 "those bank lines, so there is only one place to "
                 "upload your bank file."
             )
-        if _invpair_bank is not None:
+        if _invpair_bank is not None and _v65_toggle(
+                "v65_inv_pairing",
+                "Show the pairing section",
+                "Hide the pairing section"):
             _invpair_n = len(_invpair_frame)
             _invpair_existing = (
                 _invpair_st.session_state.get("inv_pairings") or [])
@@ -3000,12 +3076,16 @@ elif _page in ("Accounts Payable", "Accounts Receivable"):
                 "If a pair is a genuine repeat payment, you can "
                 "ignore its warning."
             )
-        _apar_st.subheader("All " + _apar_doc_word.lower() + "s — paid, partial, unpaid")
-        _apar_st.dataframe(_apar_d)
-        _apar_st.subheader("Open items — who still owes / is still owed")
-        _apar_st.dataframe(_apar_o)
-        _apar_st.subheader("Payments with no " + _apar_doc_word.lower())
-        _apar_st.dataframe(_apar_u)
+        if _v65_toggle(
+                "v65_apar_tables",
+                "Show the reconciliation tables",
+                "Hide the reconciliation tables"):
+            _apar_st.subheader("All " + _apar_doc_word.lower() + "s — paid, partial, unpaid")
+            _apar_st.dataframe(_apar_d)
+            _apar_st.subheader("Open items — who still owes / is still owed")
+            _apar_st.dataframe(_apar_o)
+            _apar_st.subheader("Payments with no " + _apar_doc_word.lower())
+            _apar_st.dataframe(_apar_u)
         _apar_st.download_button(
             "Download AP/AR reconciliation (Excel)",
             data=_apar_r["xlsx"],
@@ -3106,7 +3186,10 @@ elif _page in ("Accounts Payable", "Accounts Receivable"):
             except Exception as _radar_exc:
                 _apar_st.error(
                     "Anomaly radar failed: " + str(_radar_exc))
-        if "apar_radar_findings" in _apar_st.session_state:
+        if "apar_radar_findings" in _apar_st.session_state and _v65_toggle(
+                "v65_apar_radar",
+                "Show the anomaly radar findings",
+                "Hide the anomaly radar findings"):
             try:
                 from src.anomalies import (
                     finding_key as _radar_key,
@@ -4052,12 +4135,11 @@ elif _page == "Reports":
             key="reports_apar")
     import os as _rep_os
     if _rep_os.path.exists("data/payroll_ledger.csv"):
-        with open("data/payroll_ledger.csv", "rb") as _rep_f:
-            st.download_button(
-                "Download the payroll ledger CSV",
-                data=_rep_f.read(),
-                file_name="payroll_ledger.csv",
-                key="reports_ledger")
+        st.download_button(
+            "Download the payroll ledger CSV",
+            data=_file_bytes("data/payroll_ledger.csv"),
+            file_name="payroll_ledger.csv",
+            key="reports_ledger")
 
 elif _page == "Cash-Flow Lookahead":
     # --- v60: Cash-Flow Lookahead (30/60/90 days) ---
