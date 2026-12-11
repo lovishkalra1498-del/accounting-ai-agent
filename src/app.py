@@ -548,30 +548,26 @@ def _nav_go_settings():
 if "_page" not in st.session_state:
     st.session_state["_page"] = "Dashboard"
 
-# --- v68: notice a page change under a live call ---
-# The call card is a one-way components.html iframe
+# --- v69: page tracking under a live call ---------
+# Until v68 this block also flagged an interruption
+# when the page changed under a live call, because
+# the call card - a one-way components.html iframe
 # whose conversation lives inside it (browser <->
-# Deepgram); Streamlit identifies the iframe by its
-# position in the element tree, so a page switch -
-# which swaps the whole page branch above the panel -
-# remounts it: a fresh call session connects, the
-# greeting replays, and the spoken conversation is
-# gone (v63 pinned the card's HTML, which keeps
-# same-position reruns identical but cannot hold an
-# iframe's identity across a changed tree). Nothing
-# server-side can keep that audio alive; what the
-# server CAN do is notice it happened. While a call
-# is believed live, remember which page it is on;
-# when the page differs, flag the interruption so
-# the panel can say so once (below) instead of
-# letting the restart pass as amnesia.
+# Deepgram) - sat at the END of this script:
+# Streamlit identifies the iframe by its position
+# in the element tree, and a page switch swapped
+# the whole page branch above it, remounting it
+# (fresh Deepgram session, greeting replayed,
+# spoken conversation gone). v69 emits the whole
+# assistant (Part 10, right after the banner below)
+# BEFORE the page branches, at a position no branch
+# or results render can shift, so a page change no
+# longer touches the card and there is nothing to
+# flag. The bookkeeping stays - it costs nothing -
+# but mira_call_interrupted is now set only where
+# a call really ends without the End button: the
+# panel close handler (see Part 10).
 if st.session_state.get("mira_call"):
-    if (st.session_state.get("mira_call_page")
-            is not None
-            and st.session_state["mira_call_page"]
-            != st.session_state["_page"]):
-        st.session_state["mira_call_interrupted"] = (
-            True)
     st.session_state["mira_call_page"] = (
         st.session_state["_page"])
 elif "mira_call_page" in st.session_state:
@@ -678,6 +674,1827 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+# --- v69: the assistant is emitted HERE, before
+# the page branches, on purpose -----------------
+# Part 10 (the floating Mira panel and its call
+# card) used to sit at the very end of this file,
+# after every page branch. Streamlit identifies
+# the call card's components.html iframe by its
+# position in the element tree, so anything a
+# branch emitted above it - a page switch's whole
+# branch, the results a Run click adds, a
+# download's rerun - shifted that position, the
+# iframe remounted, and a live call restarted
+# from its greeting, losing the spoken
+# conversation (Lovish, 2026-12-11: he clicked
+# Run credit card reconciliation mid-call and
+# Mira "started from the beginning"). The panel
+# is a position:fixed overlay, so WHERE it is
+# emitted changes nothing on screen - but
+# emitting it here, right after the banner and
+# before every branch, gives the card a position
+# nothing below can shift: branches, results,
+# downloads and chat messages all emit after it
+# now. MAINTENANCE RULE: keep the emissions above
+# this block element-count constant (page config,
+# sidebar, banner) - new top-level emissions
+# belong after the branches or in the end-of-file
+# CSS blocks, never in this prefix.
+# --- Part 10: chat assistant ---
+# The assistant now lives in the floating panel at the end of
+# this file (round button, bottom-right). It still uses
+# src/chat.py ask_chat as its brain.
+
+
+# --- Floating assistant panel (v1.6 step 1: text chat) ---
+# A round button fixed at the bottom-right opens a chat panel
+# docked on the right side: header on top, chat in the middle,
+# type-and-Send box at the bottom. Brain: src/chat.py ask_chat.
+from src.chat import ask_chat as _panel_ask
+from src.chat import ask_chat_with_attachment as _panel_ask_attach
+from src.chat import attachment_from_bytes as _panel_make_attachment
+from src.voice import transcribe as _transcribe_voice
+from src.voice import speak as _speak_voice
+from src.voice import call_token as _call_token
+from src.voice import raw_key as _raw_key
+
+# --- v47: Call Mira - real-time voice conversation ---
+# A "Call Mira" button in the panel mints a short-lived
+# Deepgram token (voice.call_token) and renders the call
+# card below: the browser talks straight to the Deepgram
+# Voice Agent API (listen nova-3, think Claude Haiku,
+# speak aura-asteria-en - Mira's v46 voice). The real
+# API key never leaves the server.
+_MIRA_CALL_SETTINGS = {
+    "type": "Settings",
+    "experimental": True,
+    "audio": {
+        "input": {"encoding": "linear16",
+                  "sample_rate": 16000},
+        "output": {"encoding": "linear16",
+                   "sample_rate": 24000,
+                   "container": "none"},
+    },
+    "agent": {
+        "listen": {"provider": {"type": "deepgram",
+                                "model": "nova-3",
+                                "language": "multi"}},
+        "think": {
+            "provider": {"type": "anthropic",
+                         "model": "claude-haiku-4-5",
+                         "temperature": 0.6},
+            "prompt": 'You are Mira, the friendly AI assistant inside an accounting agent. If anyone asks your name or who you are, say: I am Mira. You are warm and encouraging. You are speaking out loud in a live voice call, so keep every reply short: one to three sentences, in simple, plain, spoken language. Never use markdown, bullet points, numbered lists, headings, or symbols. Say amounts and numbers naturally, the way a person says them out loud. Ask one question at a time. You help with accounting questions: what an error means, why an item did not match, what a draft journal means, and month-end close steps, explained one step at a time. You draft and suggest only - the accountant reviews and decides; you never post, send, pay, or change anything yourself. If you do not know something, say so simply and suggest what to check. The user may speak to you in English or in Hindi, and your listening understands both. If the user speaks Hindi, reply in Hindi written in Latin letters only (Roman Hindi, the way people type Hinglish), never in Devanagari script, because your voice reads Latin letters naturally and cannot read Devanagari. Keep Hindi replies to one to three short sentences, and keep accounting words like debit, credit and reconciliation in English. If the user speaks English, reply in English. Switch languages whenever the user does, and never comment on the switch.',
+        },
+        "speak": {"provider": {"type": "deepgram",
+                               "model": "aura-asteria-en"}},
+        "greeting": "Hi! I'm Mira, your AI assistant. Ask me anything about your books.",
+    },
+}
+
+
+def _v66_fmt_amount(_value):
+    """One amount as plain text for the call
+    notes (v66): 250.0 -> "250.00", -500.0 ->
+    "-500.00", anything unreadable -> "" (the
+    line is still worth reading out without
+    it)."""
+    try:
+        return "%.2f" % float(_value)
+    except Exception:
+        return ""
+
+
+def _v66_count(_thing):
+    """len() that never raises (v66)."""
+    try:
+        return len(_thing)
+    except Exception:
+        return 0
+
+
+def _v66_record_lines(_records, _limit=40):
+    """'date description amount' lines for a
+    list of record dicts - the shape the pages
+    store their lines in - capped per section
+    so no page can crowd out the rest of the
+    call note (v66)."""
+    _out = []
+    for _rec in (_records or [])[:_limit]:
+        try:
+            _parts = []
+            _date = _rec.get("date")
+            if _date:
+                _parts.append(str(_date))
+            for _key in ("description", "vendor",
+                         "party", "name"):
+                _val = _rec.get(_key)
+                if _val:
+                    _parts.append(str(_val))
+                    break
+            _amt = ""
+            for _key in ("amount", "total",
+                         "remaining",
+                         "invoice_amount"):
+                if _rec.get(_key) is not None:
+                    _amt = _v66_fmt_amount(
+                        _rec.get(_key))
+                    if _amt:
+                        break
+            if _amt:
+                _parts.append(_amt)
+            if _parts:
+                _out.append(" ".join(_parts))
+        except Exception:
+            continue
+    return _out
+
+
+def _v66_frame_records(_frame, _limit=40):
+    """A stored results table (a pandas
+    DataFrame on the pages that keep one) as
+    plain record dicts (v66). Duck-typed - no
+    imports, never raises - so the call-settings
+    segment stays self-contained."""
+    try:
+        if _frame is None:
+            return []
+        if isinstance(_frame, list):
+            return list(_frame)[:_limit]
+        _to_dict = getattr(_frame, "to_dict", None)
+        if _to_dict is not None:
+            return list(_to_dict("records"))[:_limit]
+    except Exception:
+        return []
+    return []
+
+
+def _mira_workspace_note():
+    """Plain-text summary of the user's current
+    working data, for the Call Mira prompt (v66).
+
+    Until v66 the call knew only a file attached
+    in Mira's own panel (v50.2): the pages'
+    uploads and results never reached the call,
+    so on the Credit Card page Mira answered
+    "which transaction is missing?" with "I can't
+    see your transactions or files" - while the
+    statement, the books and the run's unrecorded
+    charges sat in session state the whole time.
+    This builder reads that session state at call
+    start (the v50.2 snapshot rule: what was
+    uploaded and run BEFORE the call is what Mira
+    can see) and writes it down the way the pages
+    show it. Every section sits behind its own
+    guard - a surprise in one page's stored shape
+    costs that section, never the call - and the
+    builder returns "" when the session holds no
+    page data at all, so a data-free session
+    produces exactly the settings it produced
+    before v66."""
+    _ss = st.session_state
+    _sections = []
+
+    # --- Credit Card Reconciliation ---
+    try:
+        _card = _ss.get("card_result")
+        if _card:
+            _stmt = _card.get("statement") or []
+            _books = _card.get("books") or []
+            _pairs = _card.get("pairs") or []
+            _su = _card.get("statement_unmatched") or []
+            _bu = _card.get("book_unmatched") or []
+            _sec = ["CREDIT CARD RECONCILIATION"
+                    " - the user's latest run on"
+                    " the Credit Card page:"]
+            _sec.append("Statement lines ("
+                        + str(len(_stmt)) + "):")
+            _sec += _v66_record_lines(_stmt)
+            _sec.append("Books records ("
+                        + str(len(_books)) + "):")
+            _sec += _v66_record_lines(_books)
+            _sec.append("Matched pairs ("
+                        + str(len(_pairs)) + "):")
+            for _p in _pairs[:40]:
+                _s = _p.get("statement") or {}
+                _b = _p.get("book") or {}
+                _sec.append(
+                    "- statement: "
+                    + " ".join(_v66_record_lines([_s]))
+                    + " = book: "
+                    + " ".join(_v66_record_lines([_b])))
+            _unch = [_s for _s in _su
+                     if (_s.get("amount") or 0) > 0]
+            _uno = [_s for _s in _su
+                    if (_s.get("amount") or 0) <= 0]
+            _sec.append(
+                "Statement charges with NO book"
+                " record - possible unrecorded"
+                " charges ("
+                + str(len(_unch)) + "):")
+            _sec += _v66_record_lines(_unch)
+            if _uno:
+                _sec.append(
+                    "Statement payments/credits with"
+                    " no book record ("
+                    + str(len(_uno)) + "):")
+                _sec += _v66_record_lines(_uno)
+            _sec.append(
+                "Book records with no statement"
+                " line (" + str(len(_bu)) + "):")
+            _sec += _v66_record_lines(_bu)
+            _tie = _card.get("tie_out") or {}
+            if _tie.get("available"):
+                _sec.append(
+                    "Tie-out: opening balance "
+                    + _v66_fmt_amount(
+                        _tie.get("opening"))
+                    + "; opening plus the statement"
+                    " lines gives a computed closing"
+                    " of "
+                    + _v66_fmt_amount(
+                        _tie.get("closing_computed"))
+                    + "; the statement's closing"
+                    " balance is "
+                    + _v66_fmt_amount(
+                        _tie.get("closing_stated"))
+                    + ("; it ties out exactly."
+                       if _tie.get("ok") else
+                       "; it is off by "
+                       + _v66_fmt_amount(abs(
+                           _tie.get("difference")
+                           or 0)) + "."))
+            else:
+                _sec.append(
+                    "The statement file carried no"
+                    " opening/closing balances, so"
+                    " the balance tie-out could not"
+                    " be checked.")
+            _sections.append("\n".join(_sec))
+        else:
+            _cs = _ss.get("card_stmt") or {}
+            _cb = _ss.get("card_books") or {}
+            _srecs = _cs.get("records")
+            _brecs = _cb.get("records")
+            if _srecs or _brecs:
+                _sec = ["CREDIT CARD PAGE - files"
+                        " the user uploaded and the"
+                        " app read, but the user has"
+                        " NOT pressed Run yet, so"
+                        " there is no matching or"
+                        " tie-out yet:"]
+                if _srecs:
+                    _sec.append(
+                        "Statement lines ("
+                        + str(len(_srecs)) + "):")
+                    _sec += _v66_record_lines(_srecs)
+                if _brecs:
+                    _sec.append(
+                        "Books records ("
+                        + str(len(_brecs)) + "):")
+                    _sec += _v66_record_lines(_brecs)
+                _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Month-End Close run ---
+    try:
+        _res = _ss.get("result")
+        if _res:
+            _sec = ["MONTH-END CLOSE - the user's"
+                    " latest run:"]
+            _sec.append(
+                "Matched lines: "
+                + str(_v66_count(_res.get("matched")))
+                + ". Unmatched lines: "
+                + str(_v66_count(
+                    _res.get("unmatched"))) + ".")
+            _proof = _v66_frame_records(
+                _res.get("proof"), 100)
+            if _proof:
+                _diff = _v66_fmt_amount(
+                    _proof[-1].get("amount"))
+                if _diff:
+                    _sec.append(
+                        "Unexplained difference"
+                        " (must be 0): " + _diff
+                        + ".")
+            _un = _v66_record_lines(
+                _v66_frame_records(
+                    _res.get("unmatched"), 25), 25)
+            if _un:
+                _sec.append("Unmatched lines:")
+                _sec += _un
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Bank Reconciliation statement reader ---
+    try:
+        _stmt_r = _ss.get("stmt_result") or {}
+        _recs = _v66_frame_records(
+            _stmt_r.get("frame"), 40)
+        if _recs:
+            _sec = ["BANK STATEMENT - the lines"
+                    " the Bank Reconciliation page"
+                    " read from the user's uploaded"
+                    " statement:"]
+            _sec += _v66_record_lines(_recs)
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Accounts Payable / Receivable ---
+    try:
+        _apar = _ss.get("apar_result")
+        if _apar:
+            _detail = _apar.get("detail")
+            _open = _apar.get("open")
+            _unm = _apar.get("unmatched")
+            _sec = ["ACCOUNTS PAYABLE / RECEIVABLE"
+                    " - the user's latest run:"]
+            _line = (str(_v66_count(_detail))
+                     + " bills/invoices")
+            try:
+                _tot = float(
+                    _detail["invoice_amount"].sum())
+                _line += (" totalling "
+                          + _v66_fmt_amount(_tot))
+            except Exception:
+                pass
+            _line += ("; " + str(_v66_count(_open))
+                      + " still open")
+            try:
+                _otot = float(_open["remaining"].sum())
+                _line += (" with "
+                          + _v66_fmt_amount(_otot)
+                          + " remaining")
+            except Exception:
+                pass
+            _line += ("; " + str(_v66_count(_unm))
+                      + " payment(s) matched nothing.")
+            _sec.append(_line)
+            _open_lines = _v66_record_lines(
+                _v66_frame_records(_open, 20), 20)
+            if _open_lines:
+                _sec.append("Open items:")
+                _sec += _open_lines
+            _unm_lines = _v66_record_lines(
+                _v66_frame_records(_unm, 20), 20)
+            if _unm_lines:
+                _sec.append(
+                    "Payments that matched nothing:")
+                _sec += _unm_lines
+            for _w in (_apar.get("dup_warnings")
+                       or [])[:10]:
+                _msg = (_w.get("message")
+                        if isinstance(_w, dict)
+                        else str(_w))
+                if _msg:
+                    _sec.append(
+                        "Duplicate warning: "
+                        + str(_msg))
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Receipt Reader ---
+    try:
+        _rc = _ss.get("rcpt_result") or {}
+        _recs = _v66_frame_records(
+            _rc.get("frame"), 40)
+        if _recs:
+            _sec = ["RECEIPTS - the receipts the"
+                    " Receipt Reader page"
+                    " extracted:"]
+            _sec += _v66_record_lines(_recs)
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Invoice Reader ---
+    try:
+        _iv = _ss.get("inv_result") or {}
+        _recs = _v66_frame_records(
+            _iv.get("frame"), 40)
+        if _recs:
+            _sec = ["INVOICES - the invoices the"
+                    " Invoice Reader page"
+                    " extracted:"]
+            _sec += _v66_record_lines(_recs)
+            _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Payroll ---
+    try:
+        _pay = _ss.get("pay_result")
+        if _pay:
+            _who = _ss.get("pay_result_name") or ""
+            _sec = ["PAYROLL - the latest paycheck"
+                    " calculation"
+                    + (" for " + str(_who)
+                       if _who else "")
+                    + ":"]
+            _bits = []
+            for _label, _key in (
+                    ("Gross pay", "gross"),
+                    ("Federal withholding",
+                     "federal"),
+                    ("State tax", "state_tax"),
+                    ("Total withheld",
+                     "total_withheld"),
+                    ("Net pay", "net")):
+                _amt = _v66_fmt_amount(
+                    _pay.get(_key))
+                if _amt:
+                    _bits.append(_label + " " + _amt)
+            if _bits:
+                _sec.append("; ".join(_bits) + ".")
+                _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    # --- Cash-Flow Lookahead ---
+    try:
+        _cf = _ss.get("cf_result")
+        if _cf:
+            _proj = _cf.get("projection") or {}
+            if _proj:
+                _sec = ["CASH-FLOW LOOKAHEAD - the"
+                        " latest projection:"]
+                _sec.append(
+                    "Opening "
+                    + _v66_fmt_amount(
+                        (_proj.get("opening_cents")
+                         or 0) / 100.0)
+                    + "; projected closing on "
+                    + str(_proj.get("end"))
+                    + " is "
+                    + _v66_fmt_amount(
+                        (_proj.get("closing_cents")
+                         or 0) / 100.0)
+                    + ".")
+                _low = _proj.get("lowest") or {}
+                if _low:
+                    _sec.append(
+                        "Lowest projected balance: "
+                        + _v66_fmt_amount(
+                            (_low.get("amount_cents")
+                             or 0) / 100.0)
+                        + " on "
+                        + str(_low.get("date")) + ".")
+                for _flag in (
+                        _proj.get("flags") or [])[:5]:
+                    _msg = (_flag.get("message")
+                            if isinstance(_flag, dict)
+                            else str(_flag))
+                    if _msg:
+                        _sec.append("Flag: "
+                                    + str(_msg))
+                _sections.append("\n".join(_sec))
+    except Exception:
+        pass
+
+    if not _sections:
+        return ""
+    _note = (
+        "\n\n--- WORKSPACE DATA ---\n"
+        "The user is working in this app right"
+        " now. What follows is their current"
+        " working data, captured when this call"
+        " started: the files they uploaded and"
+        " the results of the runs they already"
+        " did on the pages. Answer questions"
+        " about their transactions, amounts and"
+        " results from this data - it is right"
+        " here, so do not say you cannot see"
+        " their files or transactions. If they"
+        " upload or run something new during"
+        " this call you will not see it until"
+        " the next call; if they ask about"
+        " something that is not in this data,"
+        " say it is not in what was uploaded"
+        " and run before this call started.\n"
+        + "\n\n".join(_sections))
+    if len(_note) > 9000:
+        _note = (_note[:9000]
+                 + "\n[more data was left out -"
+                 " the pages themselves show"
+                 " everything]")
+    return _note
+
+
+def _mira_call_settings():
+    """Settings dict for the Call Mira payload (v50.2).
+
+    The live voice agent is a separate conversation and
+    cannot see panel uploads on its own, so when the
+    user attached a file before the call, the think
+    prompt gains an "ATTACHED FILE" note with the
+    file's content: CSV text directly (truncated), or
+    a one-time spoken-briefing description for a photo
+    or PDF, cached in session state by the attachment's
+    content signature so repeat calls do not re-bill.
+    With no attachment - or if anything goes wrong
+    while building the note - the original settings are
+    returned untouched: a call must never break over
+    this feature.
+    """
+    try:
+        _att = st.session_state.get("mira_attachment")
+        if not _att:
+            return _MIRA_CALL_SETTINGS
+        import copy as _copy
+        import hashlib as _hl
+
+        _kind = str(_att.get("kind", ""))
+        _name = str(_att.get("name", "file"))
+        _sig = _hl.md5((
+            _kind + "|" + _name + "|"
+            + str(_att.get("data_b64")
+                  or _att.get("text") or "")
+        ).encode("utf-8", "replace")).hexdigest()
+        _content = None
+        if _kind == "csv_text":
+            _content = str(_att.get("text") or "")
+            if len(_content) > 6000:
+                _content = (_content[:6000]
+                            + "\n[truncated]")
+        elif _kind in ("image", "pdf"):
+            if (st.session_state.get(
+                    "mira_call_att_sig") == _sig
+                    and st.session_state.get(
+                        "mira_call_att_note")):
+                _content = st.session_state[
+                    "mira_call_att_note"]
+            else:
+                _desc = _panel_ask_attach(
+                    "Describe this file in detail for a "
+                    "voice briefing: read out all visible "
+                    "text, names, dates, numbers and "
+                    "totals exactly.", _att)
+                if (not _desc
+                        or str(_desc).startswith(
+                            "No API key found")):
+                    return _MIRA_CALL_SETTINGS
+                _content = str(_desc)
+                st.session_state["mira_call_att_sig"] = (
+                    _sig)
+                st.session_state["mira_call_att_note"] = (
+                    _content)
+        if not _content:
+            return _MIRA_CALL_SETTINGS
+        _note = (
+            "\n\n--- ATTACHED FILE ---\n"
+            "The user attached a file named \"" + _name
+            + "\" in the chat panel before this call. "
+            "Its content follows. When the user says "
+            "'the photo I sent', 'the file I sent', or "
+            "asks about what they uploaded, answer from "
+            "this content. Do not say you cannot see "
+            "attachments - for this call, the file's "
+            "content is right here.\n"
+            + _content)
+        if len(_note) > 8000:
+            _note = _note[:8000]
+        _settings = _copy.deepcopy(_MIRA_CALL_SETTINGS)
+        _settings["agent"]["think"]["prompt"] = (
+            _MIRA_CALL_SETTINGS["agent"]["think"]["prompt"]
+            + _note)
+        return _settings
+    except Exception:
+        return _MIRA_CALL_SETTINGS
+
+
+# --- v62: the Hindi call --------------------------------
+# The English call above keeps ONE voice (Asteria),
+# so its Hindi can only be Roman Hindi read by an
+# English voice - the American-accent Hindi Lovish's
+# father cannot follow. The panel therefore offers a
+# call-language choice before the call (the radio
+# below the voice toggle): "English" returns the
+# original settings untouched; "Hindi" rebuilds them
+# around Deepgram's Indian Hindi voice for the whole
+# call - speak provider version "v2" with model
+# flux-anjali-hi (the documented Voice Agent shape
+# for Flux voices), listen language "hi" (the
+# documented best-accuracy choice when the input
+# language is known), a think prompt that converses
+# in Hindi written in Devanagari - which the Hindi
+# voice reads natively - and a Hindi greeting. The
+# v50.2 attached-file note, when present, is carried
+# over onto the Hindi prompt unchanged.
+_MIRA_CALL_PROMPT_HI = (
+    'You are Mira, the friendly AI assistant inside '
+    'an accounting agent. If anyone asks your name '
+    'or who you are, say it in Hindi: Main Mira '
+    'hoon. You are warm and encouraging. You are '
+    'speaking out loud in a live voice call, so keep '
+    'every reply short: one to three sentences, in '
+    'simple, plain, spoken language. This is a '
+    'Hindi call: always reply in Hindi written in '
+    'Devanagari script, because your voice is a '
+    'Hindi voice and reads Devanagari natively. '
+    'Never use markdown, bullet points, numbered '
+    'lists, headings, or symbols. Say amounts and '
+    'numbers naturally, the way a person says them '
+    'out loud in Hindi. Ask one question at a time. '
+    'You help with accounting questions: what an '
+    'error means, why an item did not match, what a '
+    'draft journal means, and month-end close '
+    'steps, explained one step at a time. Keep '
+    'accounting words like debit, credit, journal '
+    'and reconciliation in their usual English '
+    'form. You draft and suggest only - the '
+    'accountant reviews and decides; you never '
+    'post, send, pay, or change anything yourself. '
+    'If you do not know something, say so simply '
+    'in Hindi and suggest what to check. If the '
+    'user speaks English, answer briefly in '
+    'English - your voice will read it with an '
+    'Indian accent - and then continue in Hindi.')
+_MIRA_CALL_GREETING_HI = (
+    "नमस्ते! मैं मीरा हूँ, आपकी AI सहायक। "
+    "अपने खातों के बारे में मुझसे कुछ भी पूछिए।")
+
+
+def _mira_call_settings_any_base():
+    """Call settings for the panel's chosen call
+    language (v62). The English call returns exactly
+    what _mira_call_settings() has always returned.
+    The Hindi call returns a rebuilt copy: Hindi
+    listen language, the Flux Anjali speak voice,
+    the Hindi think prompt and greeting, with any
+    attached-file note carried over verbatim. Any
+    surprise falls back to the English settings - a
+    call must never break over this choice."""
+    _settings = _mira_call_settings()
+    try:
+        _lang = str(st.session_state.get(
+            "mira_call_lang", ""))
+        if not _lang.startswith("हिंदी"):
+            return _settings
+        import copy as _copy_hi
+        _hi = _copy_hi.deepcopy(_settings)
+        _agent = _hi["agent"]
+        _agent["listen"]["provider"]["language"] = (
+            "hi")
+        _agent["speak"]["provider"] = {
+            "type": "deepgram", "version": "v2",
+            "model": "flux-anjali-hi"}
+        _note = ""
+        _mark = _agent["think"]["prompt"].find(
+            "\n\n--- ATTACHED FILE ---")
+        if _mark >= 0:
+            _note = _agent["think"]["prompt"][_mark:]
+        _agent["think"]["prompt"] = (
+            _MIRA_CALL_PROMPT_HI + _note)
+        _agent["greeting"] = _MIRA_CALL_GREETING_HI
+        return _hi
+    except Exception:
+        return _settings
+
+
+def _mira_call_settings_any():
+    """Call settings in the panel's chosen
+    language, with the pages' working data
+    appended (v66).
+
+    The v62 function above (now
+    _mira_call_settings_any_base) picks the voice
+    and prompt for the chosen language and
+    carries the v50.2 attached-file note over.
+    What it never carried was the PAGES' data -
+    the uploads and results on the app's pages -
+    so a call started on the Credit Card page
+    knew nothing about the statement, the books
+    or the run, and Mira told the user she could
+    not see his transactions at all. The
+    workspace note (see _mira_workspace_note) is
+    appended here, after the language rebuild,
+    on a deep copy: the English and Hindi calls
+    carry the same facts, the attached-file note
+    keeps its place ahead of the workspace note,
+    and the shared settings are never mutated.
+    Any surprise returns the base settings
+    untouched - a call must never break over
+    this feature."""
+    _settings = _mira_call_settings_any_base()
+    try:
+        _ws = _mira_workspace_note()
+        if not _ws:
+            return _settings
+        import copy as _copy66
+        _out = _copy66.deepcopy(_settings)
+        _out["agent"]["think"]["prompt"] = (
+            _out["agent"]["think"]["prompt"] + _ws)
+        return _out
+    except Exception:
+        return _settings
+
+
+_MIRA_CALL_HTML = """<style>
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .mira-card { background: linear-gradient(160deg, #101014, #3A3A44);
+    border-radius: 18px; padding: 18px 16px 14px; color: #ffffff;
+    text-align: center; box-sizing: border-box; }
+  .mira-face { width: 120px; height: 120px; border-radius: 50%;
+    object-fit: cover; margin: 4px auto 8px; display: block;
+    background: #3A3A44; }
+  .mira-face-fallback { width: 120px; height: 120px; border-radius: 50%;
+    margin: 4px auto 8px; display: none; align-items: center;
+    justify-content: center; font-size: 52px; font-weight: 700;
+    color: #101014; background: #C9D7FC; }
+  @keyframes miraListen { 0%,100% { box-shadow: 0 0 0 0 rgba(77,124,254,.45); }
+    50% { box-shadow: 0 0 0 10px rgba(77,124,254,0); } }
+  @keyframes miraSpeak { 0%,100% { box-shadow: 0 0 0 0 rgba(77,124,254,.75), 0 0 22px 4px rgba(77,124,254,.5); }
+    50% { box-shadow: 0 0 0 14px rgba(77,124,254,0), 0 0 34px 10px rgba(77,124,254,.75); } }
+  .listening { animation: miraListen 2.2s ease-in-out infinite; }
+  .speaking { animation: miraSpeak 1.1s ease-in-out infinite; }
+  .mira-status { font-size: 15px; font-weight: 600; min-height: 20px; margin: 2px 0 8px; }
+  .mira-caps { text-align: left; background: rgba(0,0,0,.18);
+    border-radius: 10px; padding: 8px 10px; height: 112px;
+    overflow-y: auto; font-size: 13px; line-height: 1.45; }
+  .mira-caps .you { color: #C9D7FC; }
+  .mira-caps .mira { color: #ffffff; }
+  .mira-caps .who { font-weight: 700; opacity: .85; }
+  .mira-end { margin-top: 12px; background: #d64545; color: #ffffff;
+    border: none; border-radius: 999px; padding: 9px 22px;
+    font-size: 14px; font-weight: 700; cursor: pointer; }
+  .mira-end:disabled { opacity: .5; cursor: default; }
+  .mira-err { color: #ffd9d9; font-size: 13px; margin-top: 8px; min-height: 16px; }
+</style>
+<div class="mira-card" id="miraCard">
+  <img id="miraFace" class="mira-face" src="__AVATAR__" alt="Mira">
+  <div id="miraFaceFallback" class="mira-face-fallback">M</div>
+  <div id="miraStatus" class="mira-status">Connecting...</div>
+  <div id="miraCaps" class="mira-caps"><div data-ph="1" style="opacity:.75">Your conversation will appear here.</div></div>
+  <button id="miraEnd" class="mira-end">&#128244; End call</button>
+  <div id="miraErr" class="mira-err"></div>
+</div>
+<script>
+(function () {
+  var TOKEN = "__TOKEN__";
+  var SETTINGS = __SETTINGS__;
+  var WS_URL = "wss://agent.deepgram.com/v1/agent/converse";
+  var IN_RATE = 16000, OUT_RATE = 24000;
+  var statusEl = document.getElementById("miraStatus");
+  var capsEl = document.getElementById("miraCaps");
+  var errEl = document.getElementById("miraErr");
+  var faceEl = document.getElementById("miraFace");
+  var fbEl = document.getElementById("miraFaceFallback");
+  var endBtn = document.getElementById("miraEnd");
+  if (!faceEl.getAttribute("src")) {
+    faceEl.style.display = "none";
+    fbEl.style.display = "flex";
+  }
+  var ws = null, actx = null, micStream = null;
+  var micNode = null, micSrc = null;
+  var keepAlive = null, drainTimer = null;
+  var nextStart = 0, sources = [], serverDone = false;
+  var ended = false, ready = false;
+
+  function setStatus(t) { statusEl.textContent = t; }
+  function showErr(t) { errEl.textContent = t; }
+  function setFace(cls) {
+    faceEl.classList.remove("listening", "speaking");
+    fbEl.classList.remove("listening", "speaking");
+    if (cls) { faceEl.classList.add(cls); fbEl.classList.add(cls); }
+  }
+  function addCaption(who, text) {
+    var ph = capsEl.querySelector("[data-ph]");
+    if (ph) { ph.remove(); }
+    var div = document.createElement("div");
+    div.className = (who === "You") ? "you" : "mira";
+    var b = document.createElement("span");
+    b.className = "who";
+    b.textContent = who + ": ";
+    div.appendChild(b);
+    div.appendChild(document.createTextNode(text));
+    capsEl.appendChild(div);
+    while (capsEl.children.length > 8) {
+      capsEl.removeChild(capsEl.firstChild);
+    }
+    capsEl.scrollTop = capsEl.scrollHeight;
+  }
+
+  function playChunk(buf) {
+    if (!actx) { return; }
+    var n = Math.floor(buf.byteLength / 2);
+    if (n === 0) { return; }
+    var view = new DataView(buf);
+    var audioBuf = actx.createBuffer(1, n, OUT_RATE);
+    var ch = audioBuf.getChannelData(0);
+    for (var i = 0; i < n; i++) {
+      ch[i] = view.getInt16(i * 2, true) / 32768;
+    }
+    var src = actx.createBufferSource();
+    src.buffer = audioBuf;
+    src.connect(actx.destination);
+    var start = Math.max(actx.currentTime + 0.05, nextStart);
+    src.start(start);
+    nextStart = start + audioBuf.duration;
+    sources.push(src);
+    src.onended = function () {
+      var ix = sources.indexOf(src);
+      if (ix >= 0) { sources.splice(ix, 1); }
+    };
+    setFace("speaking");
+    setStatus("Mira is speaking...");
+  }
+  function flushPlayback() {
+    for (var i = 0; i < sources.length; i++) {
+      try { sources[i].onended = null; sources[i].stop(); } catch (e) {}
+    }
+    sources = [];
+    if (actx) { nextStart = actx.currentTime; }
+    serverDone = false;
+  }
+
+  function downsample(f32, fromRate) {
+    if (fromRate === IN_RATE) { return f32; }
+    var ratio = fromRate / IN_RATE;
+    var outLen = Math.floor(f32.length / ratio);
+    var out = new Float32Array(outLen);
+    for (var i = 0; i < outLen; i++) {
+      var pos = i * ratio;
+      var idx = Math.floor(pos);
+      var frac = pos - idx;
+      var a = f32[idx];
+      var b = (idx + 1 < f32.length) ? f32[idx + 1] : a;
+      out[i] = a + (b - a) * frac;
+    }
+    return out;
+  }
+  function floatTo16(f32) {
+    var out = new Int16Array(f32.length);
+    for (var i = 0; i < f32.length; i++) {
+      var s = Math.max(-1, Math.min(1, f32[i]));
+      out[i] = (s < 0) ? s * 32768 : s * 32767;
+    }
+    return out;
+  }
+  function startMic() {
+    micSrc = actx.createMediaStreamSource(micStream);
+    micNode = actx.createScriptProcessor(4096, 1, 1);
+    micSrc.connect(micNode);
+    micNode.connect(actx.destination);
+    micNode.onaudioprocess = function (e) {
+      if (!ready || !ws || ws.readyState !== 1) { return; }
+      var f32 = e.inputBuffer.getChannelData(0);
+      var i16 = floatTo16(downsample(f32, actx.sampleRate));
+      if (i16.length > 0) { ws.send(i16.buffer); }
+    };
+  }
+
+  function onMessage(ev) {
+    if (typeof ev.data !== "string") { playChunk(ev.data); return; }
+    var msg = null;
+    try { msg = JSON.parse(ev.data); } catch (e) { return; }
+    if (!msg || !msg.type) { return; }
+    if (msg.type === "Welcome") {
+      ws.send(JSON.stringify(SETTINGS));
+    } else if (msg.type === "SettingsApplied") {
+      ready = true;
+      setFace("listening");
+      setStatus("Listening - just talk");
+      startMic();
+    } else if (msg.type === "ConversationText") {
+      if (msg.content) {
+        addCaption(msg.role === "user" ? "You" : "Mira", msg.content);
+      }
+    } else if (msg.type === "UserStartedSpeaking") {
+      flushPlayback();
+      setFace("listening");
+      setStatus("Listening - just talk");
+    } else if (msg.type === "AgentThinking") {
+      if (sources.length === 0) { setStatus("Mira is thinking..."); }
+    } else if (msg.type === "AgentStartedSpeaking") {
+      setFace("speaking");
+      setStatus("Mira is speaking...");
+    } else if (msg.type === "AgentAudioDone") {
+      serverDone = true;
+    } else if (msg.type === "Error") {
+      showErr("Something went wrong on the call: " +
+        (msg.description || msg.message || "connection error") +
+        ". You can end the call and try again.");
+    }
+  }
+
+  function endCall() {
+    if (ended) { return; }
+    ended = true;
+    if (keepAlive) { clearInterval(keepAlive); }
+    if (drainTimer) { clearInterval(drainTimer); }
+    if (micNode) { try { micNode.disconnect(); } catch (e) {} }
+    if (micSrc) { try { micSrc.disconnect(); } catch (e) {} }
+    if (micStream) {
+      micStream.getTracks().forEach(function (t) { t.stop(); });
+    }
+    flushPlayback();
+    if (ws) { try { ws.close(); } catch (e) {} }
+    if (actx) { try { actx.close(); } catch (e) {} }
+    setFace(null);
+    setStatus("Call ended - tap Call Mira to talk again.");
+    endBtn.disabled = true;
+    // v63: collapse the card the instant End call is
+    // tapped, so the end of the call is obvious right
+    // away. The teardown above (socket, mic tracks,
+    // audio) is entirely local and already done -
+    // nothing here waits on the server.
+    faceEl.style.display = "none";
+    fbEl.style.display = "none";
+    capsEl.style.display = "none";
+    endBtn.style.display = "none";
+  }
+
+  function start() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus("This browser cannot use the microphone here.");
+      showErr("Please open the app in Chrome and allow microphone access.");
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      micStream = stream;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      actx = new AC();
+      if (actx.state === "suspended") { actx.resume(); }
+      nextStart = 0;
+      ws = new WebSocket(WS_URL, ["__SUBPROTO__", TOKEN]);
+      ws.binaryType = "arraybuffer";
+      ws.onopen = function () { setStatus("Connected - saying hello..."); };
+      ws.onmessage = onMessage;
+      ws.onerror = function () {
+        if (!ended) {
+          showErr("The call connection hit a problem. Please end the call and try again.");
+        }
+      };
+      ws.onclose = function () {
+        if (!ended) {
+          setFace(null);
+          setStatus("Call disconnected.");
+        }
+      };
+      keepAlive = setInterval(function () {
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "KeepAlive" }));
+        }
+      }, 8000);
+      drainTimer = setInterval(function () {
+        if (serverDone && actx && sources.length === 0 &&
+            actx.currentTime >= nextStart - 0.05) {
+          serverDone = false;
+          setFace("listening");
+          setStatus("Listening - just talk");
+        }
+      }, 200);
+    }).catch(function () {
+      setStatus("Microphone is blocked.");
+      showErr("Please allow microphone access for this site, then end the call and tap Call Mira again.");
+    });
+  }
+
+  endBtn.addEventListener("click", endCall);
+  document.getElementById("miraCard").addEventListener("click", function () {
+    if (actx && actx.state === "suspended") { actx.resume(); }
+  });
+  start();
+})();
+</script>
+"""
+
+
+st.markdown(
+    """
+    <style>
+    .st-key-panel_open_btn { position: fixed; right: 1.2rem;
+        bottom: 1.2rem; z-index: 1001; }
+    .st-key-panel_open_btn button { width: auto; height: auto;
+        border-radius: 999px; font-size: 1rem; font-weight: 600;
+        padding: 0.7rem 1.25rem;
+        background-color: #101014; color: #ffffff; border: none;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+    .st-key-assistant_panel { position: fixed; top: 3.6rem;
+        right: 0; z-index: 1000; width: min(380px, 94vw);
+        height: calc(100vh - 3.6rem);
+        height: calc(100dvh - 3.6rem); overflow-y: auto;
+        background-color: #ffffff; color: #1a1a1a;
+        border-left: 1px solid #dddddd;
+        box-shadow: -6px 0 18px rgba(0, 0, 0, 0.18);
+        padding: 0.8rem 1.25rem 1rem 1rem; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# --- Soft 3D theme (v1.7): neumorphic skin, teal identity kept. ---
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stAppViewContainer"] { background: #e9f0ec; }
+    [data-testid="stHeader"] { background: transparent; }
+    .stApp h1, .stApp h2, .stApp h3 { color: #0e3a31; }
+    .stApp hr { border-color: #cfded8; }
+    .stButton > button, .stDownloadButton > button,
+    .stFormSubmitButton > button,
+    [data-testid="stFormSubmitButton"] > button {
+        background: #e9f0ec; color: #0e3a31; border: none;
+        border-radius: 999px; font-weight: 600; padding: 0.45rem 1.5rem;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff;
+        transition: box-shadow .15s ease, transform .15s ease; }
+    .stButton > button:hover, .stDownloadButton > button:hover,
+    .stFormSubmitButton > button:hover,
+    [data-testid="stFormSubmitButton"] > button:hover {
+        color: #3B63D6;
+        box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
+    .stButton > button:active, .stDownloadButton > button:active,
+    .stFormSubmitButton > button:active,
+    [data-testid="stFormSubmitButton"] > button:active {
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff;
+        transform: translateY(1px); }
+    [data-testid="stFileUploaderDropzone"] {
+        background: #e9f0ec; border: none; border-radius: 20px;
+        box-shadow: inset 6px 6px 12px #c2d2ca,
+            inset -6px -6px 12px #ffffff; }
+    [data-testid="stTextInput"] [data-baseweb="input"],
+    [data-testid="stNumberInput"] [data-baseweb="input"] {
+        background: #eef4f0; border: none; border-radius: 12px;
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff; }
+    [data-testid="stTextInput"] input,
+    [data-testid="stNumberInput"] input { background: transparent; }
+    [data-baseweb="select"] > div {
+        background: #eef4f0; border: none; border-radius: 12px;
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff; }
+    [data-testid="stMetric"] {
+        background: #e9f0ec; border-radius: 18px;
+        padding: 0.9rem 1.1rem;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
+    [data-testid="stTabs"] [data-baseweb="tab-list"] {
+        background: #e9f0ec; border-radius: 999px; padding: 0.3rem;
+        border-bottom: none; gap: 0.25rem;
+        box-shadow: inset 4px 4px 8px #c2d2ca,
+            inset -4px -4px 8px #ffffff; }
+    [data-testid="stTabs"] [data-baseweb="tab"] {
+        border-radius: 999px; padding: 0.35rem 1rem; }
+    [data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] {
+        background: #4D7CFE; color: #ffffff;
+        box-shadow: 4px 4px 8px #b7c9c0, -2px -2px 6px #ffffff; }
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
+        background-color: transparent; }
+    [data-testid="stExpander"] {
+        background: #e9f0ec; border: none; border-radius: 18px;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
+    [data-testid="stAlert"] { border-radius: 16px; border: none;
+        box-shadow: 4px 4px 10px rgba(16, 16, 20, 0.14); }
+    [data-testid="stDataFrame"], [data-testid="stDataEditor"] {
+        background: #e9f0ec; border-radius: 16px; padding: 0.35rem;
+        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
+    .st-key-panel_open_btn button {
+        background: linear-gradient(145deg, #101014, #3A3A44);
+        color: #ffffff; border: 2px solid #4D7CFE; border-radius: 999px;
+        box-shadow: 8px 8px 16px #bccfc6, -8px -8px 16px #ffffff,
+            inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+    .st-key-panel_open_btn button:hover { color: #ffffff;
+        box-shadow: 6px 6px 12px #bccfc6, -6px -6px 12px #ffffff,
+            inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+    .st-key-panel_close_btn button {
+        font-size: 0.9rem; padding: 0.3rem 0.9rem; }
+    .st-key-assistant_panel { background-color: #e9f0ec;
+        border-left: none;
+        box-shadow: -14px 0 34px rgba(16, 16, 20, 0.28); }
+    .st-key-assistant_panel [data-testid="stChatMessage"] {
+        background: #eef4f0; border-radius: 16px;
+        box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
+    .st-key-assistant_panel [data-testid="stForm"] { border: none; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# --- v63: Call Mira start / end callbacks ------------
+# st.button's on_click runs BEFORE the rerun the click
+# triggers, so the flag flip is already in place when
+# the script pass begins. The old inline handlers set
+# the flag mid-pass and then called st.rerun(), which
+# forced a SECOND full pass - and for End call, the
+# first pass still ran the whole call branch (token
+# check, card rebuild) before it reached the button.
+# One click now costs exactly one pass, and the End
+# call pass skips the call branch entirely.
+# --- v66: the no-data call guidance ------------------
+# _v66_call_settings wraps _mira_call_settings_any
+# at the one place the call card is built. When
+# the finished prompt carries no data at all - no
+# attached file, no workspace note - Mira gains
+# one extra paragraph of instructions: she CAN see
+# the user's files and results when they were
+# uploaded and run before a call starts; this call
+# simply started before any of that happened, so
+# the honest answer is "end the call, upload and
+# run, then call me again" - never "I can't access
+# files", which is what she told the user in the
+# v65 build even while his card statement sat read
+# on the page behind her.
+_V66_NO_DATA_NOTE = (
+    "\n\n--- WHAT YOU CAN SEE ---\n"
+    "For this call you were NOT given any"
+    " uploaded file or page result, because"
+    " nothing was uploaded and run in the app"
+    " before this call started. You CAN see the"
+    " user's files and results: whatever is"
+    " uploaded and run on the pages before a"
+    " call begins is handed to you at the start"
+    " of that call. So never say you cannot"
+    " access, view or read files at all. If the"
+    " user asks about a file, a statement or a"
+    " result that is not in this prompt, say"
+    " plainly that it was not uploaded before"
+    " this call started, and ask them to end"
+    " the call, upload the file on the page and"
+    " press Run, then call you again so you can"
+    " see it.")
+
+
+def _v66_call_settings():
+    """The settings the call card actually
+    sends (v66): _mira_call_settings_any(), plus
+    the no-data guidance above when the prompt
+    carries no data note. With data present the
+    settings pass through untouched; any
+    surprise falls back to them untouched too -
+    a call must never break over this
+    guidance."""
+    _settings = _mira_call_settings_any()
+    try:
+        _prompt = _settings["agent"]["think"]["prompt"]
+        if ("--- ATTACHED FILE ---" in _prompt
+                or "--- WORKSPACE DATA ---" in _prompt):
+            return _settings
+        import copy as _copy66b
+        _out = _copy66b.deepcopy(_settings)
+        _out["agent"]["think"]["prompt"] = (
+            _prompt + _V66_NO_DATA_NOTE)
+        return _out
+    except Exception:
+        return _settings
+
+
+# --- v68: the call gains the chat's memory ------------
+# _v68_call_settings wraps _v66_call_settings at the
+# one place the call card is built (the payload site
+# below). When the panel chat has history, the call's
+# think prompt gains an EARLIER CONVERSATION section:
+# the chat so far, newest turns kept under a cap. A
+# call that (re)starts - after a page change remounted
+# its window, or simply a fresh call after chatting -
+# opens with Mira already knowing that conversation
+# instead of meeting the user for the first time. The
+# spoken turns of a previous call are NOT in it: they
+# never reach the server (the card is a one-way
+# iframe), and this note does not pretend otherwise.
+# No chat history: the note is "" and the v66
+# settings pass through untouched, so the v62/v66
+# contracts for a conversation-free session hold
+# byte-for-byte.
+def _v68_chat_note():
+    """The panel chat so far as a note for the
+    call prompt (v68): 'User: ...' / 'Mira: ...'
+    lines, oldest first, newest turns kept under
+    a ~3,500-character cap; "" when the chat is
+    empty. Reads only this session's panel_msgs -
+    per-session by construction, like everything
+    else in session_state."""
+    try:
+        _msgs = st.session_state.get("panel_msgs") or []
+        _turns = []
+        for _m in _msgs:
+            try:
+                _role = _m.get("role")
+                _text = str(_m.get("text") or "").strip()
+            except Exception:
+                continue
+            if not _text:
+                continue
+            if _role == "user":
+                _turns.append("User: " + _text)
+            elif _role == "assistant":
+                _turns.append("Mira: " + _text)
+        if not _turns:
+            return ""
+        _kept = []
+        _size = 0
+        for _t in reversed(_turns):
+            if _kept and _size + len(_t) > 3500:
+                break
+            _kept.append(_t)
+            _size += len(_t)
+        _kept.reverse()
+        _note = (
+            "\n\n--- EARLIER CONVERSATION ---\n"
+            "Before this call, you and the user"
+            " already talked in the chat panel of"
+            " this app. That conversation is below,"
+            " oldest first. You remember it: do not"
+            " introduce yourself as if you were"
+            " meeting for the first time, and if the"
+            " user refers back to it, answer from"
+            " it.\n"
+            + "\n".join(_kept))
+        if len(_kept) < len(_turns):
+            _note += (
+                "\n[the oldest part of the chat was"
+                " left out - the panel itself shows"
+                " everything]")
+        return _note
+    except Exception:
+        return ""
+
+
+def _v68_call_settings():
+    """The settings the call card actually
+    sends (v68): _v66_call_settings(), plus the
+    earlier-conversation note above when the
+    panel chat has history. With no chat history
+    the settings pass through untouched; any
+    surprise falls back to them untouched too -
+    a call must never break over this memory."""
+    _settings = _v66_call_settings()
+    try:
+        _note = _v68_chat_note()
+        if not _note:
+            return _settings
+        import copy as _copy68
+        _out = _copy68.deepcopy(_settings)
+        _out["agent"]["think"]["prompt"] = (
+            _out["agent"]["think"]["prompt"] + _note)
+        return _out
+    except Exception:
+        return _settings
+
+
+def _mira_start_call():
+    st.session_state["mira_call"] = True
+    # A new call always builds a fresh card (below);
+    # never reuse a previous call's pinned HTML.
+    st.session_state.pop("mira_call_html", None)
+
+
+def _mira_end_call():
+    st.session_state["mira_call"] = False
+    st.session_state.pop("mira_call_html", None)
+
+
+if "panel_open" not in st.session_state:
+    st.session_state["panel_open"] = False
+if "panel_msgs" not in st.session_state:
+    st.session_state["panel_msgs"] = []
+
+# --- v68: the same page tracking, where the panel
+# state lives. v69: a page change no longer flags
+# an interruption - Part 10 is emitted before the
+# page branches now, so the call card's position in
+# the element tree cannot shift when the page does,
+# and the call survives the switch (see the v69
+# note at the _page init). The flag the caption
+# below consumes is set only by the panel close
+# handler, where closing the panel really does
+# unmount the card. The recorded page is still
+# kept fresh here so the bookkeeping exists before
+# the panel renders on the pass that changed it.
+if st.session_state.get("mira_call"):
+    st.session_state["mira_call_page"] = (
+        st.session_state.get("_page"))
+elif "mira_call_page" in st.session_state:
+    st.session_state.pop("mira_call_page", None)
+
+# --- v67: use the screen ---------------------------
+# The app runs with layout="centered", whose block
+# container Streamlit caps at 46rem (~736px) no
+# matter how wide the monitor is - on a desktop the
+# pages sat in a narrow strip with dead space on
+# both sides, and once v66's panel-open padding was
+# subtracted the content column was ~330px wide,
+# which is what squeezed the preview tables in the
+# first place. This one unconditional rule raises
+# the cap to a generous desktop width (1500px);
+# the container still shrinks naturally on smaller
+# screens, the Mono & Electric design is untouched,
+# and v66's panel-open padding keeps working on
+# top of it. Emitted on every run, panel open or
+# closed.
+_V67_WIDE_CSS = (
+    "<style>"
+    "[data-testid=\"stMain\"] .block-container, "
+    "[data-testid=\"stMainBlockContainer\"], "
+    "section.main > .block-container { "
+    "max-width: 1500px !important; }"
+    "</style>")
+
+st.markdown(_V67_WIDE_CSS, unsafe_allow_html=True)
+
+# --- v66: room for the open panel -------------------
+# The assistant panel is position:fixed at the
+# right edge (width min(380px, 94vw) in the panel
+# CSS above), so it floats OVER the page and
+# hides whatever sits beneath it - on the Credit
+# Card page that was the amount column of the
+# statement and books preview tables, so the user
+# could not see what a line cost while talking to
+# Mira about it. While the panel is open, this
+# one extra rule gives the main block container
+# right padding equal to the panel's width plus
+# a gutter, so the whole page reflows to the
+# left of the panel and every column is visible.
+# Panel closed: the rule is not emitted and the
+# layout is exactly the v65 layout.
+_V66_PANEL_OPEN_CSS = (
+    "<style>"
+    "[data-testid=\"stMain\"] .block-container, "
+    "[data-testid=\"stMainBlockContainer\"], "
+    "section.main > .block-container { "
+    "padding-right: calc(min(380px, 94vw) + 1.5rem)"
+    " !important; }"
+    "</style>")
+
+if st.session_state["panel_open"]:
+    st.markdown(_V66_PANEL_OPEN_CSS,
+                unsafe_allow_html=True)
+
+
+def _panel_history_text(_msgs):
+    """The panel conversation so far, as plain
+    text for the ask context (v68).
+
+    Until v68 the transcript in panel_msgs was
+    decorative: it rendered for the user, but both
+    ask sites called _panel_ask / _panel_ask_attach
+    with no context, and chat.py's ask functions
+    are stateless - each sends exactly one user
+    message - so Mira answered every message as if
+    it were the first and "forgot" follow-ups the
+    user could plainly see on screen. This builder
+    turns the stored turns into the context those
+    functions have always accepted: 'User: ...' /
+    'Mira: ...' lines, oldest first, newest turns
+    kept under a ~4,000-character cap; "" when
+    there is nothing before the current question,
+    which reproduces the pre-v68 ask exactly."""
+    _lines = []
+    try:
+        for _m in (_msgs or []):
+            try:
+                _role = _m.get("role")
+                _text = str(_m.get("text") or "").strip()
+            except Exception:
+                continue
+            if not _text:
+                continue
+            if _role == "user":
+                _lines.append("User: " + _text)
+            elif _role == "assistant":
+                _lines.append("Mira: " + _text)
+    except Exception:
+        return ""
+    if not _lines:
+        return ""
+    _kept = []
+    _size = 0
+    for _line in reversed(_lines):
+        if _kept and _size + len(_line) > 4000:
+            break
+        _kept.append(_line)
+        _size += len(_line)
+    _kept.reverse()
+    _head = ("Earlier in this conversation "
+             "(oldest first):\n")
+    if len(_kept) < len(_lines):
+        _head += ("[the oldest messages were left "
+                  "out]\n")
+    return _head + "\n".join(_kept)
+
+
+_MIRA_AVATAR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "mira_avatar.png")
+if not os.path.exists(_MIRA_AVATAR):
+    _MIRA_AVATAR = None
+
+if not st.session_state["panel_open"]:
+    if st.button("\U0001F4AC Ask Mira", key="panel_open_btn",
+                 help="Chat with Mira, your AI assistant"):
+        st.session_state["panel_open"] = True
+        st.rerun()
+else:
+    with st.container(key="assistant_panel"):
+        _head_l, _head_r = st.columns([5, 1])
+        with _head_r:
+            if st.button("\u2715", key="panel_close_btn"):
+                # v68: closing the panel unmounts
+                # the call card, which ends a live
+                # call - flag it so the reopened
+                # panel says so once. (A page change
+                # used to end it the same way; since
+                # v69 it no longer does.)
+                if st.session_state.get("mira_call"):
+                    st.session_state[
+                        "mira_call_interrupted"] = True
+                    # v69: the call is over - say so
+                    # in the state too. v68 left
+                    # mira_call set, so the reopened
+                    # panel rebuilt the card on sight:
+                    # a restart on a pass whose tree
+                    # (caption present) differed from
+                    # the next (caption consumed),
+                    # remounting the just-restarted
+                    # card on the user's next click.
+                    # Now the reopened panel shows
+                    # the caption and the Call Mira
+                    # button - exactly what the
+                    # caption says to tap - and the
+                    # next call starts clean.
+                    st.session_state["mira_call"] = False
+                    st.session_state.pop(
+                        "mira_call_html", None)
+                st.session_state["panel_open"] = False
+                st.rerun()
+        # v49: big centered profile header - large round
+        # avatar in the middle of the panel, name and
+        # status centered beneath it (profile-card look).
+        # While a spoken reply is pending (mira_say set),
+        # the avatar keeps the v46 pulsing-ring glow.
+        _mira_saying = st.session_state.get("mira_say")
+        _profile_img = ""
+        if _MIRA_AVATAR:
+            try:
+                _img64 = _avatar_b64(_MIRA_AVATAR)
+                _img_style = (
+                    "width:120px;height:120px;"
+                    "object-fit:cover;border-radius:50%;"
+                    "border:3px solid rgba(77,124,254,.55);"
+                    "box-shadow:0 0 0 5px "
+                    "rgba(77,124,254,.15);")
+                if _mira_saying:
+                    _pulses = max(
+                        2, int(len(_mira_saying) / 16) + 2)
+                    _profile_img = (
+                        "<style>@keyframes miraPulse"
+                        "{0%,100%{box-shadow:0 0 0 0 "
+                        "rgba(77,124,254,.45)}50%{box-shadow:"
+                        "0 0 0 12px rgba(77,124,254,0)}}"
+                        "</style>"
+                        "<img src='data:image/png;base64,"
+                        + _img64 + "' style='" + _img_style
+                        + "animation:miraPulse 1.2s "
+                        "ease-in-out " + str(_pulses) + "'>")
+                else:
+                    _profile_img = (
+                        "<img src='data:image/png;base64,"
+                        + _img64 + "' style='" + _img_style
+                        + "'>")
+            except Exception:
+                _profile_img = ""
+        st.markdown(
+            "<div style='text-align:center;"
+            "padding:0.1rem 0 0.2rem'>"
+            + _profile_img
+            + "<div style='font-size:1.35rem;"
+            "font-weight:700;margin-top:0.45rem'>"
+            "Mira</div>"
+            "<div style='color:#3B63D6;font-size:0.85rem;"
+            "margin-top:0.1rem'>"
+            "\U0001F7E2 Your AI assistant"
+            " - ready to help</div></div>",
+            unsafe_allow_html=True)
+        st.divider()
+        # v68: if a page change (or a panel close)
+        # reloaded the call window mid-call, say so
+        # once - the flag is consumed here, so the
+        # caption shows a single time. v69: page
+        # changes no longer reload the window (Part
+        # 10 is emitted before the branches), so the
+        # flag now means the panel was closed
+        # mid-call, and the words say that.
+        if st.session_state.pop(
+                "mira_call_interrupted", False):
+            st.caption(
+                "\U0001F4DE When the panel closed, the "
+                "call window restarted and the spoken "
+                "call ended - but nothing is lost: "
+                "our chat is still below, and your "
+                "results are still on the pages. Tap "
+                "Call Mira and we pick up from there.")
+        st.toggle("\U0001F50A Mira speaks her replies",
+                  key="mira_voice_on", value=True)
+        # v62: pick the call language before calling.
+        # English = the original call (Asteria voice).
+        # Hindi = a Hindi call end to end: Anjali's
+        # Indian Hindi voice, Hindi listening, and
+        # replies in Devanagari Hindi.
+        st.radio("\U0001F5E3 Call language",
+                 ["English", "हिंदी (Hindi)"],
+                 key="mira_call_lang", horizontal=True,
+                 help="Choose before you tap Call Mira. "
+                      "Pick Hindi for a caller who speaks "
+                      "Hindi: Mira then speaks Hindi in "
+                      "an Indian voice for the whole "
+                      "call, instead of Hindi in her "
+                      "English voice.")
+        if st.session_state.get("mira_call"):
+            import time as _time
+            # v48: local call mode skips the token grant
+            # (a Default-role key cannot mint one) and
+            # connects with the raw key instead. Local
+            # mode OFF = the v47 token flow, unchanged.
+            _local_call = bool(st.session_state.get(
+                "mira_local_call"))
+            _tok = None
+            if _local_call:
+                _tok = _raw_key()
+                if not _tok:
+                    st.session_state["mira_call"] = False
+                    st.error("\U0001F4DE No Deepgram API key "
+                             "found for local call mode. Add "
+                             "DEEPGRAM_API_KEY to the .env "
+                             "file on this computer, then tap "
+                             "Call Mira again.")
+            else:
+                _tok = st.session_state.get("mira_call_token")
+                _tok_age = _time.time() - st.session_state.get(
+                    "mira_call_token_at", 0)
+                if not _tok or (_tok_age > 120 and not
+                                st.session_state.get(
+                                    "mira_call_html")):
+                    _tok, _tok_err = _call_token()
+                    if _tok_err or not _tok:
+                        st.session_state["mira_call"] = False
+                        st.error("\U0001F4DE " + (
+                            _tok_err or
+                            "Could not start the call."))
+                        _tok = None
+                    else:
+                        st.session_state["mira_call_token"] = (
+                            _tok)
+                        st.session_state[
+                            "mira_call_token_at"] = (
+                            _time.time())
+            if _tok:
+                import json as _json
+                # v63: build the call card ONCE per call
+                # and pin the finished HTML in the
+                # session. While a call is live, every
+                # rerun re-renders this exact string, so
+                # the card's iframe keeps its identity
+                # and the live call is never reloaded by
+                # an unrelated interaction - and the
+                # avatar file is read only once per call
+                # instead of on every pass. The token
+                # only has to be valid for the handshake
+                # (see voice.call_token), so a pinned
+                # card stays valid for the whole call.
+                _call_html = st.session_state.get(
+                    "mira_call_html")
+                if not _call_html:
+                    _avatar64 = ""
+                    if _MIRA_AVATAR:
+                        try:
+                            import base64 as _b64
+                            _avatar64 = (
+                                "data:image/png;base64,"
+                                + _b64.b64encode(open(
+                                    _MIRA_AVATAR, "rb").read()
+                                ).decode())
+                        except Exception:
+                            _avatar64 = ""
+                    _call_html = _MIRA_CALL_HTML.replace(
+                        "__TOKEN__", _tok).replace(
+                        "__SUBPROTO__",
+                        "token" if _local_call else "bearer"
+                        ).replace(
+                        "__AVATAR__", _avatar64).replace(
+                        "__SETTINGS__",
+                        _json.dumps(
+                            _v68_call_settings()))
+                    st.session_state["mira_call_html"] = (
+                        _call_html)
+                try:
+                    import streamlit.components.v1 as _components
+                    _components.html(_call_html, height=460)
+                except Exception:
+                    st.caption("The call window could not "
+                               "load here.")
+                st.button("\U0001F4F4 End call",
+                          key="mira_call_hide_btn",
+                          on_click=_mira_end_call)
+        elif st.button("\U0001F4DE Call Mira",
+                       key="mira_call_btn",
+                       on_click=_mira_start_call,
+                       help="Talk to Mira out loud, hands-free"):
+            pass  # v63: _mira_start_call (on_click) starts it
+        st.checkbox("\U0001F4BB Local call mode"
+                    " - this computer only",
+                    key="mira_local_call", value=False,
+                    help="Only for the app running on your "
+                         "own computer: the call connects "
+                         "with your Deepgram key directly, "
+                         "because a standard key cannot "
+                         "mint call tokens.")
+        if st.session_state.get("mira_local_call"):
+            st.caption("Local mode uses your API key "
+                       "directly in this browser, on this "
+                       "computer only. Do not use it on "
+                       "the public or shared site.")
+        # --- v50: attach a photo, PDF or CSV for Mira ---
+        # The expander holds a file uploader and a camera
+        # input (on a phone the camera opens the real
+        # camera). Whichever changed most recently wins,
+        # tracked by a content signature per widget. The
+        # normalized attachment stays in
+        # session_state["mira_attachment"] until the user
+        # removes it, so follow-up questions about the
+        # same file keep working.
+        with st.expander("\u2795 Attach a photo, PDF or CSV"):
+            _mira_up = st.file_uploader(
+                "Attach a photo, PDF or CSV",
+                type=["png", "jpg", "jpeg", "pdf", "csv"],
+                key="mira_file", label_visibility="collapsed")
+            # v50.1: a rendered st.camera_input shows a
+            # live camera preview immediately, which put
+            # people on camera just for opening this
+            # section. The camera now only exists on the
+            # page when the user ticks the box below.
+            # Unticked, _mira_cam stays None - exactly
+            # what the change detection after the
+            # expander already treats as "no new camera
+            # photo" - so hiding the camera can never
+            # clear an existing attachment.
+            _mira_cam = None
+            if st.checkbox("\U0001F4F7 Take a photo",
+                           key="mira_cam_on", value=False):
+                _mira_cam = st.camera_input(
+                    "\U0001F4F7 Or take a photo",
+                    key="mira_cam")
+        for _att_src, _att_up in (("file", _mira_up),
+                                  ("cam", _mira_cam)):
+            if _att_up is not None:
+                try:
+                    _att_raw = _att_up.getvalue()
+                except Exception:
+                    _att_raw = None
+                if _att_raw:
+                    import hashlib as _att_hl
+                    _att_sig = _att_hl.md5(_att_raw).hexdigest()
+                    _att_seen = "mira_att_seen_" + _att_src
+                    if (st.session_state.get(_att_seen)
+                            != _att_sig):
+                        st.session_state[_att_seen] = _att_sig
+                        try:
+                            st.session_state[
+                                "mira_attachment"] = (
+                                _panel_make_attachment(
+                                    getattr(_att_up, "name", "")
+                                    or "attachment",
+                                    _att_raw))
+                        except Exception as _att_err:
+                            st.warning(
+                                "\U0001F4CE I could not read "
+                                "that file: " + str(_att_err))
+        _mira_att = st.session_state.get("mira_attachment")
+        if _mira_att:
+            _att_cap_l, _att_cap_r = st.columns([5, 1])
+            with _att_cap_l:
+                st.caption("\U0001F4CE Attached: "
+                           + str(_mira_att.get("name", "file"))
+                           + " - ask me about it")
+            with _att_cap_r:
+                if st.button("\u2716 Remove",
+                             key="mira_att_remove"):
+                    st.session_state["mira_attachment"] = None
+                    st.rerun()
+        if not st.session_state["panel_msgs"]:
+            with st.chat_message("assistant", avatar=_MIRA_AVATAR):
+                st.write("Hi! \U0001F44B I'm Mira, your AI assistant. "
+                         "Ask me anything about your books - an "
+                         "error, an unmatched item, or a draft "
+                         "journal. Type below, or tap the "
+                         "microphone and speak. I draft - you "
+                         "review and decide.")
+        for _msg in st.session_state["panel_msgs"]:
+            _m_avatar = (_MIRA_AVATAR
+                         if _msg["role"] == "assistant" else None)
+            with st.chat_message(_msg["role"], avatar=_m_avatar):
+                st.write(_msg["text"])
+        _say_text = st.session_state.pop("mira_say", None)
+        if _say_text and st.session_state.get(
+                "mira_voice_on", True):
+            _audio, _speak_err = _speak_voice(_say_text)
+            if _audio:
+                try:
+                    st.audio(_audio, format="audio/mp3",
+                             autoplay=True)
+                except TypeError:
+                    st.audio(_audio, format="audio/mp3")
+            elif _speak_err:
+                st.caption("\U0001F507 " + _speak_err)
+        with st.form("panel_form", clear_on_submit=True):
+            _typed = st.text_input(
+                "Message", label_visibility="collapsed",
+                placeholder="Type your question...")
+            _sent = st.form_submit_button("Send")
+        _mira_att_now = st.session_state.get("mira_attachment")
+        if _sent and ((_typed and _typed.strip())
+                      or _mira_att_now):
+            _question = (
+                _typed.strip() if _typed and _typed.strip()
+                else "Please read the attached file and tell "
+                     "me what it is and the key details I "
+                     "should know.")
+            _shown = _question
+            if _mira_att_now:
+                _shown = ("\U0001F4CE "
+                          + str(_mira_att_now.get("name", "file"))
+                          + " - " + _question)
+            st.session_state["panel_msgs"].append(
+                {"role": "user", "text": _shown})
+            with st.spinner("Thinking..."):
+                if _mira_att_now:
+                    _reply = _panel_ask_attach(
+                        _question, _mira_att_now,
+                        _panel_history_text(
+                            st.session_state[
+                                "panel_msgs"][:-1]))
+                else:
+                    _reply = _panel_ask(
+                        _question,
+                        _panel_history_text(
+                            st.session_state[
+                                "panel_msgs"][:-1]))
+            st.session_state["panel_msgs"].append(
+                {"role": "assistant", "text": _reply})
+            if st.session_state.get("mira_voice_on", True):
+                st.session_state["mira_say"] = _reply
+            st.rerun()
+        st.caption("\U0001F3A4 Or ask with your voice - tap the "
+                   "microphone, speak, then tap stop.")
+        _voice = st.audio_input("Ask with your voice",
+                                label_visibility="collapsed",
+                                key="panel_voice")
+        if _voice is not None:
+            import hashlib as _hashlib
+            _sig = _hashlib.md5(_voice.getvalue()).hexdigest()
+            if st.session_state.get("panel_voice_sig") != _sig:
+                st.session_state["panel_voice_sig"] = _sig
+                with st.spinner("Listening..."):
+                    _heard, _voice_err = _transcribe_voice(
+                        _voice.getvalue())
+                if _voice_err:
+                    st.error(_voice_err)
+                elif _heard:
+                    st.session_state["panel_msgs"].append(
+                        {"role": "user", "text": _heard})
+                    with st.spinner("Thinking..."):
+                        if st.session_state.get(
+                                "mira_attachment"):
+                            _voice_reply = _panel_ask_attach(
+                                _heard,
+                                st.session_state[
+                                    "mira_attachment"],
+                                _panel_history_text(
+                                    st.session_state[
+                                        "panel_msgs"][:-1]))
+                        else:
+                            _voice_reply = _panel_ask(
+                                _heard,
+                                _panel_history_text(
+                                    st.session_state[
+                                        "panel_msgs"][:-1]))
+                    st.session_state["panel_msgs"].append(
+                        {"role": "assistant",
+                         "text": _voice_reply})
+                    if st.session_state.get(
+                            "mira_voice_on", True):
+                        st.session_state["mira_say"] = (
+                            _voice_reply)
+                    st.rerun()
+                else:
+                    st.caption("I could not hear any speech in "
+                               "that recording - please try again.")
+        # Keep the newest message in view, like a chat app.
+        try:
+            import streamlit.components.v1 as _components
+            _components.html(
+                "<script>"
+                "const p = window.parent.document.querySelector("
+                "'.st-key-assistant_panel');"
+                "if (p) { p.scrollTop = p.scrollHeight; }"
+                "</script>",
+                height=0,
+            )
+        except Exception:
+            pass
 
 if _page == "Dashboard":
     st.write(
@@ -4699,1784 +6516,6 @@ elif _page == "Settings":
         "no-income-tax states are calculated today; every "
         "other state shows a warning instead of a made-up "
         "number.")
-
-# --- Part 10: chat assistant ---
-# The assistant now lives in the floating panel at the end of
-# this file (round button, bottom-right). It still uses
-# src/chat.py ask_chat as its brain.
-
-
-# --- Floating assistant panel (v1.6 step 1: text chat) ---
-# A round button fixed at the bottom-right opens a chat panel
-# docked on the right side: header on top, chat in the middle,
-# type-and-Send box at the bottom. Brain: src/chat.py ask_chat.
-from src.chat import ask_chat as _panel_ask
-from src.chat import ask_chat_with_attachment as _panel_ask_attach
-from src.chat import attachment_from_bytes as _panel_make_attachment
-from src.voice import transcribe as _transcribe_voice
-from src.voice import speak as _speak_voice
-from src.voice import call_token as _call_token
-from src.voice import raw_key as _raw_key
-
-# --- v47: Call Mira - real-time voice conversation ---
-# A "Call Mira" button in the panel mints a short-lived
-# Deepgram token (voice.call_token) and renders the call
-# card below: the browser talks straight to the Deepgram
-# Voice Agent API (listen nova-3, think Claude Haiku,
-# speak aura-asteria-en - Mira's v46 voice). The real
-# API key never leaves the server.
-_MIRA_CALL_SETTINGS = {
-    "type": "Settings",
-    "experimental": True,
-    "audio": {
-        "input": {"encoding": "linear16",
-                  "sample_rate": 16000},
-        "output": {"encoding": "linear16",
-                   "sample_rate": 24000,
-                   "container": "none"},
-    },
-    "agent": {
-        "listen": {"provider": {"type": "deepgram",
-                                "model": "nova-3",
-                                "language": "multi"}},
-        "think": {
-            "provider": {"type": "anthropic",
-                         "model": "claude-haiku-4-5",
-                         "temperature": 0.6},
-            "prompt": 'You are Mira, the friendly AI assistant inside an accounting agent. If anyone asks your name or who you are, say: I am Mira. You are warm and encouraging. You are speaking out loud in a live voice call, so keep every reply short: one to three sentences, in simple, plain, spoken language. Never use markdown, bullet points, numbered lists, headings, or symbols. Say amounts and numbers naturally, the way a person says them out loud. Ask one question at a time. You help with accounting questions: what an error means, why an item did not match, what a draft journal means, and month-end close steps, explained one step at a time. You draft and suggest only - the accountant reviews and decides; you never post, send, pay, or change anything yourself. If you do not know something, say so simply and suggest what to check. The user may speak to you in English or in Hindi, and your listening understands both. If the user speaks Hindi, reply in Hindi written in Latin letters only (Roman Hindi, the way people type Hinglish), never in Devanagari script, because your voice reads Latin letters naturally and cannot read Devanagari. Keep Hindi replies to one to three short sentences, and keep accounting words like debit, credit and reconciliation in English. If the user speaks English, reply in English. Switch languages whenever the user does, and never comment on the switch.',
-        },
-        "speak": {"provider": {"type": "deepgram",
-                               "model": "aura-asteria-en"}},
-        "greeting": "Hi! I'm Mira, your AI assistant. Ask me anything about your books.",
-    },
-}
-
-
-def _v66_fmt_amount(_value):
-    """One amount as plain text for the call
-    notes (v66): 250.0 -> "250.00", -500.0 ->
-    "-500.00", anything unreadable -> "" (the
-    line is still worth reading out without
-    it)."""
-    try:
-        return "%.2f" % float(_value)
-    except Exception:
-        return ""
-
-
-def _v66_count(_thing):
-    """len() that never raises (v66)."""
-    try:
-        return len(_thing)
-    except Exception:
-        return 0
-
-
-def _v66_record_lines(_records, _limit=40):
-    """'date description amount' lines for a
-    list of record dicts - the shape the pages
-    store their lines in - capped per section
-    so no page can crowd out the rest of the
-    call note (v66)."""
-    _out = []
-    for _rec in (_records or [])[:_limit]:
-        try:
-            _parts = []
-            _date = _rec.get("date")
-            if _date:
-                _parts.append(str(_date))
-            for _key in ("description", "vendor",
-                         "party", "name"):
-                _val = _rec.get(_key)
-                if _val:
-                    _parts.append(str(_val))
-                    break
-            _amt = ""
-            for _key in ("amount", "total",
-                         "remaining",
-                         "invoice_amount"):
-                if _rec.get(_key) is not None:
-                    _amt = _v66_fmt_amount(
-                        _rec.get(_key))
-                    if _amt:
-                        break
-            if _amt:
-                _parts.append(_amt)
-            if _parts:
-                _out.append(" ".join(_parts))
-        except Exception:
-            continue
-    return _out
-
-
-def _v66_frame_records(_frame, _limit=40):
-    """A stored results table (a pandas
-    DataFrame on the pages that keep one) as
-    plain record dicts (v66). Duck-typed - no
-    imports, never raises - so the call-settings
-    segment stays self-contained."""
-    try:
-        if _frame is None:
-            return []
-        if isinstance(_frame, list):
-            return list(_frame)[:_limit]
-        _to_dict = getattr(_frame, "to_dict", None)
-        if _to_dict is not None:
-            return list(_to_dict("records"))[:_limit]
-    except Exception:
-        return []
-    return []
-
-
-def _mira_workspace_note():
-    """Plain-text summary of the user's current
-    working data, for the Call Mira prompt (v66).
-
-    Until v66 the call knew only a file attached
-    in Mira's own panel (v50.2): the pages'
-    uploads and results never reached the call,
-    so on the Credit Card page Mira answered
-    "which transaction is missing?" with "I can't
-    see your transactions or files" - while the
-    statement, the books and the run's unrecorded
-    charges sat in session state the whole time.
-    This builder reads that session state at call
-    start (the v50.2 snapshot rule: what was
-    uploaded and run BEFORE the call is what Mira
-    can see) and writes it down the way the pages
-    show it. Every section sits behind its own
-    guard - a surprise in one page's stored shape
-    costs that section, never the call - and the
-    builder returns "" when the session holds no
-    page data at all, so a data-free session
-    produces exactly the settings it produced
-    before v66."""
-    _ss = st.session_state
-    _sections = []
-
-    # --- Credit Card Reconciliation ---
-    try:
-        _card = _ss.get("card_result")
-        if _card:
-            _stmt = _card.get("statement") or []
-            _books = _card.get("books") or []
-            _pairs = _card.get("pairs") or []
-            _su = _card.get("statement_unmatched") or []
-            _bu = _card.get("book_unmatched") or []
-            _sec = ["CREDIT CARD RECONCILIATION"
-                    " - the user's latest run on"
-                    " the Credit Card page:"]
-            _sec.append("Statement lines ("
-                        + str(len(_stmt)) + "):")
-            _sec += _v66_record_lines(_stmt)
-            _sec.append("Books records ("
-                        + str(len(_books)) + "):")
-            _sec += _v66_record_lines(_books)
-            _sec.append("Matched pairs ("
-                        + str(len(_pairs)) + "):")
-            for _p in _pairs[:40]:
-                _s = _p.get("statement") or {}
-                _b = _p.get("book") or {}
-                _sec.append(
-                    "- statement: "
-                    + " ".join(_v66_record_lines([_s]))
-                    + " = book: "
-                    + " ".join(_v66_record_lines([_b])))
-            _unch = [_s for _s in _su
-                     if (_s.get("amount") or 0) > 0]
-            _uno = [_s for _s in _su
-                    if (_s.get("amount") or 0) <= 0]
-            _sec.append(
-                "Statement charges with NO book"
-                " record - possible unrecorded"
-                " charges ("
-                + str(len(_unch)) + "):")
-            _sec += _v66_record_lines(_unch)
-            if _uno:
-                _sec.append(
-                    "Statement payments/credits with"
-                    " no book record ("
-                    + str(len(_uno)) + "):")
-                _sec += _v66_record_lines(_uno)
-            _sec.append(
-                "Book records with no statement"
-                " line (" + str(len(_bu)) + "):")
-            _sec += _v66_record_lines(_bu)
-            _tie = _card.get("tie_out") or {}
-            if _tie.get("available"):
-                _sec.append(
-                    "Tie-out: opening balance "
-                    + _v66_fmt_amount(
-                        _tie.get("opening"))
-                    + "; opening plus the statement"
-                    " lines gives a computed closing"
-                    " of "
-                    + _v66_fmt_amount(
-                        _tie.get("closing_computed"))
-                    + "; the statement's closing"
-                    " balance is "
-                    + _v66_fmt_amount(
-                        _tie.get("closing_stated"))
-                    + ("; it ties out exactly."
-                       if _tie.get("ok") else
-                       "; it is off by "
-                       + _v66_fmt_amount(abs(
-                           _tie.get("difference")
-                           or 0)) + "."))
-            else:
-                _sec.append(
-                    "The statement file carried no"
-                    " opening/closing balances, so"
-                    " the balance tie-out could not"
-                    " be checked.")
-            _sections.append("\n".join(_sec))
-        else:
-            _cs = _ss.get("card_stmt") or {}
-            _cb = _ss.get("card_books") or {}
-            _srecs = _cs.get("records")
-            _brecs = _cb.get("records")
-            if _srecs or _brecs:
-                _sec = ["CREDIT CARD PAGE - files"
-                        " the user uploaded and the"
-                        " app read, but the user has"
-                        " NOT pressed Run yet, so"
-                        " there is no matching or"
-                        " tie-out yet:"]
-                if _srecs:
-                    _sec.append(
-                        "Statement lines ("
-                        + str(len(_srecs)) + "):")
-                    _sec += _v66_record_lines(_srecs)
-                if _brecs:
-                    _sec.append(
-                        "Books records ("
-                        + str(len(_brecs)) + "):")
-                    _sec += _v66_record_lines(_brecs)
-                _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    # --- Month-End Close run ---
-    try:
-        _res = _ss.get("result")
-        if _res:
-            _sec = ["MONTH-END CLOSE - the user's"
-                    " latest run:"]
-            _sec.append(
-                "Matched lines: "
-                + str(_v66_count(_res.get("matched")))
-                + ". Unmatched lines: "
-                + str(_v66_count(
-                    _res.get("unmatched"))) + ".")
-            _proof = _v66_frame_records(
-                _res.get("proof"), 100)
-            if _proof:
-                _diff = _v66_fmt_amount(
-                    _proof[-1].get("amount"))
-                if _diff:
-                    _sec.append(
-                        "Unexplained difference"
-                        " (must be 0): " + _diff
-                        + ".")
-            _un = _v66_record_lines(
-                _v66_frame_records(
-                    _res.get("unmatched"), 25), 25)
-            if _un:
-                _sec.append("Unmatched lines:")
-                _sec += _un
-            _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    # --- Bank Reconciliation statement reader ---
-    try:
-        _stmt_r = _ss.get("stmt_result") or {}
-        _recs = _v66_frame_records(
-            _stmt_r.get("frame"), 40)
-        if _recs:
-            _sec = ["BANK STATEMENT - the lines"
-                    " the Bank Reconciliation page"
-                    " read from the user's uploaded"
-                    " statement:"]
-            _sec += _v66_record_lines(_recs)
-            _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    # --- Accounts Payable / Receivable ---
-    try:
-        _apar = _ss.get("apar_result")
-        if _apar:
-            _detail = _apar.get("detail")
-            _open = _apar.get("open")
-            _unm = _apar.get("unmatched")
-            _sec = ["ACCOUNTS PAYABLE / RECEIVABLE"
-                    " - the user's latest run:"]
-            _line = (str(_v66_count(_detail))
-                     + " bills/invoices")
-            try:
-                _tot = float(
-                    _detail["invoice_amount"].sum())
-                _line += (" totalling "
-                          + _v66_fmt_amount(_tot))
-            except Exception:
-                pass
-            _line += ("; " + str(_v66_count(_open))
-                      + " still open")
-            try:
-                _otot = float(_open["remaining"].sum())
-                _line += (" with "
-                          + _v66_fmt_amount(_otot)
-                          + " remaining")
-            except Exception:
-                pass
-            _line += ("; " + str(_v66_count(_unm))
-                      + " payment(s) matched nothing.")
-            _sec.append(_line)
-            _open_lines = _v66_record_lines(
-                _v66_frame_records(_open, 20), 20)
-            if _open_lines:
-                _sec.append("Open items:")
-                _sec += _open_lines
-            _unm_lines = _v66_record_lines(
-                _v66_frame_records(_unm, 20), 20)
-            if _unm_lines:
-                _sec.append(
-                    "Payments that matched nothing:")
-                _sec += _unm_lines
-            for _w in (_apar.get("dup_warnings")
-                       or [])[:10]:
-                _msg = (_w.get("message")
-                        if isinstance(_w, dict)
-                        else str(_w))
-                if _msg:
-                    _sec.append(
-                        "Duplicate warning: "
-                        + str(_msg))
-            _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    # --- Receipt Reader ---
-    try:
-        _rc = _ss.get("rcpt_result") or {}
-        _recs = _v66_frame_records(
-            _rc.get("frame"), 40)
-        if _recs:
-            _sec = ["RECEIPTS - the receipts the"
-                    " Receipt Reader page"
-                    " extracted:"]
-            _sec += _v66_record_lines(_recs)
-            _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    # --- Invoice Reader ---
-    try:
-        _iv = _ss.get("inv_result") or {}
-        _recs = _v66_frame_records(
-            _iv.get("frame"), 40)
-        if _recs:
-            _sec = ["INVOICES - the invoices the"
-                    " Invoice Reader page"
-                    " extracted:"]
-            _sec += _v66_record_lines(_recs)
-            _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    # --- Payroll ---
-    try:
-        _pay = _ss.get("pay_result")
-        if _pay:
-            _who = _ss.get("pay_result_name") or ""
-            _sec = ["PAYROLL - the latest paycheck"
-                    " calculation"
-                    + (" for " + str(_who)
-                       if _who else "")
-                    + ":"]
-            _bits = []
-            for _label, _key in (
-                    ("Gross pay", "gross"),
-                    ("Federal withholding",
-                     "federal"),
-                    ("State tax", "state_tax"),
-                    ("Total withheld",
-                     "total_withheld"),
-                    ("Net pay", "net")):
-                _amt = _v66_fmt_amount(
-                    _pay.get(_key))
-                if _amt:
-                    _bits.append(_label + " " + _amt)
-            if _bits:
-                _sec.append("; ".join(_bits) + ".")
-                _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    # --- Cash-Flow Lookahead ---
-    try:
-        _cf = _ss.get("cf_result")
-        if _cf:
-            _proj = _cf.get("projection") or {}
-            if _proj:
-                _sec = ["CASH-FLOW LOOKAHEAD - the"
-                        " latest projection:"]
-                _sec.append(
-                    "Opening "
-                    + _v66_fmt_amount(
-                        (_proj.get("opening_cents")
-                         or 0) / 100.0)
-                    + "; projected closing on "
-                    + str(_proj.get("end"))
-                    + " is "
-                    + _v66_fmt_amount(
-                        (_proj.get("closing_cents")
-                         or 0) / 100.0)
-                    + ".")
-                _low = _proj.get("lowest") or {}
-                if _low:
-                    _sec.append(
-                        "Lowest projected balance: "
-                        + _v66_fmt_amount(
-                            (_low.get("amount_cents")
-                             or 0) / 100.0)
-                        + " on "
-                        + str(_low.get("date")) + ".")
-                for _flag in (
-                        _proj.get("flags") or [])[:5]:
-                    _msg = (_flag.get("message")
-                            if isinstance(_flag, dict)
-                            else str(_flag))
-                    if _msg:
-                        _sec.append("Flag: "
-                                    + str(_msg))
-                _sections.append("\n".join(_sec))
-    except Exception:
-        pass
-
-    if not _sections:
-        return ""
-    _note = (
-        "\n\n--- WORKSPACE DATA ---\n"
-        "The user is working in this app right"
-        " now. What follows is their current"
-        " working data, captured when this call"
-        " started: the files they uploaded and"
-        " the results of the runs they already"
-        " did on the pages. Answer questions"
-        " about their transactions, amounts and"
-        " results from this data - it is right"
-        " here, so do not say you cannot see"
-        " their files or transactions. If they"
-        " upload or run something new during"
-        " this call you will not see it until"
-        " the next call; if they ask about"
-        " something that is not in this data,"
-        " say it is not in what was uploaded"
-        " and run before this call started.\n"
-        + "\n\n".join(_sections))
-    if len(_note) > 9000:
-        _note = (_note[:9000]
-                 + "\n[more data was left out -"
-                 " the pages themselves show"
-                 " everything]")
-    return _note
-
-
-def _mira_call_settings():
-    """Settings dict for the Call Mira payload (v50.2).
-
-    The live voice agent is a separate conversation and
-    cannot see panel uploads on its own, so when the
-    user attached a file before the call, the think
-    prompt gains an "ATTACHED FILE" note with the
-    file's content: CSV text directly (truncated), or
-    a one-time spoken-briefing description for a photo
-    or PDF, cached in session state by the attachment's
-    content signature so repeat calls do not re-bill.
-    With no attachment - or if anything goes wrong
-    while building the note - the original settings are
-    returned untouched: a call must never break over
-    this feature.
-    """
-    try:
-        _att = st.session_state.get("mira_attachment")
-        if not _att:
-            return _MIRA_CALL_SETTINGS
-        import copy as _copy
-        import hashlib as _hl
-
-        _kind = str(_att.get("kind", ""))
-        _name = str(_att.get("name", "file"))
-        _sig = _hl.md5((
-            _kind + "|" + _name + "|"
-            + str(_att.get("data_b64")
-                  or _att.get("text") or "")
-        ).encode("utf-8", "replace")).hexdigest()
-        _content = None
-        if _kind == "csv_text":
-            _content = str(_att.get("text") or "")
-            if len(_content) > 6000:
-                _content = (_content[:6000]
-                            + "\n[truncated]")
-        elif _kind in ("image", "pdf"):
-            if (st.session_state.get(
-                    "mira_call_att_sig") == _sig
-                    and st.session_state.get(
-                        "mira_call_att_note")):
-                _content = st.session_state[
-                    "mira_call_att_note"]
-            else:
-                _desc = _panel_ask_attach(
-                    "Describe this file in detail for a "
-                    "voice briefing: read out all visible "
-                    "text, names, dates, numbers and "
-                    "totals exactly.", _att)
-                if (not _desc
-                        or str(_desc).startswith(
-                            "No API key found")):
-                    return _MIRA_CALL_SETTINGS
-                _content = str(_desc)
-                st.session_state["mira_call_att_sig"] = (
-                    _sig)
-                st.session_state["mira_call_att_note"] = (
-                    _content)
-        if not _content:
-            return _MIRA_CALL_SETTINGS
-        _note = (
-            "\n\n--- ATTACHED FILE ---\n"
-            "The user attached a file named \"" + _name
-            + "\" in the chat panel before this call. "
-            "Its content follows. When the user says "
-            "'the photo I sent', 'the file I sent', or "
-            "asks about what they uploaded, answer from "
-            "this content. Do not say you cannot see "
-            "attachments - for this call, the file's "
-            "content is right here.\n"
-            + _content)
-        if len(_note) > 8000:
-            _note = _note[:8000]
-        _settings = _copy.deepcopy(_MIRA_CALL_SETTINGS)
-        _settings["agent"]["think"]["prompt"] = (
-            _MIRA_CALL_SETTINGS["agent"]["think"]["prompt"]
-            + _note)
-        return _settings
-    except Exception:
-        return _MIRA_CALL_SETTINGS
-
-
-# --- v62: the Hindi call --------------------------------
-# The English call above keeps ONE voice (Asteria),
-# so its Hindi can only be Roman Hindi read by an
-# English voice - the American-accent Hindi Lovish's
-# father cannot follow. The panel therefore offers a
-# call-language choice before the call (the radio
-# below the voice toggle): "English" returns the
-# original settings untouched; "Hindi" rebuilds them
-# around Deepgram's Indian Hindi voice for the whole
-# call - speak provider version "v2" with model
-# flux-anjali-hi (the documented Voice Agent shape
-# for Flux voices), listen language "hi" (the
-# documented best-accuracy choice when the input
-# language is known), a think prompt that converses
-# in Hindi written in Devanagari - which the Hindi
-# voice reads natively - and a Hindi greeting. The
-# v50.2 attached-file note, when present, is carried
-# over onto the Hindi prompt unchanged.
-_MIRA_CALL_PROMPT_HI = (
-    'You are Mira, the friendly AI assistant inside '
-    'an accounting agent. If anyone asks your name '
-    'or who you are, say it in Hindi: Main Mira '
-    'hoon. You are warm and encouraging. You are '
-    'speaking out loud in a live voice call, so keep '
-    'every reply short: one to three sentences, in '
-    'simple, plain, spoken language. This is a '
-    'Hindi call: always reply in Hindi written in '
-    'Devanagari script, because your voice is a '
-    'Hindi voice and reads Devanagari natively. '
-    'Never use markdown, bullet points, numbered '
-    'lists, headings, or symbols. Say amounts and '
-    'numbers naturally, the way a person says them '
-    'out loud in Hindi. Ask one question at a time. '
-    'You help with accounting questions: what an '
-    'error means, why an item did not match, what a '
-    'draft journal means, and month-end close '
-    'steps, explained one step at a time. Keep '
-    'accounting words like debit, credit, journal '
-    'and reconciliation in their usual English '
-    'form. You draft and suggest only - the '
-    'accountant reviews and decides; you never '
-    'post, send, pay, or change anything yourself. '
-    'If you do not know something, say so simply '
-    'in Hindi and suggest what to check. If the '
-    'user speaks English, answer briefly in '
-    'English - your voice will read it with an '
-    'Indian accent - and then continue in Hindi.')
-_MIRA_CALL_GREETING_HI = (
-    "नमस्ते! मैं मीरा हूँ, आपकी AI सहायक। "
-    "अपने खातों के बारे में मुझसे कुछ भी पूछिए।")
-
-
-def _mira_call_settings_any_base():
-    """Call settings for the panel's chosen call
-    language (v62). The English call returns exactly
-    what _mira_call_settings() has always returned.
-    The Hindi call returns a rebuilt copy: Hindi
-    listen language, the Flux Anjali speak voice,
-    the Hindi think prompt and greeting, with any
-    attached-file note carried over verbatim. Any
-    surprise falls back to the English settings - a
-    call must never break over this choice."""
-    _settings = _mira_call_settings()
-    try:
-        _lang = str(st.session_state.get(
-            "mira_call_lang", ""))
-        if not _lang.startswith("हिंदी"):
-            return _settings
-        import copy as _copy_hi
-        _hi = _copy_hi.deepcopy(_settings)
-        _agent = _hi["agent"]
-        _agent["listen"]["provider"]["language"] = (
-            "hi")
-        _agent["speak"]["provider"] = {
-            "type": "deepgram", "version": "v2",
-            "model": "flux-anjali-hi"}
-        _note = ""
-        _mark = _agent["think"]["prompt"].find(
-            "\n\n--- ATTACHED FILE ---")
-        if _mark >= 0:
-            _note = _agent["think"]["prompt"][_mark:]
-        _agent["think"]["prompt"] = (
-            _MIRA_CALL_PROMPT_HI + _note)
-        _agent["greeting"] = _MIRA_CALL_GREETING_HI
-        return _hi
-    except Exception:
-        return _settings
-
-
-def _mira_call_settings_any():
-    """Call settings in the panel's chosen
-    language, with the pages' working data
-    appended (v66).
-
-    The v62 function above (now
-    _mira_call_settings_any_base) picks the voice
-    and prompt for the chosen language and
-    carries the v50.2 attached-file note over.
-    What it never carried was the PAGES' data -
-    the uploads and results on the app's pages -
-    so a call started on the Credit Card page
-    knew nothing about the statement, the books
-    or the run, and Mira told the user she could
-    not see his transactions at all. The
-    workspace note (see _mira_workspace_note) is
-    appended here, after the language rebuild,
-    on a deep copy: the English and Hindi calls
-    carry the same facts, the attached-file note
-    keeps its place ahead of the workspace note,
-    and the shared settings are never mutated.
-    Any surprise returns the base settings
-    untouched - a call must never break over
-    this feature."""
-    _settings = _mira_call_settings_any_base()
-    try:
-        _ws = _mira_workspace_note()
-        if not _ws:
-            return _settings
-        import copy as _copy66
-        _out = _copy66.deepcopy(_settings)
-        _out["agent"]["think"]["prompt"] = (
-            _out["agent"]["think"]["prompt"] + _ws)
-        return _out
-    except Exception:
-        return _settings
-
-
-_MIRA_CALL_HTML = """<style>
-  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
-  .mira-card { background: linear-gradient(160deg, #101014, #3A3A44);
-    border-radius: 18px; padding: 18px 16px 14px; color: #ffffff;
-    text-align: center; box-sizing: border-box; }
-  .mira-face { width: 120px; height: 120px; border-radius: 50%;
-    object-fit: cover; margin: 4px auto 8px; display: block;
-    background: #3A3A44; }
-  .mira-face-fallback { width: 120px; height: 120px; border-radius: 50%;
-    margin: 4px auto 8px; display: none; align-items: center;
-    justify-content: center; font-size: 52px; font-weight: 700;
-    color: #101014; background: #C9D7FC; }
-  @keyframes miraListen { 0%,100% { box-shadow: 0 0 0 0 rgba(77,124,254,.45); }
-    50% { box-shadow: 0 0 0 10px rgba(77,124,254,0); } }
-  @keyframes miraSpeak { 0%,100% { box-shadow: 0 0 0 0 rgba(77,124,254,.75), 0 0 22px 4px rgba(77,124,254,.5); }
-    50% { box-shadow: 0 0 0 14px rgba(77,124,254,0), 0 0 34px 10px rgba(77,124,254,.75); } }
-  .listening { animation: miraListen 2.2s ease-in-out infinite; }
-  .speaking { animation: miraSpeak 1.1s ease-in-out infinite; }
-  .mira-status { font-size: 15px; font-weight: 600; min-height: 20px; margin: 2px 0 8px; }
-  .mira-caps { text-align: left; background: rgba(0,0,0,.18);
-    border-radius: 10px; padding: 8px 10px; height: 112px;
-    overflow-y: auto; font-size: 13px; line-height: 1.45; }
-  .mira-caps .you { color: #C9D7FC; }
-  .mira-caps .mira { color: #ffffff; }
-  .mira-caps .who { font-weight: 700; opacity: .85; }
-  .mira-end { margin-top: 12px; background: #d64545; color: #ffffff;
-    border: none; border-radius: 999px; padding: 9px 22px;
-    font-size: 14px; font-weight: 700; cursor: pointer; }
-  .mira-end:disabled { opacity: .5; cursor: default; }
-  .mira-err { color: #ffd9d9; font-size: 13px; margin-top: 8px; min-height: 16px; }
-</style>
-<div class="mira-card" id="miraCard">
-  <img id="miraFace" class="mira-face" src="__AVATAR__" alt="Mira">
-  <div id="miraFaceFallback" class="mira-face-fallback">M</div>
-  <div id="miraStatus" class="mira-status">Connecting...</div>
-  <div id="miraCaps" class="mira-caps"><div data-ph="1" style="opacity:.75">Your conversation will appear here.</div></div>
-  <button id="miraEnd" class="mira-end">&#128244; End call</button>
-  <div id="miraErr" class="mira-err"></div>
-</div>
-<script>
-(function () {
-  var TOKEN = "__TOKEN__";
-  var SETTINGS = __SETTINGS__;
-  var WS_URL = "wss://agent.deepgram.com/v1/agent/converse";
-  var IN_RATE = 16000, OUT_RATE = 24000;
-  var statusEl = document.getElementById("miraStatus");
-  var capsEl = document.getElementById("miraCaps");
-  var errEl = document.getElementById("miraErr");
-  var faceEl = document.getElementById("miraFace");
-  var fbEl = document.getElementById("miraFaceFallback");
-  var endBtn = document.getElementById("miraEnd");
-  if (!faceEl.getAttribute("src")) {
-    faceEl.style.display = "none";
-    fbEl.style.display = "flex";
-  }
-  var ws = null, actx = null, micStream = null;
-  var micNode = null, micSrc = null;
-  var keepAlive = null, drainTimer = null;
-  var nextStart = 0, sources = [], serverDone = false;
-  var ended = false, ready = false;
-
-  function setStatus(t) { statusEl.textContent = t; }
-  function showErr(t) { errEl.textContent = t; }
-  function setFace(cls) {
-    faceEl.classList.remove("listening", "speaking");
-    fbEl.classList.remove("listening", "speaking");
-    if (cls) { faceEl.classList.add(cls); fbEl.classList.add(cls); }
-  }
-  function addCaption(who, text) {
-    var ph = capsEl.querySelector("[data-ph]");
-    if (ph) { ph.remove(); }
-    var div = document.createElement("div");
-    div.className = (who === "You") ? "you" : "mira";
-    var b = document.createElement("span");
-    b.className = "who";
-    b.textContent = who + ": ";
-    div.appendChild(b);
-    div.appendChild(document.createTextNode(text));
-    capsEl.appendChild(div);
-    while (capsEl.children.length > 8) {
-      capsEl.removeChild(capsEl.firstChild);
-    }
-    capsEl.scrollTop = capsEl.scrollHeight;
-  }
-
-  function playChunk(buf) {
-    if (!actx) { return; }
-    var n = Math.floor(buf.byteLength / 2);
-    if (n === 0) { return; }
-    var view = new DataView(buf);
-    var audioBuf = actx.createBuffer(1, n, OUT_RATE);
-    var ch = audioBuf.getChannelData(0);
-    for (var i = 0; i < n; i++) {
-      ch[i] = view.getInt16(i * 2, true) / 32768;
-    }
-    var src = actx.createBufferSource();
-    src.buffer = audioBuf;
-    src.connect(actx.destination);
-    var start = Math.max(actx.currentTime + 0.05, nextStart);
-    src.start(start);
-    nextStart = start + audioBuf.duration;
-    sources.push(src);
-    src.onended = function () {
-      var ix = sources.indexOf(src);
-      if (ix >= 0) { sources.splice(ix, 1); }
-    };
-    setFace("speaking");
-    setStatus("Mira is speaking...");
-  }
-  function flushPlayback() {
-    for (var i = 0; i < sources.length; i++) {
-      try { sources[i].onended = null; sources[i].stop(); } catch (e) {}
-    }
-    sources = [];
-    if (actx) { nextStart = actx.currentTime; }
-    serverDone = false;
-  }
-
-  function downsample(f32, fromRate) {
-    if (fromRate === IN_RATE) { return f32; }
-    var ratio = fromRate / IN_RATE;
-    var outLen = Math.floor(f32.length / ratio);
-    var out = new Float32Array(outLen);
-    for (var i = 0; i < outLen; i++) {
-      var pos = i * ratio;
-      var idx = Math.floor(pos);
-      var frac = pos - idx;
-      var a = f32[idx];
-      var b = (idx + 1 < f32.length) ? f32[idx + 1] : a;
-      out[i] = a + (b - a) * frac;
-    }
-    return out;
-  }
-  function floatTo16(f32) {
-    var out = new Int16Array(f32.length);
-    for (var i = 0; i < f32.length; i++) {
-      var s = Math.max(-1, Math.min(1, f32[i]));
-      out[i] = (s < 0) ? s * 32768 : s * 32767;
-    }
-    return out;
-  }
-  function startMic() {
-    micSrc = actx.createMediaStreamSource(micStream);
-    micNode = actx.createScriptProcessor(4096, 1, 1);
-    micSrc.connect(micNode);
-    micNode.connect(actx.destination);
-    micNode.onaudioprocess = function (e) {
-      if (!ready || !ws || ws.readyState !== 1) { return; }
-      var f32 = e.inputBuffer.getChannelData(0);
-      var i16 = floatTo16(downsample(f32, actx.sampleRate));
-      if (i16.length > 0) { ws.send(i16.buffer); }
-    };
-  }
-
-  function onMessage(ev) {
-    if (typeof ev.data !== "string") { playChunk(ev.data); return; }
-    var msg = null;
-    try { msg = JSON.parse(ev.data); } catch (e) { return; }
-    if (!msg || !msg.type) { return; }
-    if (msg.type === "Welcome") {
-      ws.send(JSON.stringify(SETTINGS));
-    } else if (msg.type === "SettingsApplied") {
-      ready = true;
-      setFace("listening");
-      setStatus("Listening - just talk");
-      startMic();
-    } else if (msg.type === "ConversationText") {
-      if (msg.content) {
-        addCaption(msg.role === "user" ? "You" : "Mira", msg.content);
-      }
-    } else if (msg.type === "UserStartedSpeaking") {
-      flushPlayback();
-      setFace("listening");
-      setStatus("Listening - just talk");
-    } else if (msg.type === "AgentThinking") {
-      if (sources.length === 0) { setStatus("Mira is thinking..."); }
-    } else if (msg.type === "AgentStartedSpeaking") {
-      setFace("speaking");
-      setStatus("Mira is speaking...");
-    } else if (msg.type === "AgentAudioDone") {
-      serverDone = true;
-    } else if (msg.type === "Error") {
-      showErr("Something went wrong on the call: " +
-        (msg.description || msg.message || "connection error") +
-        ". You can end the call and try again.");
-    }
-  }
-
-  function endCall() {
-    if (ended) { return; }
-    ended = true;
-    if (keepAlive) { clearInterval(keepAlive); }
-    if (drainTimer) { clearInterval(drainTimer); }
-    if (micNode) { try { micNode.disconnect(); } catch (e) {} }
-    if (micSrc) { try { micSrc.disconnect(); } catch (e) {} }
-    if (micStream) {
-      micStream.getTracks().forEach(function (t) { t.stop(); });
-    }
-    flushPlayback();
-    if (ws) { try { ws.close(); } catch (e) {} }
-    if (actx) { try { actx.close(); } catch (e) {} }
-    setFace(null);
-    setStatus("Call ended - tap Call Mira to talk again.");
-    endBtn.disabled = true;
-    // v63: collapse the card the instant End call is
-    // tapped, so the end of the call is obvious right
-    // away. The teardown above (socket, mic tracks,
-    // audio) is entirely local and already done -
-    // nothing here waits on the server.
-    faceEl.style.display = "none";
-    fbEl.style.display = "none";
-    capsEl.style.display = "none";
-    endBtn.style.display = "none";
-  }
-
-  function start() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setStatus("This browser cannot use the microphone here.");
-      showErr("Please open the app in Chrome and allow microphone access.");
-      return;
-    }
-    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-      micStream = stream;
-      var AC = window.AudioContext || window.webkitAudioContext;
-      actx = new AC();
-      if (actx.state === "suspended") { actx.resume(); }
-      nextStart = 0;
-      ws = new WebSocket(WS_URL, ["__SUBPROTO__", TOKEN]);
-      ws.binaryType = "arraybuffer";
-      ws.onopen = function () { setStatus("Connected - saying hello..."); };
-      ws.onmessage = onMessage;
-      ws.onerror = function () {
-        if (!ended) {
-          showErr("The call connection hit a problem. Please end the call and try again.");
-        }
-      };
-      ws.onclose = function () {
-        if (!ended) {
-          setFace(null);
-          setStatus("Call disconnected.");
-        }
-      };
-      keepAlive = setInterval(function () {
-        if (ws && ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: "KeepAlive" }));
-        }
-      }, 8000);
-      drainTimer = setInterval(function () {
-        if (serverDone && actx && sources.length === 0 &&
-            actx.currentTime >= nextStart - 0.05) {
-          serverDone = false;
-          setFace("listening");
-          setStatus("Listening - just talk");
-        }
-      }, 200);
-    }).catch(function () {
-      setStatus("Microphone is blocked.");
-      showErr("Please allow microphone access for this site, then end the call and tap Call Mira again.");
-    });
-  }
-
-  endBtn.addEventListener("click", endCall);
-  document.getElementById("miraCard").addEventListener("click", function () {
-    if (actx && actx.state === "suspended") { actx.resume(); }
-  });
-  start();
-})();
-</script>
-"""
-
-
-st.markdown(
-    """
-    <style>
-    .st-key-panel_open_btn { position: fixed; right: 1.2rem;
-        bottom: 1.2rem; z-index: 1001; }
-    .st-key-panel_open_btn button { width: auto; height: auto;
-        border-radius: 999px; font-size: 1rem; font-weight: 600;
-        padding: 0.7rem 1.25rem;
-        background-color: #101014; color: #ffffff; border: none;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
-    .st-key-assistant_panel { position: fixed; top: 3.6rem;
-        right: 0; z-index: 1000; width: min(380px, 94vw);
-        height: calc(100vh - 3.6rem);
-        height: calc(100dvh - 3.6rem); overflow-y: auto;
-        background-color: #ffffff; color: #1a1a1a;
-        border-left: 1px solid #dddddd;
-        box-shadow: -6px 0 18px rgba(0, 0, 0, 0.18);
-        padding: 0.8rem 1.25rem 1rem 1rem; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-# --- Soft 3D theme (v1.7): neumorphic skin, teal identity kept. ---
-st.markdown(
-    """
-    <style>
-    .stApp, [data-testid="stAppViewContainer"] { background: #e9f0ec; }
-    [data-testid="stHeader"] { background: transparent; }
-    .stApp h1, .stApp h2, .stApp h3 { color: #0e3a31; }
-    .stApp hr { border-color: #cfded8; }
-    .stButton > button, .stDownloadButton > button,
-    .stFormSubmitButton > button,
-    [data-testid="stFormSubmitButton"] > button {
-        background: #e9f0ec; color: #0e3a31; border: none;
-        border-radius: 999px; font-weight: 600; padding: 0.45rem 1.5rem;
-        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff;
-        transition: box-shadow .15s ease, transform .15s ease; }
-    .stButton > button:hover, .stDownloadButton > button:hover,
-    .stFormSubmitButton > button:hover,
-    [data-testid="stFormSubmitButton"] > button:hover {
-        color: #3B63D6;
-        box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
-    .stButton > button:active, .stDownloadButton > button:active,
-    .stFormSubmitButton > button:active,
-    [data-testid="stFormSubmitButton"] > button:active {
-        box-shadow: inset 4px 4px 8px #c2d2ca,
-            inset -4px -4px 8px #ffffff;
-        transform: translateY(1px); }
-    [data-testid="stFileUploaderDropzone"] {
-        background: #e9f0ec; border: none; border-radius: 20px;
-        box-shadow: inset 6px 6px 12px #c2d2ca,
-            inset -6px -6px 12px #ffffff; }
-    [data-testid="stTextInput"] [data-baseweb="input"],
-    [data-testid="stNumberInput"] [data-baseweb="input"] {
-        background: #eef4f0; border: none; border-radius: 12px;
-        box-shadow: inset 4px 4px 8px #c2d2ca,
-            inset -4px -4px 8px #ffffff; }
-    [data-testid="stTextInput"] input,
-    [data-testid="stNumberInput"] input { background: transparent; }
-    [data-baseweb="select"] > div {
-        background: #eef4f0; border: none; border-radius: 12px;
-        box-shadow: inset 4px 4px 8px #c2d2ca,
-            inset -4px -4px 8px #ffffff; }
-    [data-testid="stMetric"] {
-        background: #e9f0ec; border-radius: 18px;
-        padding: 0.9rem 1.1rem;
-        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
-    [data-testid="stTabs"] [data-baseweb="tab-list"] {
-        background: #e9f0ec; border-radius: 999px; padding: 0.3rem;
-        border-bottom: none; gap: 0.25rem;
-        box-shadow: inset 4px 4px 8px #c2d2ca,
-            inset -4px -4px 8px #ffffff; }
-    [data-testid="stTabs"] [data-baseweb="tab"] {
-        border-radius: 999px; padding: 0.35rem 1rem; }
-    [data-testid="stTabs"] [data-baseweb="tab"][aria-selected="true"] {
-        background: #4D7CFE; color: #ffffff;
-        box-shadow: 4px 4px 8px #b7c9c0, -2px -2px 6px #ffffff; }
-    [data-testid="stTabs"] [data-baseweb="tab-highlight"] {
-        background-color: transparent; }
-    [data-testid="stExpander"] {
-        background: #e9f0ec; border: none; border-radius: 18px;
-        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
-    [data-testid="stAlert"] { border-radius: 16px; border: none;
-        box-shadow: 4px 4px 10px rgba(16, 16, 20, 0.14); }
-    [data-testid="stDataFrame"], [data-testid="stDataEditor"] {
-        background: #e9f0ec; border-radius: 16px; padding: 0.35rem;
-        box-shadow: 6px 6px 12px #c2d2ca, -6px -6px 12px #ffffff; }
-    .st-key-panel_open_btn button {
-        background: linear-gradient(145deg, #101014, #3A3A44);
-        color: #ffffff; border: 2px solid #4D7CFE; border-radius: 999px;
-        box-shadow: 8px 8px 16px #bccfc6, -8px -8px 16px #ffffff,
-            inset 0 1px 0 rgba(255, 255, 255, 0.35); }
-    .st-key-panel_open_btn button:hover { color: #ffffff;
-        box-shadow: 6px 6px 12px #bccfc6, -6px -6px 12px #ffffff,
-            inset 0 1px 0 rgba(255, 255, 255, 0.35); }
-    .st-key-panel_close_btn button {
-        font-size: 0.9rem; padding: 0.3rem 0.9rem; }
-    .st-key-assistant_panel { background-color: #e9f0ec;
-        border-left: none;
-        box-shadow: -14px 0 34px rgba(16, 16, 20, 0.28); }
-    .st-key-assistant_panel [data-testid="stChatMessage"] {
-        background: #eef4f0; border-radius: 16px;
-        box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
-    .st-key-assistant_panel [data-testid="stForm"] { border: none; }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-# --- v63: Call Mira start / end callbacks ------------
-# st.button's on_click runs BEFORE the rerun the click
-# triggers, so the flag flip is already in place when
-# the script pass begins. The old inline handlers set
-# the flag mid-pass and then called st.rerun(), which
-# forced a SECOND full pass - and for End call, the
-# first pass still ran the whole call branch (token
-# check, card rebuild) before it reached the button.
-# One click now costs exactly one pass, and the End
-# call pass skips the call branch entirely.
-# --- v66: the no-data call guidance ------------------
-# _v66_call_settings wraps _mira_call_settings_any
-# at the one place the call card is built. When
-# the finished prompt carries no data at all - no
-# attached file, no workspace note - Mira gains
-# one extra paragraph of instructions: she CAN see
-# the user's files and results when they were
-# uploaded and run before a call starts; this call
-# simply started before any of that happened, so
-# the honest answer is "end the call, upload and
-# run, then call me again" - never "I can't access
-# files", which is what she told the user in the
-# v65 build even while his card statement sat read
-# on the page behind her.
-_V66_NO_DATA_NOTE = (
-    "\n\n--- WHAT YOU CAN SEE ---\n"
-    "For this call you were NOT given any"
-    " uploaded file or page result, because"
-    " nothing was uploaded and run in the app"
-    " before this call started. You CAN see the"
-    " user's files and results: whatever is"
-    " uploaded and run on the pages before a"
-    " call begins is handed to you at the start"
-    " of that call. So never say you cannot"
-    " access, view or read files at all. If the"
-    " user asks about a file, a statement or a"
-    " result that is not in this prompt, say"
-    " plainly that it was not uploaded before"
-    " this call started, and ask them to end"
-    " the call, upload the file on the page and"
-    " press Run, then call you again so you can"
-    " see it.")
-
-
-def _v66_call_settings():
-    """The settings the call card actually
-    sends (v66): _mira_call_settings_any(), plus
-    the no-data guidance above when the prompt
-    carries no data note. With data present the
-    settings pass through untouched; any
-    surprise falls back to them untouched too -
-    a call must never break over this
-    guidance."""
-    _settings = _mira_call_settings_any()
-    try:
-        _prompt = _settings["agent"]["think"]["prompt"]
-        if ("--- ATTACHED FILE ---" in _prompt
-                or "--- WORKSPACE DATA ---" in _prompt):
-            return _settings
-        import copy as _copy66b
-        _out = _copy66b.deepcopy(_settings)
-        _out["agent"]["think"]["prompt"] = (
-            _prompt + _V66_NO_DATA_NOTE)
-        return _out
-    except Exception:
-        return _settings
-
-
-# --- v68: the call gains the chat's memory ------------
-# _v68_call_settings wraps _v66_call_settings at the
-# one place the call card is built (the payload site
-# below). When the panel chat has history, the call's
-# think prompt gains an EARLIER CONVERSATION section:
-# the chat so far, newest turns kept under a cap. A
-# call that (re)starts - after a page change remounted
-# its window, or simply a fresh call after chatting -
-# opens with Mira already knowing that conversation
-# instead of meeting the user for the first time. The
-# spoken turns of a previous call are NOT in it: they
-# never reach the server (the card is a one-way
-# iframe), and this note does not pretend otherwise.
-# No chat history: the note is "" and the v66
-# settings pass through untouched, so the v62/v66
-# contracts for a conversation-free session hold
-# byte-for-byte.
-def _v68_chat_note():
-    """The panel chat so far as a note for the
-    call prompt (v68): 'User: ...' / 'Mira: ...'
-    lines, oldest first, newest turns kept under
-    a ~3,500-character cap; "" when the chat is
-    empty. Reads only this session's panel_msgs -
-    per-session by construction, like everything
-    else in session_state."""
-    try:
-        _msgs = st.session_state.get("panel_msgs") or []
-        _turns = []
-        for _m in _msgs:
-            try:
-                _role = _m.get("role")
-                _text = str(_m.get("text") or "").strip()
-            except Exception:
-                continue
-            if not _text:
-                continue
-            if _role == "user":
-                _turns.append("User: " + _text)
-            elif _role == "assistant":
-                _turns.append("Mira: " + _text)
-        if not _turns:
-            return ""
-        _kept = []
-        _size = 0
-        for _t in reversed(_turns):
-            if _kept and _size + len(_t) > 3500:
-                break
-            _kept.append(_t)
-            _size += len(_t)
-        _kept.reverse()
-        _note = (
-            "\n\n--- EARLIER CONVERSATION ---\n"
-            "Before this call, you and the user"
-            " already talked in the chat panel of"
-            " this app. That conversation is below,"
-            " oldest first. You remember it: do not"
-            " introduce yourself as if you were"
-            " meeting for the first time, and if the"
-            " user refers back to it, answer from"
-            " it.\n"
-            + "\n".join(_kept))
-        if len(_kept) < len(_turns):
-            _note += (
-                "\n[the oldest part of the chat was"
-                " left out - the panel itself shows"
-                " everything]")
-        return _note
-    except Exception:
-        return ""
-
-
-def _v68_call_settings():
-    """The settings the call card actually
-    sends (v68): _v66_call_settings(), plus the
-    earlier-conversation note above when the
-    panel chat has history. With no chat history
-    the settings pass through untouched; any
-    surprise falls back to them untouched too -
-    a call must never break over this memory."""
-    _settings = _v66_call_settings()
-    try:
-        _note = _v68_chat_note()
-        if not _note:
-            return _settings
-        import copy as _copy68
-        _out = _copy68.deepcopy(_settings)
-        _out["agent"]["think"]["prompt"] = (
-            _out["agent"]["think"]["prompt"] + _note)
-        return _out
-    except Exception:
-        return _settings
-
-
-def _mira_start_call():
-    st.session_state["mira_call"] = True
-    # A new call always builds a fresh card (below);
-    # never reuse a previous call's pinned HTML.
-    st.session_state.pop("mira_call_html", None)
-
-
-def _mira_end_call():
-    st.session_state["mira_call"] = False
-    st.session_state.pop("mira_call_html", None)
-
-
-if "panel_open" not in st.session_state:
-    st.session_state["panel_open"] = False
-if "panel_msgs" not in st.session_state:
-    st.session_state["panel_msgs"] = []
-
-# --- v68: the same page tracking, where the panel
-# state lives - the flag set here (or at the _page
-# init above) is what the panel caption below
-# consumes. Kept in both places so the bookkeeping
-# exists before the panel renders on the very pass
-# that changed the page.
-if st.session_state.get("mira_call"):
-    if (st.session_state.get("mira_call_page")
-            is not None
-            and st.session_state["mira_call_page"]
-            != st.session_state.get("_page")):
-        st.session_state["mira_call_interrupted"] = (
-            True)
-    st.session_state["mira_call_page"] = (
-        st.session_state.get("_page"))
-elif "mira_call_page" in st.session_state:
-    st.session_state.pop("mira_call_page", None)
-
-# --- v67: use the screen ---------------------------
-# The app runs with layout="centered", whose block
-# container Streamlit caps at 46rem (~736px) no
-# matter how wide the monitor is - on a desktop the
-# pages sat in a narrow strip with dead space on
-# both sides, and once v66's panel-open padding was
-# subtracted the content column was ~330px wide,
-# which is what squeezed the preview tables in the
-# first place. This one unconditional rule raises
-# the cap to a generous desktop width (1500px);
-# the container still shrinks naturally on smaller
-# screens, the Mono & Electric design is untouched,
-# and v66's panel-open padding keeps working on
-# top of it. Emitted on every run, panel open or
-# closed.
-_V67_WIDE_CSS = (
-    "<style>"
-    "[data-testid=\"stMain\"] .block-container, "
-    "[data-testid=\"stMainBlockContainer\"], "
-    "section.main > .block-container { "
-    "max-width: 1500px !important; }"
-    "</style>")
-
-st.markdown(_V67_WIDE_CSS, unsafe_allow_html=True)
-
-# --- v66: room for the open panel -------------------
-# The assistant panel is position:fixed at the
-# right edge (width min(380px, 94vw) in the panel
-# CSS above), so it floats OVER the page and
-# hides whatever sits beneath it - on the Credit
-# Card page that was the amount column of the
-# statement and books preview tables, so the user
-# could not see what a line cost while talking to
-# Mira about it. While the panel is open, this
-# one extra rule gives the main block container
-# right padding equal to the panel's width plus
-# a gutter, so the whole page reflows to the
-# left of the panel and every column is visible.
-# Panel closed: the rule is not emitted and the
-# layout is exactly the v65 layout.
-_V66_PANEL_OPEN_CSS = (
-    "<style>"
-    "[data-testid=\"stMain\"] .block-container, "
-    "[data-testid=\"stMainBlockContainer\"], "
-    "section.main > .block-container { "
-    "padding-right: calc(min(380px, 94vw) + 1.5rem)"
-    " !important; }"
-    "</style>")
-
-if st.session_state["panel_open"]:
-    st.markdown(_V66_PANEL_OPEN_CSS,
-                unsafe_allow_html=True)
-
-
-def _panel_history_text(_msgs):
-    """The panel conversation so far, as plain
-    text for the ask context (v68).
-
-    Until v68 the transcript in panel_msgs was
-    decorative: it rendered for the user, but both
-    ask sites called _panel_ask / _panel_ask_attach
-    with no context, and chat.py's ask functions
-    are stateless - each sends exactly one user
-    message - so Mira answered every message as if
-    it were the first and "forgot" follow-ups the
-    user could plainly see on screen. This builder
-    turns the stored turns into the context those
-    functions have always accepted: 'User: ...' /
-    'Mira: ...' lines, oldest first, newest turns
-    kept under a ~4,000-character cap; "" when
-    there is nothing before the current question,
-    which reproduces the pre-v68 ask exactly."""
-    _lines = []
-    try:
-        for _m in (_msgs or []):
-            try:
-                _role = _m.get("role")
-                _text = str(_m.get("text") or "").strip()
-            except Exception:
-                continue
-            if not _text:
-                continue
-            if _role == "user":
-                _lines.append("User: " + _text)
-            elif _role == "assistant":
-                _lines.append("Mira: " + _text)
-    except Exception:
-        return ""
-    if not _lines:
-        return ""
-    _kept = []
-    _size = 0
-    for _line in reversed(_lines):
-        if _kept and _size + len(_line) > 4000:
-            break
-        _kept.append(_line)
-        _size += len(_line)
-    _kept.reverse()
-    _head = ("Earlier in this conversation "
-             "(oldest first):\n")
-    if len(_kept) < len(_lines):
-        _head += ("[the oldest messages were left "
-                  "out]\n")
-    return _head + "\n".join(_kept)
-
-
-_MIRA_AVATAR = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "mira_avatar.png")
-if not os.path.exists(_MIRA_AVATAR):
-    _MIRA_AVATAR = None
-
-if not st.session_state["panel_open"]:
-    if st.button("\U0001F4AC Ask Mira", key="panel_open_btn",
-                 help="Chat with Mira, your AI assistant"):
-        st.session_state["panel_open"] = True
-        st.rerun()
-else:
-    with st.container(key="assistant_panel"):
-        _head_l, _head_r = st.columns([5, 1])
-        with _head_r:
-            if st.button("\u2715", key="panel_close_btn"):
-                # v68: closing the panel unmounts
-                # the call card, which ends a live
-                # call the same way a page change
-                # does - flag it so the reopened
-                # panel says so once.
-                if st.session_state.get("mira_call"):
-                    st.session_state[
-                        "mira_call_interrupted"] = True
-                st.session_state["panel_open"] = False
-                st.rerun()
-        # v49: big centered profile header - large round
-        # avatar in the middle of the panel, name and
-        # status centered beneath it (profile-card look).
-        # While a spoken reply is pending (mira_say set),
-        # the avatar keeps the v46 pulsing-ring glow.
-        _mira_saying = st.session_state.get("mira_say")
-        _profile_img = ""
-        if _MIRA_AVATAR:
-            try:
-                _img64 = _avatar_b64(_MIRA_AVATAR)
-                _img_style = (
-                    "width:120px;height:120px;"
-                    "object-fit:cover;border-radius:50%;"
-                    "border:3px solid rgba(77,124,254,.55);"
-                    "box-shadow:0 0 0 5px "
-                    "rgba(77,124,254,.15);")
-                if _mira_saying:
-                    _pulses = max(
-                        2, int(len(_mira_saying) / 16) + 2)
-                    _profile_img = (
-                        "<style>@keyframes miraPulse"
-                        "{0%,100%{box-shadow:0 0 0 0 "
-                        "rgba(77,124,254,.45)}50%{box-shadow:"
-                        "0 0 0 12px rgba(77,124,254,0)}}"
-                        "</style>"
-                        "<img src='data:image/png;base64,"
-                        + _img64 + "' style='" + _img_style
-                        + "animation:miraPulse 1.2s "
-                        "ease-in-out " + str(_pulses) + "'>")
-                else:
-                    _profile_img = (
-                        "<img src='data:image/png;base64,"
-                        + _img64 + "' style='" + _img_style
-                        + "'>")
-            except Exception:
-                _profile_img = ""
-        st.markdown(
-            "<div style='text-align:center;"
-            "padding:0.1rem 0 0.2rem'>"
-            + _profile_img
-            + "<div style='font-size:1.35rem;"
-            "font-weight:700;margin-top:0.45rem'>"
-            "Mira</div>"
-            "<div style='color:#3B63D6;font-size:0.85rem;"
-            "margin-top:0.1rem'>"
-            "\U0001F7E2 Your AI assistant"
-            " - ready to help</div></div>",
-            unsafe_allow_html=True)
-        st.divider()
-        # v68: if a page change (or a panel close)
-        # reloaded the call window mid-call, say so
-        # once: the spoken call restarted - its audio
-        # lived in that window - but the chat below
-        # and the pages' results are exactly where
-        # the user left them. The flag is consumed
-        # here, so the caption shows a single time.
-        if st.session_state.pop(
-                "mira_call_interrupted", False):
-            st.caption(
-                "\U0001F4DE That page change restarted "
-                "the call window, so the spoken call "
-                "ended - but nothing is lost: our chat "
-                "is still below, and your results are "
-                "still on the pages. Tap Call Mira and "
-                "we pick up from there.")
-        st.toggle("\U0001F50A Mira speaks her replies",
-                  key="mira_voice_on", value=True)
-        # v62: pick the call language before calling.
-        # English = the original call (Asteria voice).
-        # Hindi = a Hindi call end to end: Anjali's
-        # Indian Hindi voice, Hindi listening, and
-        # replies in Devanagari Hindi.
-        st.radio("\U0001F5E3 Call language",
-                 ["English", "हिंदी (Hindi)"],
-                 key="mira_call_lang", horizontal=True,
-                 help="Choose before you tap Call Mira. "
-                      "Pick Hindi for a caller who speaks "
-                      "Hindi: Mira then speaks Hindi in "
-                      "an Indian voice for the whole "
-                      "call, instead of Hindi in her "
-                      "English voice.")
-        if st.session_state.get("mira_call"):
-            import time as _time
-            # v48: local call mode skips the token grant
-            # (a Default-role key cannot mint one) and
-            # connects with the raw key instead. Local
-            # mode OFF = the v47 token flow, unchanged.
-            _local_call = bool(st.session_state.get(
-                "mira_local_call"))
-            _tok = None
-            if _local_call:
-                _tok = _raw_key()
-                if not _tok:
-                    st.session_state["mira_call"] = False
-                    st.error("\U0001F4DE No Deepgram API key "
-                             "found for local call mode. Add "
-                             "DEEPGRAM_API_KEY to the .env "
-                             "file on this computer, then tap "
-                             "Call Mira again.")
-            else:
-                _tok = st.session_state.get("mira_call_token")
-                _tok_age = _time.time() - st.session_state.get(
-                    "mira_call_token_at", 0)
-                if not _tok or (_tok_age > 120 and not
-                                st.session_state.get(
-                                    "mira_call_html")):
-                    _tok, _tok_err = _call_token()
-                    if _tok_err or not _tok:
-                        st.session_state["mira_call"] = False
-                        st.error("\U0001F4DE " + (
-                            _tok_err or
-                            "Could not start the call."))
-                        _tok = None
-                    else:
-                        st.session_state["mira_call_token"] = (
-                            _tok)
-                        st.session_state[
-                            "mira_call_token_at"] = (
-                            _time.time())
-            if _tok:
-                import json as _json
-                # v63: build the call card ONCE per call
-                # and pin the finished HTML in the
-                # session. While a call is live, every
-                # rerun re-renders this exact string, so
-                # the card's iframe keeps its identity
-                # and the live call is never reloaded by
-                # an unrelated interaction - and the
-                # avatar file is read only once per call
-                # instead of on every pass. The token
-                # only has to be valid for the handshake
-                # (see voice.call_token), so a pinned
-                # card stays valid for the whole call.
-                _call_html = st.session_state.get(
-                    "mira_call_html")
-                if not _call_html:
-                    _avatar64 = ""
-                    if _MIRA_AVATAR:
-                        try:
-                            import base64 as _b64
-                            _avatar64 = (
-                                "data:image/png;base64,"
-                                + _b64.b64encode(open(
-                                    _MIRA_AVATAR, "rb").read()
-                                ).decode())
-                        except Exception:
-                            _avatar64 = ""
-                    _call_html = _MIRA_CALL_HTML.replace(
-                        "__TOKEN__", _tok).replace(
-                        "__SUBPROTO__",
-                        "token" if _local_call else "bearer"
-                        ).replace(
-                        "__AVATAR__", _avatar64).replace(
-                        "__SETTINGS__",
-                        _json.dumps(
-                            _v68_call_settings()))
-                    st.session_state["mira_call_html"] = (
-                        _call_html)
-                try:
-                    import streamlit.components.v1 as _components
-                    _components.html(_call_html, height=460)
-                except Exception:
-                    st.caption("The call window could not "
-                               "load here.")
-                st.button("\U0001F4F4 End call",
-                          key="mira_call_hide_btn",
-                          on_click=_mira_end_call)
-        elif st.button("\U0001F4DE Call Mira",
-                       key="mira_call_btn",
-                       on_click=_mira_start_call,
-                       help="Talk to Mira out loud, hands-free"):
-            pass  # v63: _mira_start_call (on_click) starts it
-        st.checkbox("\U0001F4BB Local call mode"
-                    " - this computer only",
-                    key="mira_local_call", value=False,
-                    help="Only for the app running on your "
-                         "own computer: the call connects "
-                         "with your Deepgram key directly, "
-                         "because a standard key cannot "
-                         "mint call tokens.")
-        if st.session_state.get("mira_local_call"):
-            st.caption("Local mode uses your API key "
-                       "directly in this browser, on this "
-                       "computer only. Do not use it on "
-                       "the public or shared site.")
-        # --- v50: attach a photo, PDF or CSV for Mira ---
-        # The expander holds a file uploader and a camera
-        # input (on a phone the camera opens the real
-        # camera). Whichever changed most recently wins,
-        # tracked by a content signature per widget. The
-        # normalized attachment stays in
-        # session_state["mira_attachment"] until the user
-        # removes it, so follow-up questions about the
-        # same file keep working.
-        with st.expander("\u2795 Attach a photo, PDF or CSV"):
-            _mira_up = st.file_uploader(
-                "Attach a photo, PDF or CSV",
-                type=["png", "jpg", "jpeg", "pdf", "csv"],
-                key="mira_file", label_visibility="collapsed")
-            # v50.1: a rendered st.camera_input shows a
-            # live camera preview immediately, which put
-            # people on camera just for opening this
-            # section. The camera now only exists on the
-            # page when the user ticks the box below.
-            # Unticked, _mira_cam stays None - exactly
-            # what the change detection after the
-            # expander already treats as "no new camera
-            # photo" - so hiding the camera can never
-            # clear an existing attachment.
-            _mira_cam = None
-            if st.checkbox("\U0001F4F7 Take a photo",
-                           key="mira_cam_on", value=False):
-                _mira_cam = st.camera_input(
-                    "\U0001F4F7 Or take a photo",
-                    key="mira_cam")
-        for _att_src, _att_up in (("file", _mira_up),
-                                  ("cam", _mira_cam)):
-            if _att_up is not None:
-                try:
-                    _att_raw = _att_up.getvalue()
-                except Exception:
-                    _att_raw = None
-                if _att_raw:
-                    import hashlib as _att_hl
-                    _att_sig = _att_hl.md5(_att_raw).hexdigest()
-                    _att_seen = "mira_att_seen_" + _att_src
-                    if (st.session_state.get(_att_seen)
-                            != _att_sig):
-                        st.session_state[_att_seen] = _att_sig
-                        try:
-                            st.session_state[
-                                "mira_attachment"] = (
-                                _panel_make_attachment(
-                                    getattr(_att_up, "name", "")
-                                    or "attachment",
-                                    _att_raw))
-                        except Exception as _att_err:
-                            st.warning(
-                                "\U0001F4CE I could not read "
-                                "that file: " + str(_att_err))
-        _mira_att = st.session_state.get("mira_attachment")
-        if _mira_att:
-            _att_cap_l, _att_cap_r = st.columns([5, 1])
-            with _att_cap_l:
-                st.caption("\U0001F4CE Attached: "
-                           + str(_mira_att.get("name", "file"))
-                           + " - ask me about it")
-            with _att_cap_r:
-                if st.button("\u2716 Remove",
-                             key="mira_att_remove"):
-                    st.session_state["mira_attachment"] = None
-                    st.rerun()
-        if not st.session_state["panel_msgs"]:
-            with st.chat_message("assistant", avatar=_MIRA_AVATAR):
-                st.write("Hi! \U0001F44B I'm Mira, your AI assistant. "
-                         "Ask me anything about your books - an "
-                         "error, an unmatched item, or a draft "
-                         "journal. Type below, or tap the "
-                         "microphone and speak. I draft - you "
-                         "review and decide.")
-        for _msg in st.session_state["panel_msgs"]:
-            _m_avatar = (_MIRA_AVATAR
-                         if _msg["role"] == "assistant" else None)
-            with st.chat_message(_msg["role"], avatar=_m_avatar):
-                st.write(_msg["text"])
-        _say_text = st.session_state.pop("mira_say", None)
-        if _say_text and st.session_state.get(
-                "mira_voice_on", True):
-            _audio, _speak_err = _speak_voice(_say_text)
-            if _audio:
-                try:
-                    st.audio(_audio, format="audio/mp3",
-                             autoplay=True)
-                except TypeError:
-                    st.audio(_audio, format="audio/mp3")
-            elif _speak_err:
-                st.caption("\U0001F507 " + _speak_err)
-        with st.form("panel_form", clear_on_submit=True):
-            _typed = st.text_input(
-                "Message", label_visibility="collapsed",
-                placeholder="Type your question...")
-            _sent = st.form_submit_button("Send")
-        _mira_att_now = st.session_state.get("mira_attachment")
-        if _sent and ((_typed and _typed.strip())
-                      or _mira_att_now):
-            _question = (
-                _typed.strip() if _typed and _typed.strip()
-                else "Please read the attached file and tell "
-                     "me what it is and the key details I "
-                     "should know.")
-            _shown = _question
-            if _mira_att_now:
-                _shown = ("\U0001F4CE "
-                          + str(_mira_att_now.get("name", "file"))
-                          + " - " + _question)
-            st.session_state["panel_msgs"].append(
-                {"role": "user", "text": _shown})
-            with st.spinner("Thinking..."):
-                if _mira_att_now:
-                    _reply = _panel_ask_attach(
-                        _question, _mira_att_now,
-                        _panel_history_text(
-                            st.session_state[
-                                "panel_msgs"][:-1]))
-                else:
-                    _reply = _panel_ask(
-                        _question,
-                        _panel_history_text(
-                            st.session_state[
-                                "panel_msgs"][:-1]))
-            st.session_state["panel_msgs"].append(
-                {"role": "assistant", "text": _reply})
-            if st.session_state.get("mira_voice_on", True):
-                st.session_state["mira_say"] = _reply
-            st.rerun()
-        st.caption("\U0001F3A4 Or ask with your voice - tap the "
-                   "microphone, speak, then tap stop.")
-        _voice = st.audio_input("Ask with your voice",
-                                label_visibility="collapsed",
-                                key="panel_voice")
-        if _voice is not None:
-            import hashlib as _hashlib
-            _sig = _hashlib.md5(_voice.getvalue()).hexdigest()
-            if st.session_state.get("panel_voice_sig") != _sig:
-                st.session_state["panel_voice_sig"] = _sig
-                with st.spinner("Listening..."):
-                    _heard, _voice_err = _transcribe_voice(
-                        _voice.getvalue())
-                if _voice_err:
-                    st.error(_voice_err)
-                elif _heard:
-                    st.session_state["panel_msgs"].append(
-                        {"role": "user", "text": _heard})
-                    with st.spinner("Thinking..."):
-                        if st.session_state.get(
-                                "mira_attachment"):
-                            _voice_reply = _panel_ask_attach(
-                                _heard,
-                                st.session_state[
-                                    "mira_attachment"],
-                                _panel_history_text(
-                                    st.session_state[
-                                        "panel_msgs"][:-1]))
-                        else:
-                            _voice_reply = _panel_ask(
-                                _heard,
-                                _panel_history_text(
-                                    st.session_state[
-                                        "panel_msgs"][:-1]))
-                    st.session_state["panel_msgs"].append(
-                        {"role": "assistant",
-                         "text": _voice_reply})
-                    if st.session_state.get(
-                            "mira_voice_on", True):
-                        st.session_state["mira_say"] = (
-                            _voice_reply)
-                    st.rerun()
-                else:
-                    st.caption("I could not hear any speech in "
-                               "that recording - please try again.")
-        # Keep the newest message in view, like a chat app.
-        try:
-            import streamlit.components.v1 as _components
-            _components.html(
-                "<script>"
-                "const p = window.parent.document.querySelector("
-                "'.st-key-assistant_panel');"
-                "if (p) { p.scrollTop = p.scrollHeight; }"
-                "</script>",
-                height=0,
-            )
-        except Exception:
-            pass
-
-
 
 # --- v3.1 palette (sidebar layout): the approved mockup
 # colours win over the Soft 3D skin where the two
