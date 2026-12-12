@@ -6864,11 +6864,21 @@ elif _page == "Settings":
         # signed token carrying this session's
         # nonce (qb_connect.make_state) - it
         # verifies itself on return, because the
-        # link below navigates the TOP window
-        # (Intuit's sign-in host refuses to be
-        # framed) and the return therefore lands
-        # in a new session. The nonce stays in
-        # session state as a bonus check only.
+        # flow leaves this session (Intuit's
+        # sign-in host refuses to be framed) and
+        # the return therefore lands in a new
+        # session. The nonce stays in session
+        # state as a bonus check only.
+        # v73.3: the link opens a NEW TAB.
+        # The old top-window target was
+        # silently blocked by Chrome inside
+        # Streamlit Cloud's sandboxed frame -
+        # Lovish clicked 10-15 times on Dec 12
+        # and nothing happened; carrying the
+        # copied link to a new tab by hand
+        # worked. Frames may open new tabs, so
+        # a plain click now does what his
+        # copy-paste did.
         _qb_url = _qb_settings.build_authorize_url(
             _qb_cfg_s,
             _qb_settings.make_state(
@@ -6876,16 +6886,23 @@ elif _page == "Settings":
                 nonce=st.session_state[
                     "qb_oauth_state"]))
         st.markdown(
-            '<a href="%s" target="_top" '
+            '<a href="%s" target="_blank" '
+            'rel="noopener noreferrer" '
             'style="font-weight: 600;">Connect '
             "QuickBooks (sandbox)</a>" % _qb_url,
             unsafe_allow_html=True)
         st.caption(
-            "Opens Intuit's sandbox sign-in in this "
-            "tab and returns here connected. Use the "
-            "sandbox company Intuit gives your "
-            "developer account - never a real "
-            "company login.")
+            "Opens Intuit's sandbox sign-in in a "
+            "new tab. Finish there - that tab "
+            "returns here connected, so ask Mira "
+            "for the chart of accounts in the "
+            "returned tab; this tab will not show "
+            "the connection. The link works for "
+            "about 10 minutes - if it expires, "
+            "reload this page for a fresh one. "
+            "Use the sandbox company Intuit gives "
+            "your developer account - never a "
+            "real company login.")
 
 # --- v3.1 palette (sidebar layout): the approved mockup
 # colours win over the Soft 3D skin where the two
