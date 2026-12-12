@@ -424,3 +424,26 @@ def ask_chat_with_tools(question, context="", session=None,
             "was changed. Ask me for one piece at a "
             "time and I will do each piece with the "
             "tools.")
+
+
+# --- v73: MCP Stage 2 - one sentence for the new tool ------------
+# Append-only, exactly as v72 appended to the pre-v72
+# file: every byte above is the v72 file untouched.
+# RULES_TOOLS gains ONE sentence naming the QuickBooks
+# tool and its source, so Mira offers
+# get_chart_of_accounts deliberately and names the
+# QuickBooks MCP server as the chart's source.
+# ask_chat_with_tools reads RULES_TOOLS from the
+# module globals when it runs, so the rebinding
+# below is the whole change; RULES and RULES_ATTACH
+# are not touched, and plain conversation is
+# otherwise byte-for-byte the v72 behaviour.
+
+RULES_TOOLS = RULES_TOOLS + (
+    " You also have get_chart_of_accounts: when "
+    "the user asks for the chart of accounts, "
+    "call it - it reads the live chart from the "
+    "connected QuickBooks sandbox company "
+    "through the QuickBooks MCP server, and you "
+    "must name that server as the source of the "
+    "chart in your answer.")

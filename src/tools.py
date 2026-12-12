@@ -30,6 +30,30 @@ re-implements any engine's math):
   cash_flow_lookahead - src.cashflow.project (v60) over
       the session's stored lookahead inputs, or built
       from AP/AR open items + manual entries.
+  get_chart_of_accounts - the QuickBooks SANDBOX
+      chart of accounts, read through a true MCP
+      round-trip (src.mcp_client ->
+      src.qb_mcp_server) - Stage 2 (v73). The
+      server is read-only by construction.
+
+STAGE 2 (v73) - THE REAL MCP PLUG: one tool,
+get_chart_of_accounts, does not call an in-app
+engine. It goes over the Model Context Protocol
+to a separate server process (src.qb_mcp_server)
+that reads the QuickBooks SANDBOX company. The
+fences below bind it like every other tool, plus
+two of its own: the server offers no write tool
+at all, and its data calls are pinned to the
+sandbox host. Credentials reach the server only
+through the subprocess environment; tokens live
+in the session, are never written to disk, and
+never enter the audit log (the log records the
+call and its result summary, with the server
+named). The one extra session write this layer
+may perform is refreshing
+session["qb_connection"] when Intuit rotates
+the tokens mid-read - connection state, never
+page or book state.
 
 THE FENCES (enforced here, in code - the spec's law):
   - Tools read ONLY data already in the app session:
@@ -332,6 +356,23 @@ TOOL_DEFS = [
                 "description": ("How far ahead to project "
                                 "(default 30)."),
             }}),
+    },
+    {
+        "name": "get_chart_of_accounts",
+        "description": (
+            "Read the chart of accounts of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server (a real MCP round-trip to a "
+            "separate server process - the result "
+            "names that server as its source). "
+            "Reports account names, types and "
+            "balances. Read-only, and sandbox test "
+            "data only - never a real company's "
+            "books. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema(),
     },
 ]
 
@@ -1327,6 +1368,123 @@ def _tool_cashflow(ctx, inputs):
         summary, payload)
 
 
+
+# ------------------------------------------------------------------
+# Tool: get_chart_of_accounts (via the QuickBooks MCP server)
+# ------------------------------------------------------------------
+
+_QB_TOOL_LABEL = ("get_chart_of_accounts "
+                  "(via QuickBooks MCP server (sandbox))")
+
+
+def _tool_qb_coa(ctx, _inputs):
+    """The Stage 2 tool: Mira's first true MCP call.
+    The chart is NOT read by an in-app engine - it
+    comes from the separate QuickBooks MCP server
+    process over the protocol (src.mcp_client ->
+    src.qb_mcp_server), which reads the sandbox
+    company. Fences: not set up -> refuse; set up
+    but not connected -> refuse; the server itself
+    offers no write tool at all. Every outcome
+    carries the server label into the audit log."""
+    if not ctx.session.get("qb_configured"):
+        outcome = _refusal(
+            "QuickBooks sandbox is not set up yet, "
+            "so I cannot read a chart of accounts. "
+            "The app owner has not added the Intuit "
+            "sandbox keys (QB_CLIENT_ID, "
+            "QB_CLIENT_SECRET, QB_REDIRECT_URI) to "
+            "the app's Secrets - the Settings page "
+            "shows exactly what is missing. My "
+            "other tools still work on the data in "
+            "this session.",
+            "QuickBooks MCP server (sandbox): not set up",
+            "Refused - QuickBooks sandbox is not "
+            "set up yet.")
+        outcome["tool_label"] = _QB_TOOL_LABEL
+        return outcome
+    conn = ctx.session.get("qb_connection") or {}
+    client = ctx.session.get("qb_client") or {}
+    if not conn.get("access_token") \
+            or not conn.get("realm_id") \
+            or not client.get("client_id"):
+        outcome = _refusal(
+            "QuickBooks sandbox is not connected "
+            "yet, so there is no chart of accounts "
+            "for me to read. Use 'Connect QuickBooks "
+            "(sandbox)' on the Settings page - it "
+            "takes you to Intuit's sandbox sign-in "
+            "and brings you back connected. My "
+            "other tools still work.",
+            "QuickBooks MCP server (sandbox): not connected",
+            "Refused - QuickBooks sandbox is not "
+            "connected yet.")
+        outcome["tool_label"] = _QB_TOOL_LABEL
+        return outcome
+    from src.mcp_client import MCPError, run_mcp_tool
+
+    qb_env = {
+        "QB_CLIENT_ID": client.get("client_id", ""),
+        "QB_CLIENT_SECRET": client.get("client_secret", ""),
+        "QB_ACCESS_TOKEN": conn.get("access_token", ""),
+        "QB_REFRESH_TOKEN": conn.get("refresh_token", ""),
+        "QB_REALM_ID": conn.get("realm_id", ""),
+    }
+    try:
+        result, _transcript = run_mcp_tool(
+            "get_chart_of_accounts", {}, qb_env)
+    except MCPError as exc:
+        outcome = _outcome(
+            "The QuickBooks MCP server round-trip "
+            "failed: %s Nothing was changed. You "
+            "can reconnect QuickBooks (sandbox) on "
+            "the Settings page and ask me again."
+            % str(exc)[:300],
+            "error",
+            "QuickBooks MCP server (sandbox), realm %s"
+            % conn.get("realm_id", ""),
+            "Error: %s" % str(exc)[:200])
+        outcome["tool_label"] = _QB_TOOL_LABEL
+        return outcome
+    structured = result.get("structuredContent") or {}
+    update = structured.get("qb_token_update")
+    if update:
+        # Intuit rotated the tokens during the
+        # read - keep the session's pair current.
+        # Connection state only; never page state.
+        conn["access_token"] = update.get(
+            "access_token", conn.get("access_token"))
+        if update.get("refresh_token"):
+            conn["refresh_token"] = update["refresh_token"]
+        ctx.session["qb_connection"] = conn
+    texts = [block.get("text", "")
+             for block in result.get("content") or []
+             if isinstance(block, dict)
+             and block.get("type") == "text"]
+    text = "\n".join(t for t in texts if t)
+    accounts = structured.get("accounts") or []
+    if result.get("isError"):
+        outcome = _outcome(
+            text or "The QuickBooks MCP server "
+                    "reported an error.",
+            "error",
+            "QuickBooks MCP server (sandbox), realm %s"
+            % conn.get("realm_id", ""),
+            "Error from the QuickBooks MCP server "
+            "(sandbox).")
+        outcome["tool_label"] = _QB_TOOL_LABEL
+        return outcome
+    outcome = _outcome(
+        text,
+        "ok",
+        "QuickBooks MCP server (sandbox), realm %s"
+        % conn.get("realm_id", ""),
+        "%d account(s) read via QuickBooks MCP "
+        "server (sandbox)." % len(accounts))
+    outcome["tool_label"] = _QB_TOOL_LABEL
+    return outcome
+
+
 # ------------------------------------------------------------------
 # Dispatch - the fence gate every call passes through
 # ------------------------------------------------------------------
@@ -1341,6 +1499,7 @@ _TOOLS = {
     "check_for_duplicates": _tool_duplicates,
     "review_this": _tool_review,
     "cash_flow_lookahead": _tool_cashflow,
+    "get_chart_of_accounts": _tool_qb_coa,
 }
 
 
@@ -1380,7 +1539,7 @@ def dispatch_tool(name, tool_input, ctx):
     record_audit(ctx.session, {
         "time": datetime.now().isoformat(timespec="seconds"),
         "user_order": ctx.user_order[:300],
-        "tool": name,
+        "tool": outcome.get("tool_label") or name,
         "reason": reason,
         "inputs": outcome.get("input_summary", ""),
         "status": outcome.get("status", ""),

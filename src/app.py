@@ -675,6 +675,75 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# --- v73: QuickBooks sandbox OAuth return (MCP Stage 2) ---
+# This block EMITS NOTHING, on purpose: it sits above
+# Part 10, where the v69 maintenance rule keeps the
+# element count constant. On every run it (a) notes
+# whether the owner has added the Intuit sandbox keys
+# to Secrets, so Mira's get_chart_of_accounts tool
+# and the Settings page agree about "set up or not",
+# and (b) when Intuit has just redirected the browser
+# back here with an authorization code, exchanges it
+# for the session's tokens and clears the code from
+# the URL. Tokens live in session state only - never
+# on disk, never in the audit log. The whole block is
+# guarded: any problem (no Secrets file, a stubbed
+# streamlit in tests, a failed exchange) leaves the
+# app exactly as it was, with at most a note the
+# Settings page can show.
+try:
+    from src import qb_connect as _qb_connect
+
+    _qb_cfg = _qb_connect.config_from_secrets(st.secrets)
+    _qb_ready = _qb_connect.is_configured(_qb_cfg)
+    st.session_state["qb_configured"] = _qb_ready
+    if _qb_ready:
+        st.session_state["qb_client"] = {
+            "client_id": _qb_cfg["QB_CLIENT_ID"],
+            "client_secret": _qb_cfg["QB_CLIENT_SECRET"],
+            "redirect_uri": _qb_cfg["QB_REDIRECT_URI"],
+        }
+        _qb_code = st.query_params.get("code")
+        _qb_state = st.query_params.get("state")
+        if _qb_code:
+            if _qb_state and _qb_state == \
+                    st.session_state.get("qb_oauth_state"):
+                try:
+                    _qb_tokens = _qb_connect.exchange_code(
+                        _qb_code, _qb_cfg)
+                    st.session_state["qb_connection"] = {
+                        "realm_id":
+                            st.query_params.get("realmId", ""),
+                        "access_token":
+                            _qb_tokens["access_token"],
+                        "refresh_token":
+                            _qb_tokens["refresh_token"],
+                        "expires_in":
+                            _qb_tokens.get("expires_in"),
+                    }
+                    st.session_state.pop("qb_oauth_state",
+                                         None)
+                    st.session_state.pop("qb_oauth_error",
+                                         None)
+                except Exception as _qb_exc:
+                    st.session_state["qb_oauth_error"] = (
+                        "QuickBooks connect did not "
+                        "finish: %s" % str(_qb_exc)[:200])
+            else:
+                st.session_state["qb_oauth_error"] = (
+                    "QuickBooks connect came back with a "
+                    "state that does not match this "
+                    "session, so it was ignored. Please "
+                    "use the Connect button on the "
+                    "Settings page.")
+            for _qb_key in ("code", "state", "realmId"):
+                try:
+                    del st.query_params[_qb_key]
+                except Exception:
+                    pass
+except Exception:
+    pass
+
 # --- v69: the assistant is emitted HERE, before
 # the page branches, on purpose -----------------
 # Part 10 (the floating Mira panel and its call
@@ -6707,6 +6776,75 @@ elif _page == "Settings":
         "no-income-tax states are calculated today; every "
         "other state shows a warning instead of a made-up "
         "number.")
+    st.subheader("QuickBooks (sandbox) - MCP Stage 2")
+    st.write(
+        "Mira can read the chart of accounts of a "
+        "QuickBooks SANDBOX company - Intuit's test "
+        "environment, never a real company's books - "
+        "through a real MCP server (the QuickBooks "
+        "MCP server). Sandbox-only by decision: no "
+        "production keys, no real company data.")
+    _qb_settings = None
+    _qb_cfg_s = {}
+    try:
+        from src import qb_connect as _qb_settings
+
+        _qb_cfg_s = _qb_settings.config_from_secrets(
+            st.secrets)
+    except Exception:
+        _qb_settings = None
+        _qb_cfg_s = {}
+    if _qb_settings is None or not _qb_settings.is_configured(
+            _qb_cfg_s):
+        _qb_missing = (
+            _qb_settings.missing_keys(_qb_cfg_s)
+            if _qb_settings is not None else [
+                "QB_CLIENT_ID", "QB_CLIENT_SECRET",
+                "QB_REDIRECT_URI"])
+        st.write(
+            "Not set up yet - nothing is broken. "
+            "Mira's QuickBooks tool stays off until "
+            "the app owner adds these Secrets: %s. "
+            "Every other part of the agent works "
+            "exactly as before."
+            % ", ".join(_qb_missing))
+    elif st.session_state.get("qb_connection"):
+        _qb_conn = st.session_state["qb_connection"]
+        st.write(
+            "Connected - QuickBooks sandbox company "
+            "(realm %s). Ask Mira for the chart of "
+            "accounts and she will read it live "
+            "through the QuickBooks MCP server. "
+            "Sandbox test data only."
+            % _qb_conn.get("realm_id", ""))
+        if st.button("Disconnect QuickBooks (sandbox)",
+                     key="qb_disconnect_btn"):
+            st.session_state.pop("qb_connection", None)
+            st.rerun()
+    else:
+        _qb_error = st.session_state.pop(
+            "qb_oauth_error", None)
+        if _qb_error:
+            st.warning(_qb_error)
+        if "qb_oauth_state" not in st.session_state:
+            import uuid as _qb_uuid
+
+            st.session_state["qb_oauth_state"] = \
+                _qb_uuid.uuid4().hex
+        _qb_url = _qb_settings.build_authorize_url(
+            _qb_cfg_s,
+            st.session_state["qb_oauth_state"])
+        st.markdown(
+            '<a href="%s" target="_self" '
+            'style="font-weight: 600;">Connect '
+            "QuickBooks (sandbox)</a>" % _qb_url,
+            unsafe_allow_html=True)
+        st.caption(
+            "Opens Intuit's sandbox sign-in in this "
+            "tab and returns here connected. Use the "
+            "sandbox company Intuit gives your "
+            "developer account - never a real "
+            "company login.")
 
 # --- v3.1 palette (sidebar layout): the approved mockup
 # colours win over the Soft 3D skin where the two
