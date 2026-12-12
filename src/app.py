@@ -2403,6 +2403,24 @@ else:
             " - ready to help</div></div>",
             unsafe_allow_html=True)
         st.divider()
+        # v74: one quiet line under the header,
+        # shown only while QuickBooks is set up
+        # but not connected yet - it points at
+        # the connection Mira's chart tool
+        # needs. Region A (above Part 10)
+        # records the set-up verdict in the
+        # session on every run, so this reads
+        # session state only. Static text: it
+        # changes nothing about how Mira
+        # answers, and it renders nothing at
+        # all in the other two states.
+        if (st.session_state.get("qb_configured")
+                and not st.session_state.get(
+                    "qb_connection")):
+            st.caption(
+                "You can also connect your "
+                "QuickBooks books with me - I can "
+                "read your chart of accounts live.")
         # v68: if a page change (or a panel close)
         # reloaded the call window mid-call, say so
         # once - the flag is consumed here, so the
@@ -2840,6 +2858,136 @@ if _page == "Dashboard":
         + "</div>",
         unsafe_allow_html=True,
     )
+
+    # --- v74: the QuickBooks card - the
+    # connection on the front door. The mockup
+    # Lovish approved on Dec 12, 2026 puts the
+    # connect where a visitor lands: under the
+    # session cards, above "Your tools", with
+    # the QuickBooks mark and the same three
+    # honest states as the Settings section
+    # (Region B, untouched - Settings stays the
+    # management home; Disconnect lives there).
+    # The OAuth machinery is NOT forked: this
+    # block repeats Region B's exact guarded
+    # pattern - local import, config from
+    # Secrets, the session nonce, make_state,
+    # build_authorize_url - so both surfaces
+    # mint the same signed link, and the tests
+    # pin both. Pure markup from session state
+    # + Secrets: no disk, no network, no
+    # module-level import, so the Dashboard
+    # costs nothing extra to open.
+    _qb_card_mod = None
+    _qb_cfg_card = {}
+    try:
+        from src import qb_connect as _qb_card_mod
+
+        _qb_cfg_card = _qb_card_mod.config_from_secrets(
+            st.secrets)
+    except Exception:
+        _qb_card_mod = None
+        _qb_cfg_card = {}
+    _qb_logo = (
+        '<svg width="56" height="56" '
+        'viewBox="0 0 56 56" role="img" '
+        'aria-label="QuickBooks">'
+        '<rect width="56" height="56" rx="14" '
+        'fill="#2CA01C"/>'
+        '<text x="28" y="38" '
+        'font-family="Arial, sans-serif" '
+        'font-size="25" font-weight="700" '
+        'fill="#ffffff" text-anchor="middle">'
+        "qb</text></svg>")
+    if _qb_card_mod is None or not _qb_card_mod.is_configured(
+            _qb_cfg_card):
+        _qb_missing_card = (
+            _qb_card_mod.missing_keys(_qb_cfg_card)
+            if _qb_card_mod is not None else [
+                "QB_CLIENT_ID", "QB_CLIENT_SECRET",
+                "QB_REDIRECT_URI"])
+        _qb_card_body = (
+            '<div style="color:#5a6d68;'
+            'font-size:0.92rem;margin-top:6px">'
+            "Not set up yet - nothing is broken. "
+            "Mira's QuickBooks tool stays off until "
+            "the app owner adds these Secrets: "
+            + ", ".join(_qb_missing_card)
+            + ". Every other part of the agent works "
+            "exactly as before.</div>")
+    elif st.session_state.get("qb_connection"):
+        _qb_card_body = (
+            '<div style="color:#1E7B34;'
+            'font-weight:600;margin-top:6px">'
+            "\u2713 Connected - QuickBooks sandbox "
+            "company (realm %s).</div>"
+            '<div style="color:#44554f;'
+            'font-size:0.92rem;margin-top:4px">'
+            "Ask Mira for the chart of accounts and "
+            "she will read it live through the "
+            "QuickBooks MCP server. Sandbox test "
+            "data only. Disconnect lives on the "
+            "Settings page.</div>"
+            % st.session_state["qb_connection"].get(
+                "realm_id", ""))
+    else:
+        if "qb_oauth_state" not in st.session_state:
+            import uuid as _qb_uuid_card
+
+            st.session_state["qb_oauth_state"] = \
+                _qb_uuid_card.uuid4().hex
+        _qb_card_url = _qb_card_mod.build_authorize_url(
+            _qb_cfg_card,
+            _qb_card_mod.make_state(
+                _qb_cfg_card,
+                nonce=st.session_state[
+                    "qb_oauth_state"]))
+        _qb_card_body = (
+            '<div style="margin-top:10px">'
+            '<a href="%s" target="_blank" '
+            'rel="noopener noreferrer" '
+            'style="display:inline-block;'
+            'background:#4D7CFE;color:#ffffff;'
+            'font-weight:600;padding:0.45rem 1rem;'
+            'border-radius:8px;'
+            'text-decoration:none;">Connect '
+            "QuickBooks (sandbox)</a></div>"
+            '<div style="color:#5a6d68;'
+            'font-size:0.82rem;margin-top:8px">'
+            "Finish in the new tab - it returns "
+            "here connected, so ask Mira for the "
+            "chart of accounts in the returned "
+            "tab. The link works for about 10 "
+            "minutes; reload this page for a "
+            "fresh one.</div>"
+            % _qb_card_url)
+    st.markdown(
+        '<div style="display:flex;gap:16px;'
+        'align-items:flex-start;'
+        'background:#ffffff;'
+        'border:1px solid #C9D7FC;'
+        'border-radius:16px;padding:18px 20px;'
+        'margin:0 0 16px 0;'
+        'box-shadow:0 4px 16px '
+        'rgba(16,16,20,0.08)">'
+        '<div style="flex:0 0 56px">' + _qb_logo
+        + "</div>"
+        '<div style="flex:1 1 auto">'
+        '<div style="font-size:1.25rem;'
+        'font-weight:700;color:#102a26">'
+        "QuickBooks</div>"
+        '<div style="color:#44554f;'
+        'font-size:0.95rem;margin-top:2px">'
+        "Connect your QuickBooks books - Mira can "
+        "read your chart of accounts live, straight "
+        "from QuickBooks.</div>"
+        + _qb_card_body
+        + '<div style="color:#5a6d68;'
+        'font-size:0.8rem;margin-top:10px">'
+        "Read-only - sandbox test company - Mira "
+        "drafts, you decide.</div>"
+        "</div></div>",
+        unsafe_allow_html=True)
 
     # --- v3.4 clickable tool rows: every row of the
     # "Your tools" card is now a real full-width
