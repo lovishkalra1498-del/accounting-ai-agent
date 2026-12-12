@@ -1454,6 +1454,7 @@ _MIRA_CALL_HTML = """<style>
   var keepAlive = null, drainTimer = null;
   var nextStart = 0, sources = [], serverDone = false;
   var ended = false, ready = false;
+  var wantSettings = false, micStarted = false;
 
   function setStatus(t) { statusEl.textContent = t; }
   function showErr(t) { errEl.textContent = t; }
@@ -1535,6 +1536,16 @@ _MIRA_CALL_HTML = """<style>
     }
     return out;
   }
+  function maybeStartMic() {
+    // v71: the socket and the microphone start in
+    // parallel, so whichever of SettingsApplied /
+    // mic-ready arrives second starts the mic -
+    // exactly once, and never after the call ended.
+    if (ready && micStream && !micStarted && !ended) {
+      micStarted = true;
+      startMic();
+    }
+  }
   function startMic() {
     micSrc = actx.createMediaStreamSource(micStream);
     micNode = actx.createScriptProcessor(4096, 1, 1);
@@ -1554,12 +1565,22 @@ _MIRA_CALL_HTML = """<style>
     try { msg = JSON.parse(ev.data); } catch (e) { return; }
     if (!msg || !msg.type) { return; }
     if (msg.type === "Welcome") {
-      ws.send(JSON.stringify(SETTINGS));
+      // v71: the socket now opens in parallel with
+      // the mic request (see start()); SETTINGS
+      // still waits for the mic, so Mira never
+      // greets into a blocked microphone - the
+      // getUserMedia handler sends it if Welcome
+      // arrived first.
+      if (micStream) {
+        ws.send(JSON.stringify(SETTINGS));
+      } else {
+        wantSettings = true;
+      }
     } else if (msg.type === "SettingsApplied") {
       ready = true;
       setFace("listening");
       setStatus("Listening - just talk");
-      startMic();
+      maybeStartMic();
     } else if (msg.type === "ConversationText") {
       if (msg.content) {
         addCaption(msg.role === "user" ? "You" : "Mira", msg.content);
@@ -1615,40 +1636,61 @@ _MIRA_CALL_HTML = """<style>
       showErr("Please open the app in Chrome and allow microphone access.");
       return;
     }
+    // v71: the WebSocket and the microphone request
+    // now start IN PARALLEL. Until v71 the socket
+    // was only opened after getUserMedia resolved,
+    // so the whole Deepgram connect (TCP + TLS +
+    // WebSocket upgrade + Welcome) waited behind
+    // the mic round-trip before it could even
+    // begin. The mic still sends nothing until
+    // SettingsApplied (maybeStartMic gates on
+    // both), SETTINGS still waits for the mic (see
+    // the Welcome handler), and every status and
+    // error message is unchanged.
+    var AC = window.AudioContext || window.webkitAudioContext;
+    actx = new AC();
+    if (actx.state === "suspended") { actx.resume(); }
+    nextStart = 0;
+    ws = new WebSocket(WS_URL, ["__SUBPROTO__", TOKEN]);
+    ws.binaryType = "arraybuffer";
+    ws.onopen = function () { setStatus("Connected - saying hello..."); };
+    ws.onmessage = onMessage;
+    ws.onerror = function () {
+      if (!ended) {
+        showErr("The call connection hit a problem. Please end the call and try again.");
+      }
+    };
+    ws.onclose = function () {
+      if (!ended) {
+        setFace(null);
+        setStatus("Call disconnected.");
+      }
+    };
+    keepAlive = setInterval(function () {
+      if (ws && ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: "KeepAlive" }));
+      }
+    }, 8000);
+    drainTimer = setInterval(function () {
+      if (serverDone && actx && sources.length === 0 &&
+          actx.currentTime >= nextStart - 0.05) {
+        serverDone = false;
+        setFace("listening");
+        setStatus("Listening - just talk");
+      }
+    }, 200);
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      if (ended) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        return;
+      }
       micStream = stream;
-      var AC = window.AudioContext || window.webkitAudioContext;
-      actx = new AC();
-      if (actx.state === "suspended") { actx.resume(); }
-      nextStart = 0;
-      ws = new WebSocket(WS_URL, ["__SUBPROTO__", TOKEN]);
-      ws.binaryType = "arraybuffer";
-      ws.onopen = function () { setStatus("Connected - saying hello..."); };
-      ws.onmessage = onMessage;
-      ws.onerror = function () {
-        if (!ended) {
-          showErr("The call connection hit a problem. Please end the call and try again.");
-        }
-      };
-      ws.onclose = function () {
-        if (!ended) {
-          setFace(null);
-          setStatus("Call disconnected.");
-        }
-      };
-      keepAlive = setInterval(function () {
-        if (ws && ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: "KeepAlive" }));
-        }
-      }, 8000);
-      drainTimer = setInterval(function () {
-        if (serverDone && actx && sources.length === 0 &&
-            actx.currentTime >= nextStart - 0.05) {
-          serverDone = false;
-          setFace("listening");
-          setStatus("Listening - just talk");
-        }
-      }, 200);
+      if (actx && actx.state === "suspended") { actx.resume(); }
+      if (wantSettings && ws && ws.readyState === 1) {
+        wantSettings = false;
+        ws.send(JSON.stringify(SETTINGS));
+      }
+      maybeStartMic();
     }).catch(function () {
       setStatus("Microphone is blocked.");
       showErr("Please allow microphone access for this site, then end the call and tap Call Mira again.");
@@ -1774,6 +1816,50 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+def _call_avatar64(_path):
+    """The call card's avatar as a data URI (v71).
+
+    The card face is shown at 120 CSS pixels, but
+    the build used to embed the full 400x400 PNG -
+    154,252 bytes, 205,672 base64 characters, about
+    89% of the whole call-card payload - re-read
+    from disk and re-encoded on every call build.
+    The card now embeds a 240-pixel JPEG (2x the
+    display size, so it stays sharp) made once per
+    file version and memoised like _avatar_b64:
+    9,153 bytes, 12,204 base64 characters for the
+    shipped avatar. Any surprise (no PIL, an
+    unreadable file) falls back to the full PNG
+    exactly as before - the face may be heavier,
+    never missing."""
+    import io as _io71
+
+    def _load(_p):
+        with open(_p, "rb") as _f:
+            _data = _f.read()
+        from PIL import Image as _PILImage
+        from PIL import ImageOps as _PILOps
+
+        _img = _PILImage.open(_io71.BytesIO(_data))
+        _img = _PILOps.exif_transpose(_img)
+        _img.thumbnail((240, 240))
+        if _img.mode not in ("RGB", "L"):
+            _img = _img.convert("RGB")
+        _buf = _io71.BytesIO()
+        _img.save(_buf, format="JPEG", quality=82)
+        import base64 as _b64_71
+
+        return ("data:image/jpeg;base64,"
+                + _b64_71.b64encode(
+                    _buf.getvalue()).decode())
+
+    try:
+        return _file_memo(_path, "avatar240", _load)
+    except Exception:
+        return ("data:image/png;base64,"
+                + _avatar_b64(_path))
+
 
 # --- v63: Call Mira start / end callbacks ------------
 # st.button's on_click runs BEFORE the rerun the click
@@ -1948,6 +2034,56 @@ def _mira_end_call():
     st.session_state.pop("mira_call_html", None)
 
 
+def _mira_open_panel():
+    """Ask Mira click (v71): open the panel and
+    pre-mint the call token.
+
+    Until v71 the Ask Mira button was an inline
+    handler that set the flag and called
+    st.rerun() - so opening the panel cost TWO
+    full script passes (the click pass, run with
+    the panel still closed, plus the rerun pass),
+    the same pattern v63 removed from the Call
+    and End buttons. As an on_click callback the
+    flag is set before the single pass that
+    renders the open panel.
+
+    The callback also mints the Deepgram grant
+    token ahead of time (voice.call_token, TTL
+    600s). Until v71 the token was minted inside
+    the Call Mira pass itself - a blocking network
+    round-trip the user waited on AFTER pressing
+    Call, before the call card could even render.
+    Minting here moves that wait onto the panel
+    opening the user was already waiting for, and
+    the Call pass reuses the cached token (see
+    the v71 reuse window in the call branch).
+    Skipped in local call mode (the raw key needs
+    no token, and a Default-role key cannot mint
+    one), skipped when a still-fresh token is
+    already cached, and any failure is swallowed:
+    the Call pass keeps its own mint-and-error
+    path, exactly as before."""
+    st.session_state["panel_open"] = True
+    try:
+        if st.session_state.get("mira_local_call"):
+            return
+        import time as _time71
+
+        _age = _time71.time() - st.session_state.get(
+            "mira_call_token_at", 0)
+        if st.session_state.get(
+                "mira_call_token") and _age <= 480:
+            return
+        _tok, _err = _call_token()
+        if _tok and not _err:
+            st.session_state["mira_call_token"] = _tok
+            st.session_state[
+                "mira_call_token_at"] = _time71.time()
+    except Exception:
+        pass
+
+
 if "panel_open" not in st.session_state:
     st.session_state["panel_open"] = False
 if "panel_msgs" not in st.session_state:
@@ -2084,10 +2220,9 @@ if not os.path.exists(_MIRA_AVATAR):
     _MIRA_AVATAR = None
 
 if not st.session_state["panel_open"]:
-    if st.button("\U0001F4AC Ask Mira", key="panel_open_btn",
-                 help="Chat with Mira, your AI assistant"):
-        st.session_state["panel_open"] = True
-        st.rerun()
+    st.button("\U0001F4AC Ask Mira", key="panel_open_btn",
+              on_click=_mira_open_panel,
+              help="Chat with Mira, your AI assistant")
 else:
     with st.container(key="assistant_panel"):
         _head_l, _head_r = st.columns([5, 1])
@@ -2225,7 +2360,18 @@ else:
                 _tok = st.session_state.get("mira_call_token")
                 _tok_age = _time.time() - st.session_state.get(
                     "mira_call_token_at", 0)
-                if not _tok or (_tok_age > 120 and not
+                # v71: the reuse window is 480s of
+                # the token's 600s TTL
+                # (voice.call_token) - the token only
+                # has to be valid for the handshake,
+                # and a 120s safety margin remains.
+                # Until v71 the window was 120s, which
+                # forced a fresh blocking mint on
+                # almost every Call press and would
+                # have defeated the panel-open
+                # pre-mint for anyone who chatted for
+                # two minutes before calling.
+                if not _tok or (_tok_age > 480 and not
                                 st.session_state.get(
                                     "mira_call_html")):
                     _tok, _tok_err = _call_token()
@@ -2261,12 +2407,12 @@ else:
                     _avatar64 = ""
                     if _MIRA_AVATAR:
                         try:
-                            import base64 as _b64
-                            _avatar64 = (
-                                "data:image/png;base64,"
-                                + _b64.b64encode(open(
-                                    _MIRA_AVATAR, "rb").read()
-                                ).decode())
+                            # v71: the memoised 240px
+                            # JPEG (see _call_avatar64)
+                            # instead of re-reading and
+                            # embedding the full PNG.
+                            _avatar64 = _call_avatar64(
+                                _MIRA_AVATAR)
                         except Exception:
                             _avatar64 = ""
                     _call_html = _MIRA_CALL_HTML.replace(
