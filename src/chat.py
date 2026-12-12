@@ -247,3 +247,180 @@ def ask_chat_with_attachment(question, attachment, context=""):
         if text:
             return text
     return "The assistant did not return any text."
+
+
+# --- v72: Mira gets hands - the tool-use loop (MCP Stage 1) ------
+# ask_chat_with_tools is the panel's ask with the app's
+# engines offered as tools (src/tools.py). Same model
+# (claude-sonnet-5-5), same max_tokens (4096), same first
+# message the two asks above send today - context plus
+# the question, with the attachment blocks first when a file is
+# attached - and the panel passes the same v68 history text
+# as the context. Plain conversation makes exactly one API
+# call, uses no tool, and returns the first text block,
+# exactly as ask_chat does. When the model calls tools, each
+# call runs through src.tools.dispatch_tool - which enforces
+# the permission fences and writes the audit log - and the
+# tool's workpaper comes back as a tool_result. At most
+# MAX_TOOL_CALLS tool calls per order; past the cap the model
+# must summarise honestly what was done and what remains.
+
+RULES_TOOLS = (
+    " You also have tools now - the app's own engines, "
+    "listed in the tool definitions. Use a tool when the "
+    "user asks you to DO something a tool does: reconcile "
+    "the bank or the card, read an attached invoice or "
+    "receipt with the app's reader, check for duplicates, "
+    "send a result to the Reviewer, or project the cash "
+    "flow. For plain questions and conversation, answer "
+    "directly without tools, exactly as before. Chain "
+    "tools when the order needs it - for example, run the "
+    "reconciliation first, then send its result to "
+    "review_this. Every tool call needs a one-sentence "
+    "reason: it goes into the audit log the accountant can "
+    "download. "
+    "Write your final answer like a workpaper summary: "
+    "the findings first, then the evidence behind them "
+    "(the amounts, dates and lines the tool returned), "
+    "then what needs the accountant's decision. Always "
+    "say WHICH tool produced each finding - never present "
+    "a tool's result as your own guess, and never invent "
+    "a number no tool returned. If a tool refuses - the "
+    "data is not in this session, or the action is "
+    "outside your fences - say so plainly, say what is "
+    "missing or why, and do not pretend the work was "
+    "done. You have at most 8 tool calls for one order; "
+    "if you run out, summarise honestly what was "
+    "completed and what remains. You cannot post, pay, "
+    "send, file, delete or close anything, and no tool "
+    "can either - if the user asks for that, explain "
+    "that you draft and check, and the accountant "
+    "decides and does."
+)
+
+MAX_TOOL_CALLS = 8
+_MAX_TOOL_ROUNDS = 12
+
+
+def _first_text(msg):
+    for block in msg.content:
+        text = getattr(block, "text", None)
+        if text:
+            return text
+    return None
+
+
+def ask_chat_with_tools(question, context="", session=None,
+                        attachment=None, _client=None):
+    """Ask Mira, with the app's tools in her hands.
+
+    question / context / attachment: the same contract
+    as ask_chat and ask_chat_with_attachment. session:
+    the app session mapping the tools may read (and the
+    one place the audit log is written); None means the
+    tools see an empty session and every data tool will
+    refuse honestly. _client: an Anthropic-shaped client
+    for tests; the real client is built exactly the way
+    ask_chat_with_attachment builds it.
+    """
+    if _client is None:
+        key = os.getenv("ANTHROPIC_API_KEY")
+        if not key:
+            try:
+                import streamlit as st
+
+                key = st.secrets["ANTHROPIC_API_KEY"]
+            except Exception:
+                key = None
+        if not key:
+            return ("No API key found. Check the .env file "
+                    "(Step 21).")
+        from anthropic import Anthropic
+
+        client = Anthropic(api_key=key)
+    else:
+        client = _client
+
+    from src.tools import TOOL_DEFS, ToolContext, dispatch_tool
+
+    _att = attachment or None
+    if _att:
+        _content = []
+        _kind = _att.get("kind")
+        if _kind == "image":
+            _content.append({
+                "type": "image",
+                "source": {"type": "base64",
+                           "media_type": _att.get("media_type"),
+                           "data": _att.get("data_b64")},
+            })
+        elif _kind == "pdf":
+            _content.append({
+                "type": "document",
+                "source": {"type": "base64",
+                           "media_type": "application/pdf",
+                           "data": _att.get("data_b64")},
+            })
+        elif _kind == "csv_text":
+            _content.append({
+                "type": "text",
+                "text": ("Attached file: "
+                         + str(_att.get("name", "file"))
+                         + "\n" + str(_att.get("text", ""))),
+            })
+        _content.append(
+            {"type": "text", "text": context + "\n" + question})
+        _first = _content
+        _system = RULES_ATTACH + RULES_TOOLS
+    else:
+        _first = context + "\n" + question
+        _system = RULES + RULES_TOOLS
+    _ctx = ToolContext(session=session, attachment=_att,
+                       user_order=question)
+    _messages = [{"role": "user", "content": _first}]
+    _calls = 0
+    for _round in range(_MAX_TOOL_ROUNDS):
+        _kwargs = {"model": "claude-sonnet-5-5",
+                   "max_tokens": 4096,
+                   "system": _system,
+                   "messages": _messages}
+        if _calls < MAX_TOOL_CALLS:
+            _kwargs["tools"] = TOOL_DEFS
+        _msg = client.messages.create(**_kwargs)
+        _uses = [b for b in _msg.content
+                 if getattr(b, "type", None) == "tool_use"]
+        if not _uses:
+            return (_first_text(_msg)
+                    or "The assistant did not return any text.")
+        _messages.append(
+            {"role": "assistant", "content": list(_msg.content)})
+        _results = []
+        for _block in _uses:
+            if _calls >= MAX_TOOL_CALLS:
+                _results.append({
+                    "type": "tool_result",
+                    "tool_use_id": _block.id,
+                    "content": (
+                        "The tool-call limit for this order "
+                        "(8) has been reached - this call "
+                        "was NOT run and NOT logged as a "
+                        "call. Summarise now: what was "
+                        "completed, what the tools found, "
+                        "and what remains for the "
+                        "accountant."),
+                    "is_error": True})
+                continue
+            _outcome = dispatch_tool(
+                _block.name, dict(_block.input or {}), _ctx)
+            _calls += 1
+            _results.append({
+                "type": "tool_result",
+                "tool_use_id": _block.id,
+                "content": _outcome["text"],
+                "is_error": _outcome["status"] != "ok"})
+        _messages.append({"role": "user", "content": _results})
+    return ("I started that order but it kept branching "
+            "and I could not finish it cleanly. Nothing "
+            "was changed. Ask me for one piece at a "
+            "time and I will do each piece with the "
+            "tools.")

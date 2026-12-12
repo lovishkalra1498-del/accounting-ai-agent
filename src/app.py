@@ -2566,18 +2566,18 @@ else:
             st.session_state["panel_msgs"].append(
                 {"role": "user", "text": _shown})
             with st.spinner("Thinking..."):
-                if _mira_att_now:
-                    _reply = _panel_ask_attach(
-                        _question, _mira_att_now,
-                        _panel_history_text(
-                            st.session_state[
-                                "panel_msgs"][:-1]))
-                else:
-                    _reply = _panel_ask(
-                        _question,
-                        _panel_history_text(
-                            st.session_state[
-                                "panel_msgs"][:-1]))
+                # v72: the tool-use ask, imported
+                # here so Part 10's top-level import
+                # surface stays exactly v71's.
+                from src.chat import (
+                    ask_chat_with_tools as _panel_ask_tools)
+                _reply = _panel_ask_tools(
+                    _question,
+                    _panel_history_text(
+                        st.session_state[
+                            "panel_msgs"][:-1]),
+                    session=st.session_state,
+                    attachment=_mira_att_now)
             st.session_state["panel_msgs"].append(
                 {"role": "assistant", "text": _reply})
             if st.session_state.get("mira_voice_on", True):
@@ -2641,6 +2641,39 @@ else:
             )
         except Exception:
             pass
+        # --- v72: Mira's tool log (audit trail) ---
+        # Rendered only when the log has entries, and
+        # only here - the end of the panel, after the
+        # call card - so nothing above or around the
+        # card moves (the v69 invariant).
+        _tool_log = (st.session_state.get(
+            "mira_tool_log") or [])
+        if _tool_log:
+            with st.expander(
+                    "\U0001F9FE Tool log - what Mira ran ("
+                    + str(len(_tool_log)) + ")"):
+                st.caption(
+                    "Every tool Mira called from this "
+                    "chat, with her reason, what went "
+                    "in and what came back. The "
+                    "downloaded CSV is the permanent "
+                    "record.")
+                for _tl in _tool_log:
+                    st.write(
+                        "**" + str(_tl.get("time", ""))[11:19]
+                        + " - " + str(_tl.get("tool", ""))
+                        + "** (" + str(_tl.get("status", ""))
+                        + ")  \n"
+                        + str(_tl.get("result", "")))
+                from src.tools import (
+                    audit_log_csv as _panel_tool_log_csv)
+                st.download_button(
+                    "Download the tool log (CSV)",
+                    data=_panel_tool_log_csv(
+                        st.session_state),
+                    file_name="mira_tool_log.csv",
+                    mime="text/csv",
+                    key="mira_tool_log_download")
 
 if _page == "Dashboard":
     st.write(
@@ -5157,6 +5190,15 @@ elif _page in ("Accounts Payable", "Accounts Receivable"):
                     "unmatched": _apar_unmatched,
                     "xlsx": _apar_buf.getvalue(),
                     "dup_warnings": _apar_dup_warnings,
+                    # v72: the raw frames ride along so
+                    # Mira's check_for_duplicates tool
+                    # can run the page's own duplicate
+                    # checks (bills AND payments) from
+                    # the session - the aggregated
+                    # detail frame alone loses the
+                    # individual payments.
+                    "bills": _apar_inv.to_dict("records"),
+                    "payments": _apar_pay.to_dict("records"),
                 }
             except Exception as _apar_exc:
                 _apar_st.error("AP/AR run failed: " + str(_apar_exc))
