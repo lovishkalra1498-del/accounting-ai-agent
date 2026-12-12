@@ -686,7 +686,16 @@ st.markdown(
 # back here with an authorization code, exchanges it
 # for the session's tokens and clears the code from
 # the URL. Tokens live in session state only - never
-# on disk, never in the audit log. The whole block is
+# on disk, never in the audit log.
+# v73.2: the returned state is verified as a SIGNED
+# token (src.qb_connect.verify_state), not against
+# session state - the Connect link navigates the
+# top window, the round-trip leaves the app, and
+# the return lands in a NEW session whose session
+# state is empty, so a session-held value could
+# never match on the real path. A matching session
+# nonce is still accepted as a bonus, never a
+# requirement. The whole block is
 # guarded: any problem (no Secrets file, a stubbed
 # streamlit in tests, a failed exchange) leaves the
 # app exactly as it was, with at most a note the
@@ -706,8 +715,27 @@ try:
         _qb_code = st.query_params.get("code")
         _qb_state = st.query_params.get("state")
         if _qb_code:
-            if _qb_state and _qb_state == \
-                    st.session_state.get("qb_oauth_state"):
+            # v73.2: accept the return when the
+            # state token verifies itself (valid
+            # HMAC + fresh - see qb_connect) OR,
+            # as a bonus, when its nonce matches
+            # the one this session stored when the
+            # Connect link was rendered (the
+            # pre-v73.2 behaviour). The signed
+            # route is the one the real top-level
+            # round-trip depends on: it needs
+            # nothing from session state at all.
+            _qb_accept = _qb_connect.verify_state(
+                _qb_cfg, _qb_state)
+            if not _qb_accept:
+                _qb_sess = st.session_state.get(
+                    "qb_oauth_state")
+                if _qb_state and _qb_sess and (
+                        _qb_state == _qb_sess
+                        or _qb_connect.state_nonce(
+                            _qb_state) == _qb_sess):
+                    _qb_accept = True
+            if _qb_accept:
                 try:
                     _qb_tokens = _qb_connect.exchange_code(
                         _qb_code, _qb_cfg)
@@ -731,11 +759,12 @@ try:
                         "finish: %s" % str(_qb_exc)[:200])
             else:
                 st.session_state["qb_oauth_error"] = (
-                    "QuickBooks connect came back with a "
-                    "state that does not match this "
-                    "session, so it was ignored. Please "
-                    "use the Connect button on the "
-                    "Settings page.")
+                    "QuickBooks connect came back with "
+                    "a security state that could not "
+                    "be verified (it may have "
+                    "expired), so it was ignored. "
+                    "Please use the Connect button on "
+                    "the Settings page.")
             for _qb_key in ("code", "state", "realmId"):
                 try:
                     del st.query_params[_qb_key]
@@ -6831,11 +6860,23 @@ elif _page == "Settings":
 
             st.session_state["qb_oauth_state"] = \
                 _qb_uuid.uuid4().hex
+        # v73.2: the state sent to Intuit is a
+        # signed token carrying this session's
+        # nonce (qb_connect.make_state) - it
+        # verifies itself on return, because the
+        # link below navigates the TOP window
+        # (Intuit's sign-in host refuses to be
+        # framed) and the return therefore lands
+        # in a new session. The nonce stays in
+        # session state as a bonus check only.
         _qb_url = _qb_settings.build_authorize_url(
             _qb_cfg_s,
-            st.session_state["qb_oauth_state"])
+            _qb_settings.make_state(
+                _qb_cfg_s,
+                nonce=st.session_state[
+                    "qb_oauth_state"]))
         st.markdown(
-            '<a href="%s" target="_self" '
+            '<a href="%s" target="_top" '
             'style="font-weight: 600;">Connect '
             "QuickBooks (sandbox)</a>" % _qb_url,
             unsafe_allow_html=True)
