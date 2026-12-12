@@ -43,7 +43,7 @@ import urllib.request
 AUTHORIZE_URL = "https://appcenter.intuit.com/connect/oauth2"
 TOKEN_URL = ("https://oauth.platform.intuit.com"
              "/oauth2/v1/tokens/bearer")
-SCOPE = "com.quickbooks.accounting"
+SCOPE = "com.intuit.quickbooks.accounting"
 
 SECRET_KEYS = ("QB_CLIENT_ID", "QB_CLIENT_SECRET",
                "QB_REDIRECT_URI")
