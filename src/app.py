@@ -3096,6 +3096,427 @@ elif _page == "Month-End Close":
              "The agent matches the lines, proves the tie-out, and drafts your recurring journals. "
              "All journals are drafts - the accountant reviews and approves.")
 
+    # --- v75: the LIVE close checklist. Every
+    # step checks itself off from work already
+    # done in this session, read from the session
+    # keys the other pages already set - this
+    # page's own close run and tie-out, the card
+    # run, the readers, the AP/AR run, payroll,
+    # the Reviewer. Nothing here computes any
+    # page's work, imports at module level, or
+    # touches disk or network: it is presentation
+    # over session state, so the page still opens
+    # instantly. Steps with no real signal get no
+    # fake one: work that may simply not exist in
+    # a month (no card statement, no payroll, no
+    # receipts or invoices, no AP/AR run, no
+    # draft journals) can be confirmed by hand,
+    # and the row labels that a MANUAL confirm -
+    # never a check the app performed. AP and AR
+    # are one step: the AP/AR tool is one page
+    # with one stored result (apar_result) and
+    # records no side, so no honest per-side
+    # proof exists in the session. Firm standard
+    # (Dec 9): while any Reviewer problem flag -
+    # or any unreviewed anomaly problem flag -
+    # is open on this close, the verdict says
+    # NOT FINAL in plain words instead of
+    # showing all-green.
+    _ck_ss = st.session_state
+    _ck_na = dict(_ck_ss.get("close_na") or {})
+
+    def _ck_money(_v):
+        return "$" + format(float(_v), ",.2f")
+
+    _ck_steps = []
+
+    # 1. Bank reconciliation - this page's own
+    # run, proven by its tie-out. The proof's
+    # last amount is the unexplained difference:
+    # the same read the sign-off frame below
+    # makes ("Unexplained difference (must
+    # be 0)").
+    _ck_close = _ck_ss.get("result") or {}
+    _ck_proof = _ck_close.get("proof")
+    _ck_unexpl = None
+    if _ck_proof is not None:
+        try:
+            _ck_unexpl = float(
+                _ck_proof["amount"].iloc[-1])
+        except Exception:
+            _ck_unexpl = None
+    if _ck_proof is None:
+        _ck_steps.append((
+            "Bank reconciliation tied out", "open",
+            "not started - run the reconciliation "
+            "below on this page", []))
+    elif _ck_unexpl is None:
+        _ck_steps.append((
+            "Bank reconciliation tied out",
+            "blocked",
+            "the close ran, but its tie-out "
+            "figure could not be read - run it "
+            "again below", []))
+    elif _ck_unexpl == 0:
+        _ck_steps.append((
+            "Bank reconciliation tied out", "done",
+            "unexplained difference "
+            + _ck_money(_ck_unexpl)
+            + " (must be 0)", []))
+    else:
+        _ck_steps.append((
+            "Bank reconciliation tied out",
+            "blocked",
+            "ran, but the unexplained difference "
+            "is " + _ck_money(_ck_unexpl)
+            + " - not tied out yet", []))
+
+    # 2. Credit card reconciliation - the card
+    # page's stored run, with its tie-out when
+    # the statement carried balances.
+    _ck_card = _ck_ss.get("card_result") or {}
+    if _ck_card:
+        _ck_card_ev = (
+            str(len(_ck_card.get("pairs") or []))
+            + " matched pair(s)")
+        _ck_tie = _ck_card.get("tie_out") or {}
+        if _ck_tie.get("available"):
+            if _ck_tie.get("ok"):
+                _ck_card_ev += (
+                    "; statement tie-out re-adds "
+                    "to the cent")
+            else:
+                _ck_card_ev += (
+                    "; statement tie-out is off "
+                    "by " + _ck_money(abs(
+                        _ck_tie.get("difference")
+                        or 0)))
+        _ck_steps.append((
+            "Credit card reconciliation", "done",
+            _ck_card_ev, []))
+    elif _ck_na.get("card"):
+        _ck_steps.append((
+            "Credit card reconciliation", "done",
+            "confirmed by you: no credit card "
+            "statement this month (manual "
+            "confirm)", [("card",
+                          "Manual confirm: no credit "
+                          "card statement this "
+                          "month")]))
+    else:
+        _ck_steps.append((
+            "Credit card reconciliation", "open",
+            "not started - run it on the Credit "
+            "Card Reconciliation page",
+            [("card",
+              "Manual confirm: no credit card "
+              "statement this month")]))
+
+    # 3. Receipts and invoices read - the reader
+    # pages' stored frames (the Dashboard reads
+    # the same frames for its read counts). Each
+    # half is satisfied by a real read or by a
+    # labelled manual confirm.
+    _ck_rcpt_f = (_ck_ss.get("rcpt_result")
+                  or {}).get("frame")
+    _ck_inv_f = (_ck_ss.get("inv_result")
+                 or {}).get("frame")
+    _ck_rcpt_n = (len(_ck_rcpt_f)
+                  if _ck_rcpt_f is not None else 0)
+    _ck_inv_n = (len(_ck_inv_f)
+                 if _ck_inv_f is not None else 0)
+    _ck_rcpt_ok = (_ck_rcpt_n > 0
+                   or bool(_ck_na.get("rcpt")))
+    _ck_inv_ok = (_ck_inv_n > 0
+                  or bool(_ck_na.get("inv")))
+    _ck_docs_ev = (
+        (str(_ck_rcpt_n) + " receipt(s) read")
+        if _ck_rcpt_n else
+        ("no receipts - confirmed by you "
+         "(manual confirm)")
+        if _ck_na.get("rcpt") else
+        "no receipts read yet")
+    _ck_docs_ev += "; " + (
+        (str(_ck_inv_n) + " invoice(s) read")
+        if _ck_inv_n else
+        ("no invoices - confirmed by you "
+         "(manual confirm)")
+        if _ck_na.get("inv") else
+        "no invoices read yet")
+    _ck_docs_na = []
+    if not _ck_rcpt_n:
+        _ck_docs_na.append((
+            "rcpt",
+            "Manual confirm: no receipts this "
+            "month"))
+    if not _ck_inv_n:
+        _ck_docs_na.append((
+            "inv",
+            "Manual confirm: no invoices this "
+            "month"))
+    _ck_steps.append((
+        "Receipts and invoices read",
+        "done" if (_ck_rcpt_ok and _ck_inv_ok)
+        else "open",
+        _ck_docs_ev, _ck_docs_na))
+
+    # 4. AP/AR reconciliation - the AP/AR page's
+    # stored result. One step for both sides:
+    # the tool stores a single shared result and
+    # records no side (see the note above).
+    _ck_apar = _ck_ss.get("apar_result") or {}
+    if _ck_apar:
+        try:
+            _ck_apar_ev = (
+                str(len(_ck_apar.get("detail")))
+                + " document(s) reconciled; "
+                + _ck_money(float(
+                    _ck_apar.get("open")[
+                        "remaining"].sum()))
+                + " still open")
+        except Exception:
+            _ck_apar_ev = ("a reconciliation "
+                           "result is stored")
+        _ck_steps.append((
+            "AP/AR reconciliation", "done",
+            _ck_apar_ev, []))
+    elif _ck_na.get("apar"):
+        _ck_steps.append((
+            "AP/AR reconciliation", "done",
+            "confirmed by you: no AP/AR "
+            "reconciliation needed this month "
+            "(manual confirm)",
+            [("apar",
+              "Manual confirm: no AP/AR "
+              "reconciliation needed this "
+              "month")]))
+    else:
+        _ck_steps.append((
+            "AP/AR reconciliation", "open",
+            "not started - run it on the "
+            "Accounts Payable / Accounts "
+            "Receivable page",
+            [("apar",
+              "Manual confirm: no AP/AR "
+              "reconciliation needed this "
+              "month")]))
+
+    # 5. Payroll - a calculated paycheck or a
+    # non-empty session ledger on the Payroll
+    # page.
+    _ck_pay = _ck_ss.get("pay_result") or {}
+    _ck_led = _ck_ss.get("pay_ledger")
+    _ck_led_n = 0
+    if _ck_led is not None:
+        try:
+            _ck_led_n = len(_ck_led)
+        except Exception:
+            _ck_led_n = 0
+    if _ck_pay:
+        _ck_pay_ev = "paycheck calculated"
+        _ck_pay_name = (
+            _ck_ss.get("pay_result_name") or "")
+        if _ck_pay_name:
+            _ck_pay_ev += " for " + str(
+                _ck_pay_name)
+        if _ck_pay.get("net") is not None:
+            _ck_pay_ev += (" - net "
+                           + _ck_money(
+                               _ck_pay["net"]))
+        if _ck_led_n:
+            _ck_pay_ev += (
+                "; " + str(_ck_led_n)
+                + " paycheck(s) in the ledger")
+        _ck_steps.append((
+            "Payroll", "done", _ck_pay_ev, []))
+    elif _ck_led_n:
+        _ck_steps.append((
+            "Payroll", "done",
+            str(_ck_led_n) + " paycheck(s) in "
+            "the payroll ledger", []))
+    elif _ck_na.get("pay"):
+        _ck_steps.append((
+            "Payroll", "done",
+            "confirmed by you: no payroll this "
+            "month (manual confirm)",
+            [("pay",
+              "Manual confirm: no payroll this "
+              "month")]))
+    else:
+        _ck_steps.append((
+            "Payroll", "open",
+            "not started - run it on the "
+            "Payroll page",
+            [("pay",
+              "Manual confirm: no payroll this "
+              "month")]))
+
+    # 6. Draft journals ready - the close run's
+    # own journals frame. A pack holding zero
+    # journals cannot be told apart from a
+    # failed drafting, so zero is never shown
+    # as automatically done: it takes journals,
+    # or a labelled manual confirm.
+    _ck_journals = _ck_close.get("journals")
+    _ck_j_n = 0
+    if _ck_journals is not None:
+        try:
+            _ck_j_n = len(_ck_journals)
+        except Exception:
+            _ck_j_n = 0
+    if _ck_j_n:
+        _ck_steps.append((
+            "Draft journals ready", "done",
+            str(_ck_j_n) + " draft journal(s) "
+            "in the close pack - drafts only, "
+            "for your review below", []))
+    elif _ck_proof is not None and _ck_na.get(
+            "journals"):
+        _ck_steps.append((
+            "Draft journals ready", "done",
+            "confirmed by you: no draft "
+            "journals needed this month "
+            "(manual confirm)",
+            [("journals",
+              "Manual confirm: no draft "
+              "journals needed this month")]))
+    elif _ck_proof is not None:
+        _ck_steps.append((
+            "Draft journals ready", "open",
+            "the close ran, but the pack holds "
+            "0 draft journals - if this month "
+            "needs recurring journals, add the "
+            "recurring file and run again",
+            [("journals",
+              "Manual confirm: no draft "
+              "journals needed this month")]))
+    else:
+        _ck_steps.append((
+            "Draft journals ready", "open",
+            "not started - the close run below "
+            "drafts them", []))
+
+    # 7. The Reviewer on this close - its stored
+    # findings. Open problem flags block the
+    # final verdict (the firm standard above).
+    _ck_rev_ran = ("close_review_findings"
+                   in _ck_ss)
+    _ck_rev = (_ck_ss.get("close_review_findings")
+               or [])
+    _ck_rev_problems = [
+        _f for _f in _ck_rev
+        if _f.get("level") == "problem"]
+    _ck_rev_notes = [
+        _f for _f in _ck_rev
+        if _f.get("level") != "problem"]
+    if not _ck_rev_ran:
+        _ck_steps.append((
+            "Reviewer - no open flags", "open",
+            "not run yet - run the Reviewer in "
+            "the Reviewer Agent section below "
+            "once the close has run", []))
+    elif _ck_rev_problems:
+        _ck_steps.append((
+            "Reviewer - no open flags", "blocked",
+            "Reviewer ran - " + str(
+                len(_ck_rev_problems))
+            + " open problem flag(s) on this "
+            "close", []))
+    else:
+        _ck_rev_ev = ("Reviewer ran - no open "
+                      "flags")
+        if _ck_rev_notes:
+            _ck_rev_ev += (
+                "; " + str(len(_ck_rev_notes))
+                + " note(s)")
+        _ck_steps.append((
+            "Reviewer - no open flags", "done",
+            _ck_rev_ev, []))
+
+    # The anomaly gate, read the same way the
+    # radar section below reads it: problem
+    # findings minus the ones marked reviewed.
+    _ck_radar_open = 0
+    _ck_radar = _ck_ss.get("close_radar_findings")
+    if _ck_radar:
+        try:
+            from src.anomalies import (
+                open_problems as _ck_open_probs)
+            _ck_radar_open = _ck_open_probs(
+                _ck_radar,
+                set((_ck_ss.get(
+                    "close_radar_reviewed") or {})))
+        except Exception:
+            _ck_radar_open = len([
+                _f for _f in _ck_radar
+                if _f.get("level") == "problem"])
+
+    _ck_total = len(_ck_steps)
+    _ck_done = len([
+        _s for _s in _ck_steps if _s[1] == "done"])
+
+    st.subheader("Close checklist - live")
+    st.caption(
+        "This checklist checks itself off from "
+        "the work already done in this session - "
+        "it never takes your word for a step it "
+        "can see. AP and AR share one tool and "
+        "one stored result, so they are one step "
+        "here. A step it cannot see (a month "
+        "with no payroll, say) is confirmed by "
+        "hand below the step, and the row "
+        "labels it a manual confirm.")
+    st.progress(
+        _ck_done / _ck_total if _ck_total else 0)
+    st.write(
+        "**" + str(_ck_done) + " of "
+        + str(_ck_total) + " steps complete**")
+    if _ck_rev_problems:
+        st.error(
+            "NOT FINAL: the Reviewer has "
+            + str(len(_ck_rev_problems))
+            + " open problem flag(s) on this "
+            "close. Firm standard: a close is "
+            "not final while Reviewer flags are "
+            "open - see the Reviewer Agent "
+            "section below.")
+    elif _ck_radar_open:
+        st.error(
+            "NOT FINAL: " + str(_ck_radar_open)
+            + " anomaly problem flag(s) on this "
+            "close are still unreviewed. Firm "
+            "standard: a close is not final "
+            "while anomaly flags are unreviewed "
+            "- see the Anomaly Radar section "
+            "below.")
+    elif _ck_done == _ck_total:
+        st.success(
+            "Close complete - every step is "
+            "done and no Reviewer or anomaly "
+            "flag is open. The close pack below "
+            "is ready for sign-off.")
+    else:
+        st.info(
+            "In progress - the steps below show "
+            "exactly what is done, what is "
+            "blocked, and what has not started.")
+    _ck_marks = {"done": "\u2713",
+                 "blocked": "\u2715",
+                 "open": "\u25cb"}
+    for (_ck_name, _ck_state, _ck_ev,
+         _ck_nas) in _ck_steps:
+        st.markdown(
+            "**" + _ck_marks[_ck_state] + " "
+            + _ck_name + "** - " + _ck_ev)
+        for (_ck_k, _ck_label) in _ck_nas:
+            _ck_val = st.checkbox(
+                _ck_label, key="v75_na_" + _ck_k,
+                value=bool(_ck_na.get(_ck_k)))
+            if bool(_ck_na.get(_ck_k)) != _ck_val:
+                _ck_na[_ck_k] = _ck_val
+                _ck_ss["close_na"] = dict(_ck_na)
+    st.divider()
+
     bank_file = st.file_uploader("1. Bank file (bank.csv, PDF or photo)",
                                  type=["csv", "pdf", "png", "jpg", "jpeg"])
     _top_preview(bank_file, "bank", "bank file")
