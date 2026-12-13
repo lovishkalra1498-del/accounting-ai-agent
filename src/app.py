@@ -1682,6 +1682,7 @@ _MIRA_CALL_HTML = """<style>
     } else if (msg.type === "ConversationText") {
       if (msg.content) {
         addCaption(msg.role === "user" ? "You" : "Mira", msg.content);
+        if (msg.role === "user") { lastUserText = msg.content; }
       }
     } else if (msg.type === "UserStartedSpeaking") {
       flushPlayback();
@@ -1694,10 +1695,203 @@ _MIRA_CALL_HTML = """<style>
       setStatus("Mira is speaking...");
     } else if (msg.type === "AgentAudioDone") {
       serverDone = true;
+    } else if (msg.type === "FunctionCallRequest") {
+      handleFunctionCalls(msg);
+    } else if (msg.type === "FunctionCallCancelled") {
+      cancelFunctionCalls(msg);
     } else if (msg.type === "Error") {
       showErr("Something went wrong on the call: " +
         (msg.description || msg.message || "connection error") +
         ". You can end the call and try again.");
+    }
+  }
+
+  // --- v76: MCP Stage 3 - tool calls on the
+  // call. Deepgram may ask this client to run
+  // one of the functions declared in the
+  // settings (a FunctionCallRequest). The tools
+  // themselves live in the app (Python,
+  // src.tools), so each request is relayed
+  // through the panel's hidden bridge input:
+  // writing the request there and pressing Enter
+  // makes Streamlit rerun, the app runs the tool
+  // inside the same fences as typed chat, and
+  // the result appears in a hidden carrier div
+  // the poll below reads and answers with. One
+  // dispatch at a time, in arrival order, so a
+  // review can chain onto a run from earlier in
+  // the same call. A request Deepgram cancels is
+  // dropped unanswered, and a late result for it
+  // is ignored (Deepgram drops late responses
+  // anyway).
+  var lastUserText = "";
+  var toolPending = {};
+  var toolQueue = [];
+  var toolBusy = false;
+  var toolInflight = null;
+  var toolDeadline = 0;
+  var toolSeqSeen = 0;
+  var toolTimer = null;
+
+  function sendToolResponse(id, name, content, tsig) {
+    if (!ws || ws.readyState !== 1) { return; }
+    var resp = { type: "FunctionCallResponse",
+                 id: id, name: name, content: content };
+    if (tsig) { resp.thought_signature = tsig; }
+    ws.send(JSON.stringify(resp));
+  }
+
+  function bridgeInput() {
+    try {
+      return window.parent.document.querySelector(
+        ".st-key-mira_voice_bridge_in input");
+    } catch (e) { return null; }
+  }
+
+  function bridgeCommit(input, text) {
+    var win = input.ownerDocument.defaultView;
+    var setter = Object.getOwnPropertyDescriptor(
+      win.HTMLInputElement.prototype, "value").set;
+    setter.call(input, text);
+    input.dispatchEvent(new win.Event(
+      "input", { bubbles: true }));
+    try { input.focus(); } catch (e) {}
+    ["keydown", "keypress", "keyup"].forEach(
+      function (t) {
+        input.dispatchEvent(new win.KeyboardEvent(
+          t, { key: "Enter", code: "Enter",
+               bubbles: true, cancelable: true }));
+      });
+    setTimeout(function () {
+      try { input.blur(); } catch (e) {}
+    }, 120);
+  }
+
+  function handleFunctionCalls(msg) {
+    var fns = msg.functions || [];
+    for (var i = 0; i < fns.length; i++) {
+      var fn = fns[i];
+      if (!fn || fn.client_side === false) {
+        continue;
+      }
+      toolPending[fn.id] = {
+        name: fn.name,
+        tsig: fn.thought_signature || null };
+      toolQueue.push(fn);
+    }
+    pumpToolQueue();
+  }
+
+  function cancelFunctionCalls(msg) {
+    var fns = msg.functions || [];
+    for (var i = 0; i < fns.length; i++) {
+      var id = fns[i] && fns[i].id;
+      if (!id) { continue; }
+      delete toolPending[id];
+      for (var j = toolQueue.length - 1; j >= 0;
+           j--) {
+        if (toolQueue[j].id === id) {
+          toolQueue.splice(j, 1);
+        }
+      }
+      if (toolInflight === id) {
+        // The app may still run this one - its
+        // result will arrive, find nothing
+        // pending, and be dropped. The next
+        // queued request can go now.
+        toolBusy = false;
+        toolInflight = null;
+        pumpToolQueue();
+      }
+    }
+  }
+
+  function pumpToolQueue() {
+    if (toolBusy || ended) { return; }
+    var fn = toolQueue.shift();
+    if (!fn) { return; }
+    toolBusy = true;
+    toolInflight = fn.id;
+    toolDeadline = Date.now() + 75000;
+    if (!toolTimer) {
+      toolTimer = setInterval(toolTick, 400);
+    }
+    setStatus("Mira is running a tool: "
+      + fn.name + "...");
+    var req = { v: 1, id: fn.id, name: fn.name,
+                arguments: fn.arguments || "{}",
+                order: lastUserText };
+    var tries = 0;
+    var sendIt = function () {
+      if (ended) { return; }
+      var input = bridgeInput();
+      if (input) {
+        bridgeCommit(input, JSON.stringify(req));
+      } else if (tries++ < 10) {
+        setTimeout(sendIt, 300);
+      } else {
+        var pend = toolPending[fn.id];
+        delete toolPending[fn.id];
+        toolBusy = false;
+        toolInflight = null;
+        if (pend) {
+          sendToolResponse(fn.id, fn.name,
+            "The tool bridge could not reach the "
+            + "app, so this tool did not run and "
+            + "nothing was logged. Tell the user "
+            + "plainly that the tool could not "
+            + "run just now, and suggest trying "
+            + "again or running it on the app's "
+            + "pages.", pend.tsig);
+        }
+        pumpToolQueue();
+      }
+    };
+    sendIt();
+  }
+
+  function toolTick() {
+    var el = null;
+    try {
+      el = window.parent.document.getElementById(
+        "mira-voice-tool-result");
+    } catch (e) { el = null; }
+    if (el) {
+      var payload = null;
+      try {
+        payload = JSON.parse(el.textContent || "");
+      } catch (e) { payload = null; }
+      if (payload && payload.seq > toolSeqSeen) {
+        toolSeqSeen = payload.seq;
+        var pend = toolPending[payload.id];
+        if (pend) {
+          delete toolPending[payload.id];
+          sendToolResponse(payload.id, pend.name,
+            payload.content, pend.tsig);
+        }
+        if (payload.id === toolInflight) {
+          toolBusy = false;
+          toolInflight = null;
+          pumpToolQueue();
+        }
+      }
+    }
+    if (toolBusy && toolInflight
+        && Date.now() > toolDeadline) {
+      var stuck = toolPending[toolInflight];
+      delete toolPending[toolInflight];
+      var stuckId = toolInflight;
+      toolBusy = false;
+      toolInflight = null;
+      if (stuck) {
+        sendToolResponse(stuckId, stuck.name,
+          "The tool did not answer in time, so "
+          + "treat it as not run. Tell the user "
+          + "plainly that it took too long and "
+          + "to ask again in a moment.",
+          stuck.tsig);
+      }
+      pumpToolQueue();
     }
   }
 
@@ -1706,6 +1900,7 @@ _MIRA_CALL_HTML = """<style>
     ended = true;
     if (keepAlive) { clearInterval(keepAlive); }
     if (drainTimer) { clearInterval(drainTimer); }
+    if (toolTimer) { clearInterval(toolTimer); }
     if (micNode) { try { micNode.disconnect(); } catch (e) {} }
     if (micSrc) { try { micSrc.disconnect(); } catch (e) {} }
     if (micStream) {
@@ -2130,6 +2325,304 @@ def _mira_start_call():
 def _mira_end_call():
     st.session_state["mira_call"] = False
     st.session_state.pop("mira_call_html", None)
+
+
+# --- v76: MCP Stage 3 - her voice drives it too ---
+# Stage 1 (v72) put the tools in her typed chat;
+# Stage 2 (v73) plugged one of them into a real
+# MCP server. Stage 3 wires the SAME registry
+# into her live calls. The Deepgram Voice Agent
+# settings gain the eight tools as client-side
+# functions (no endpoint: Deepgram asks the
+# browser client to run them, the card relays
+# each request to this app through the bridge at
+# the end of the panel, and
+# src.tools.dispatch_tool runs it - the same
+# fence gate, the same audit log, the entry
+# stamped source="voice"). The definitions below
+# are DERIVED from src.tools.TOOL_DEFS - names,
+# descriptions and input schemas are the
+# registry's own, so the voice surface cannot
+# drift from the typed one. Every function is
+# defer_until_eot: a tool is requested only once
+# the caller's turn is confirmed, never
+# speculatively - a tool run writes an audit
+# entry, and the chart tool makes a real MCP
+# round-trip, so neither may fire on a half-heard
+# sentence.
+# The think model stays Claude Haiku 4.5 for
+# tool turns too. In the call path the model's
+# work is to pick one function and then narrate
+# its result; the loop around it - dispatch,
+# fences, audit - is this app's, exactly as in
+# chat, and chaining happens across turns through
+# the call's shared ToolContext below. A mid-call
+# model swap (Deepgram's UpdateThink) could not
+# be triggered by need anyway: the client learns
+# a tool is wanted only from the model's own
+# request. Spoken length is guarded twice - the
+# notes below tell her to announce the run and
+# report only the headline findings, and the
+# bridge caps the result she is handed
+# (_v76_spoken_cap), the v54 lesson applied to
+# ears.
+
+_V76_TOOLS_NOTE = (
+    " You also have tools on this call - the "
+    "same eight tools as in the chat panel: "
+    "run_bank_reconciliation, "
+    "run_card_reconciliation, read_this_invoice, "
+    "read_this_receipt, check_for_duplicates, "
+    "review_this, cash_flow_lookahead and "
+    "get_chart_of_accounts. When the user asks "
+    "you to DO one of these - reconcile the bank "
+    "or the card, read an attached invoice or "
+    "receipt, check for duplicates, have a "
+    "result reviewed, project the cash flow, or "
+    "fetch the chart of accounts - first say one "
+    "short sentence naming what you are about to "
+    "run, like: Let me run the bank "
+    "reconciliation now. Then call the function, "
+    "always with a one-sentence reason: the "
+    "reason is written to the audit log. For "
+    "plain questions and conversation, do not "
+    "call any function - just answer. When a "
+    "result comes back, report only the headline "
+    "findings in two to four short spoken "
+    "sentences, say which tool produced them, "
+    "and tell the user the full detail is on "
+    "the app's pages and in the panel's tool "
+    "log. If a tool refuses - the data is not in "
+    "this session, or QuickBooks is not "
+    "connected - say exactly that, plainly, and "
+    "do not pretend the work was done. You still "
+    "cannot post, pay, send, file, delete or "
+    "close anything, and no tool can either.")
+
+_V76_TOOLS_NOTE_HI = (
+    " इस कॉल पर आपके पास tools भी हैं - वही "
+    "आठ tools जो chat panel में हैं: "
+    "run_bank_reconciliation, "
+    "run_card_reconciliation, read_this_invoice, "
+    "read_this_receipt, check_for_duplicates, "
+    "review_this, cash_flow_lookahead और "
+    "get_chart_of_accounts. जब user आपसे इनमें "
+    "से कोई काम करने को कहे - bank या card का "
+    "reconciliation, attached invoice या receipt "
+    "पढ़ना, duplicates की जाँच, किसी result का "
+    "review, cash flow का अनुमान, या chart of "
+    "accounts लाना - तो पहले एक छोटा वाक्य "
+    "बोलकर बताइए कि आप क्या चलाने जा रही हैं, "
+    "फिर function call कीजिए, हमेशा एक वाक्य "
+    "के reason के साथ: वह reason audit log में "
+    "लिखा जाता है. साधारण सवालों और बातचीत पर "
+    "कोई function मत चलाइए - सीधे जवाब दीजिए. "
+    "Result आने पर सिर्फ़ मुख्य बातें दो से चार "
+    "छोटे वाक्यों में बोलिए, बताइए कि किस tool "
+    "ने वे निकालीं, और कहिए कि पूरी जानकारी "
+    "app के pages और panel के tool log में है. "
+    "अगर कोई tool मना कर दे - data इस session "
+    "में नहीं है, या QuickBooks connected नहीं "
+    "है - तो वही बात साफ़ कहिए, और यह मत जताइए "
+    "कि काम हो गया. आप अब भी कुछ post, pay, "
+    "send, file, delete या close नहीं कर "
+    "सकतीं, और कोई tool भी नहीं कर सकता.")
+
+
+def _v76_deepgram_functions():
+    """The call's function definitions, derived
+    from the shared registry (src.tools.TOOL_DEFS)
+    so the voice surface can never drift from the
+    typed one: same names, same descriptions, same
+    input schemas (the stated reason included).
+    Client-side (no endpoint): Deepgram asks this
+    app's browser client to run them, and the
+    card relays each request to the bridge.
+    defer_until_eot on every one - see the v76
+    note above."""
+    from src.tools import TOOL_DEFS as _defs76
+    return [
+        {"name": _t["name"],
+         "description": _t["description"],
+         "parameters": _t["input_schema"],
+         "defer_until_eot": True}
+        for _t in _defs76]
+
+
+def _v76_call_settings():
+    """The settings the call card actually sends
+    (v76): the v68 settings, plus the tool layer -
+    the eight functions on the think config and
+    the tools note on the think prompt (the Hindi
+    note on a Hindi call, so her Hindi
+    instructions stay in Hindi). Any surprise
+    falls back to the v68 settings untouched - a
+    call must never break over this layer."""
+    _settings = _v68_call_settings_v76()
+    try:
+        import copy as _copy76
+        _out = _copy76.deepcopy(_settings)
+        _think = _out["agent"]["think"]
+        _think["functions"] = _v76_deepgram_functions()
+        _speak = ((_out["agent"].get("speak") or {})
+                  .get("provider") or {})
+        if _speak.get("model") == "flux-anjali-hi":
+            _think["prompt"] = (
+                _think["prompt"] + _V76_TOOLS_NOTE_HI)
+        else:
+            _think["prompt"] = (
+                _think["prompt"] + _V76_TOOLS_NOTE)
+        return _out
+    except Exception:
+        return _settings
+
+
+# The one payload site keeps its exact v68 text
+# (the v68 wiring suite pins it); like v73's
+# RULES_TOOLS rebinding in chat.py, the name is
+# rebound here so that site - and every reader
+# of the name - gets the layered settings.
+_v68_call_settings_v76 = _v68_call_settings
+_v68_call_settings = _v76_call_settings
+
+
+_V76_SPOKEN_CAP = 2400
+
+
+def _v76_spoken_cap(_text):
+    """The spoken form of a tool result (v76):
+    the full workpaper text is what the typed
+    path hands its model; a caller needs the
+    headline. Cap at _V76_SPOKEN_CAP characters,
+    cut at the last sentence end before the cap
+    when a reasonable one exists, and say plainly
+    that the rest lives on the pages - a cut
+    result is never presented as the whole
+    story."""
+    _t = str(_text or "")
+    if len(_t) <= _V76_SPOKEN_CAP:
+        return _t
+    _cut = _t[:_V76_SPOKEN_CAP]
+    _end = max(_cut.rfind(". "), _cut.rfind("! "),
+               _cut.rfind("? "), _cut.rfind("\n"))
+    if _end > 400:
+        _cut = _cut[:_end + 1]
+    return (_cut.rstrip()
+            + " [The tool returned more detail "
+              "than fits in a spoken reply - the "
+              "full detail is on the app's pages "
+              "and in the panel's tool log.]")
+
+
+def _v76_bridge_state(_session):
+    """The voice bridge's per-call state (v76):
+    the ToolContext the call's tools share (so
+    review_this can chain onto a result produced
+    earlier in the SAME call, exactly as in typed
+    chat), the request ids already handled, and
+    the latest result payload for the card to
+    pick up. Keyed to the pinned call card: a new
+    call builds a fresh card, so a fresh state -
+    one call's results can never leak into
+    another."""
+    import hashlib as _hl76
+    _sig = _hl76.md5(str(
+        _session.get("mira_call_html") or ""
+    ).encode("utf-8", "replace")).hexdigest()
+    _state = _session.get("mira_voice_bridge")
+    if not isinstance(_state, dict) \
+            or _state.get("sig") != _sig:
+        from src.tools import ToolContext as _TC76
+        _ctx = _TC76(
+            session=_session,
+            attachment=_session.get("mira_attachment"),
+            user_order="")
+        _ctx.source = "voice"
+        _state = {"sig": _sig, "ctx": _ctx,
+                  "handled": {}, "out": None,
+                  "seq": 0}
+        _session["mira_voice_bridge"] = _state
+    return _state
+
+
+def _v76_dispatch_voice(_state, _req):
+    """Dispatch one parsed voice request (v76)
+    and shape its result for the call: the
+    FunctionCallResponse content is the tool's
+    own outcome text, capped to its spoken form.
+    A garbled request - no name, or arguments
+    that are not a JSON object - never reaches a
+    tool and writes no audit entry (no tool was
+    called); the reply says so, so Mira can tell
+    the user plainly."""
+    _rid = str(_req.get("id"))
+    _name = str(_req.get("name") or "").strip()
+    _args = _req.get("arguments")
+    if isinstance(_args, str):
+        try:
+            import json as _json76d
+            _args = (_json76d.loads(_args)
+                     if _args else {})
+        except Exception:
+            _args = None
+    if not _name or not isinstance(_args, dict):
+        return {"id": _rid, "content": (
+            "That tool request arrived garbled "
+            "and did not run. Tell the user "
+            "plainly that the tool could not run "
+            "just now and to ask again.")}
+    _ctx = _state["ctx"]
+    _ctx.user_order = str(
+        _req.get("order") or "")[:300]
+    from src.tools import dispatch_tool as _disp76
+    _outcome = _disp76(_name, dict(_args), _ctx)
+    return {"id": _rid,
+            "content": _v76_spoken_cap(
+                _outcome.get("text", ""))}
+
+
+def _v76_handle_voice_tool_request(_session, _raw):
+    """Run one relayed voice tool request (v76).
+
+    _raw is the bridge input's value: the JSON
+    string {v, id, name, arguments, order} the
+    call card writes when Deepgram's Voice Agent
+    asks for a client-side function ("order" is
+    the caller's last spoken line, which becomes
+    the audit entry's "You asked"). The tool runs
+    through src.tools.dispatch_tool - the same
+    fence gate as typed chat - on the call's
+    shared context. Returns the latest result
+    payload {seq, id, content} for the panel to
+    render in the hidden carrier the card polls,
+    or None when there is nothing to show. A
+    request id is handled exactly once: the
+    reruns of a long session never re-run a tool.
+    Anything unexpected returns the last payload
+    (or None) instead of raising - the bridge
+    must never break the panel."""
+    try:
+        _state = _v76_bridge_state(_session)
+        if _raw:
+            _req = None
+            try:
+                import json as _json76h
+                _req = _json76h.loads(_raw)
+            except Exception:
+                _req = None
+            if isinstance(_req, dict) \
+                    and _req.get("id"):
+                _rid = str(_req.get("id"))
+                if _rid not in _state["handled"]:
+                    _payload = _v76_dispatch_voice(
+                        _state, _req)
+                    _state["seq"] += 1
+                    _payload["seq"] = _state["seq"]
+                    _state["handled"][_rid] = _payload
+                    _state["out"] = _payload
+        return _state.get("out")
+    except Exception:
+        return None
 
 
 def _mira_open_panel():
@@ -2790,6 +3283,51 @@ else:
                     file_name="mira_tool_log.csv",
                     mime="text/csv",
                     key="mira_tool_log_download")
+
+        # --- v76: the voice tool bridge (MCP
+        # Stage 3). The call card's browser client
+        # relays each FunctionCallRequest from
+        # Deepgram into the hidden input below -
+        # the same parent-document reach the
+        # scroll helper above already uses - and
+        # the rerun that carries it lands here:
+        # _v76_handle_voice_tool_request runs the
+        # tool through src.tools.dispatch_tool,
+        # inside the same fences as typed chat,
+        # and the result rides back in the hidden
+        # carrier div the card polls. Everything
+        # sits AFTER the call card and the tool
+        # log, so nothing above moves (the v69
+        # invariant). The input is parked
+        # off-screen by the style block: present
+        # in the document, never seen, and it is
+        # the ONLY element the card's script ever
+        # touches outside its own card.
+        st.markdown(
+            "<style>"
+            ".st-key-mira_voice_bridge_in "
+            "{ position: fixed; left: -10000px; "
+            "top: 0; width: 180px; height: 24px; "
+            "opacity: 0.01; }"
+            "</style>",
+            unsafe_allow_html=True)
+        _v76_bridge_raw = st.text_input(
+            "Voice tool bridge",
+            label_visibility="collapsed",
+            key="mira_voice_bridge_in")
+        _v76_carrier = (
+            _v76_handle_voice_tool_request(
+                st.session_state, _v76_bridge_raw))
+        if _v76_carrier:
+            import html as _html76
+            import json as _json76p
+            st.markdown(
+                "<div id=\"mira-voice-tool-result\" "
+                "style=\"display:none\">"
+                + _html76.escape(
+                    _json76p.dumps(_v76_carrier))
+                + "</div>",
+                unsafe_allow_html=True)
 
 if _page == "Dashboard":
     st.write(

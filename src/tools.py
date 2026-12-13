@@ -128,6 +128,15 @@ from src.reviewer import review_tie_out as _review_tie
 from src.reviewer import summarize as _review_summarize
 from src.smart_match import smart_match as _smart_match
 
+# --- v76: MCP Stage 3 - the audit entry gains
+# a "source" ("chat" / "voice"), stamped by
+# dispatch_tool from the ToolContext, so an
+# order Mira takes on a voice call lands in
+# this same log, marked as voice, with the
+# same stated reason every entry carries. The
+# registry, the fences and the CSV columns
+# are unchanged.
+
 AUDIT_KEY = "mira_tool_log"
 
 _TEXT_CAP = 7000
@@ -398,6 +407,14 @@ class ToolContext:
         self.user_order = str(user_order or "")
         self.produced = {}
         self.produced_order = []
+        # v76: which surface this ask came
+        # from - "chat" (the typed panel, the
+        # default) or "voice" (a Call Mira
+        # call). dispatch_tool stamps it onto
+        # the audit entry, so the one shared
+        # log says where each order arrived
+        # from.
+        self.source = "chat"
 
     def remember(self, kind, payload):
         self.produced[kind] = payload
@@ -1539,6 +1556,7 @@ def dispatch_tool(name, tool_input, ctx):
     record_audit(ctx.session, {
         "time": datetime.now().isoformat(timespec="seconds"),
         "user_order": ctx.user_order[:300],
+        "source": getattr(ctx, "source", "chat"),
         "tool": outcome.get("tool_label") or name,
         "reason": reason,
         "inputs": outcome.get("input_summary", ""),
