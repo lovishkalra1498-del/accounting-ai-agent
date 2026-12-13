@@ -35,6 +35,19 @@ re-implements any engine's math):
       round-trip (src.mcp_client ->
       src.qb_mcp_server) - Stage 2 (v73). The
       server is read-only by construction.
+  get_trial_balance, get_customer_balances,
+  get_vendor_balances, get_open_invoices,
+  get_open_bills, get_profit_and_loss,
+  get_balance_sheet, get_cash_flow, get_ar_aging,
+  get_ap_aging, get_recent_transactions,
+  get_account_activity - v77 ("Mira reads
+      everything from QuickBooks"): the rest of
+      the sandbox company's books - its reports
+      and open items - read through the SAME MCP
+      round-trip, the SAME dispatch below and the
+      SAME fences. The twelve only widen what
+      Mira can READ; the server still offers no
+      write tool at all.
 
 STAGE 2 (v73) - THE REAL MCP PLUG: one tool,
 get_chart_of_accounts, does not call an in-app
@@ -382,6 +395,282 @@ TOOL_DEFS = [
             "not connected, this tool refuses and "
             "says what is missing."),
         "input_schema": _schema(),
+    },
+    {
+        "name": "get_trial_balance",
+        "description": (
+            "Read the trial balance of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - per-account debits and "
+            "credits from QuickBooks' own "
+            "TrialBalance report, with the totals "
+            "and whether they tie to $0.00. "
+            "Read-only, and sandbox test data "
+            "only - never a real company's books. "
+            "If QuickBooks is not set up or not "
+            "connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema({
+            "start_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "start, YYYY-MM-DD."),
+            },
+            "end_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "end, YYYY-MM-DD."),
+            },
+        }),
+    },
+    {
+        "name": "get_customer_balances",
+        "description": (
+            "Read what customers owe the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server (the CustomerBalance "
+            "report). Pass a customer name to "
+            "answer for just that customer - "
+            "'how much does X owe us'. Read-only, "
+            "and sandbox test data only. If "
+            "QuickBooks is not set up or not "
+            "connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema({
+            "customer": {
+                "type": "string",
+                "description": ("Optional: only "
+                                "answer for the "
+                                "customer whose name "
+                                "contains this text."),
+            },
+        }),
+    },
+    {
+        "name": "get_vendor_balances",
+        "description": (
+            "Read what the QuickBooks SANDBOX "
+            "company connected to this app owes "
+            "its vendors, through the QuickBooks "
+            "MCP server (the VendorBalance "
+            "report). Pass a vendor name to "
+            "answer for just that vendor - 'how "
+            "much do I owe to X'. Read-only, and "
+            "sandbox test data only. If "
+            "QuickBooks is not set up or not "
+            "connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema({
+            "vendor": {
+                "type": "string",
+                "description": ("Optional: only "
+                                "answer for the "
+                                "vendor whose name "
+                                "contains this text."),
+            },
+        }),
+    },
+    {
+        "name": "get_open_invoices",
+        "description": (
+            "List the open invoices of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - every invoice with a "
+            "balance still owed: document number, "
+            "customer, dates, total and balance. "
+            "Read-only, and sandbox test data "
+            "only. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema(),
+    },
+    {
+        "name": "get_open_bills",
+        "description": (
+            "List the open bills of the QuickBooks "
+            "SANDBOX company connected to this "
+            "app, through the QuickBooks MCP "
+            "server - every bill with a balance "
+            "still owed: vendor, dates, total and "
+            "balance. Read-only, and sandbox test "
+            "data only. If QuickBooks is not set up "
+            "or not connected, this tool refuses "
+            "and says what is missing."),
+        "input_schema": _schema(),
+    },
+    {
+        "name": "get_profit_and_loss",
+        "description": (
+            "Read the profit and loss of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - income, expenses and "
+            "net income for a period (year to "
+            "date by default; pass start_date / "
+            "end_date for another period). "
+            "Read-only, and sandbox test data "
+            "only. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema({
+            "start_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "start, YYYY-MM-DD."),
+            },
+            "end_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "end, YYYY-MM-DD."),
+            },
+        }),
+    },
+    {
+        "name": "get_balance_sheet",
+        "description": (
+            "Read the balance sheet of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - assets, liabilities and "
+            "equity as of today (or a given "
+            "end_date). Read-only, and sandbox "
+            "test data only. If QuickBooks is not "
+            "set up or not connected, this tool "
+            "refuses and says what is missing."),
+        "input_schema": _schema({
+            "end_date": {
+                "type": "string",
+                "description": ("Optional as-of "
+                                "date, YYYY-MM-DD."),
+            },
+        }),
+    },
+    {
+        "name": "get_cash_flow",
+        "description": (
+            "Read the cash flow statement of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - operating, investing "
+            "and financing cash flows for a "
+            "period (year to date by default). "
+            "Read-only, and sandbox test data "
+            "only. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema({
+            "start_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "start, YYYY-MM-DD."),
+            },
+            "end_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "end, YYYY-MM-DD."),
+            },
+        }),
+    },
+    {
+        "name": "get_ar_aging",
+        "description": (
+            "Read the receivables aging of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - per customer, how much "
+            "owed is current and how much is "
+            "31-60, 61-90 and 91+ days old. "
+            "Read-only, and sandbox test data "
+            "only. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema(),
+    },
+    {
+        "name": "get_ap_aging",
+        "description": (
+            "Read the payables aging of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - per vendor, how much "
+            "owed is current and how much is "
+            "31-60, 61-90 and 91+ days old. "
+            "Read-only, and sandbox test data "
+            "only. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema(),
+    },
+    {
+        "name": "get_recent_transactions",
+        "description": (
+            "List the recent transactions of the "
+            "QuickBooks SANDBOX company connected "
+            "to this app, through the QuickBooks "
+            "MCP server - newest first, last 90 "
+            "days by default, capped at the "
+            "requested limit (default 25). "
+            "Read-only, and sandbox test data "
+            "only. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema({
+            "limit": {
+                "type": "integer",
+                "description": ("Optional: how many "
+                                "of the newest to "
+                                "show (default 25, "
+                                "max 100)."),
+            },
+            "start_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "start, YYYY-MM-DD."),
+            },
+            "end_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "end, YYYY-MM-DD."),
+            },
+        }),
+    },
+    {
+        "name": "get_account_activity",
+        "description": (
+            "Read one account's general-ledger "
+            "activity in the QuickBooks SANDBOX "
+            "company connected to this app, "
+            "through the QuickBooks MCP server - "
+            "every line posted to the named "
+            "account in the period (year to date "
+            "by default): dates, types, names, "
+            "amounts and the running balance "
+            "where the report gives one. "
+            "Read-only, and sandbox test data "
+            "only. If QuickBooks is not set up or "
+            "not connected, this tool refuses and "
+            "says what is missing."),
+        "input_schema": _schema({
+            "account": {
+                "type": "string",
+                "description": ("The account name "
+                                "(or part of it) to "
+                                "read activity for."),
+            },
+            "start_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "start, YYYY-MM-DD."),
+            },
+            "end_date": {
+                "type": "string",
+                "description": ("Optional period "
+                                "end, YYYY-MM-DD."),
+            },
+        }, required_extra=("account",)),
     },
 ]
 
@@ -1387,38 +1676,88 @@ def _tool_cashflow(ctx, inputs):
 
 
 # ------------------------------------------------------------------
-# Tool: get_chart_of_accounts (via the QuickBooks MCP server)
+# Tools: the QuickBooks reads (via the QuickBooks MCP server)
 # ------------------------------------------------------------------
 
 _QB_TOOL_LABEL = ("get_chart_of_accounts "
                   "(via QuickBooks MCP server (sandbox))")
 
+# What each QuickBooks tool reads, in the two
+# refusal sentences' own words: (the "cannot read
+# X" form, the "there is no X" form). The chart's
+# pair is v73's original wording, kept word for
+# word - v77 generalises the ONE dispatch the
+# chart tool proved, it does not fork it twelve
+# times.
+_QB_READS = {
+    "get_chart_of_accounts": ("a chart of accounts",
+                              "chart of accounts"),
+    "get_trial_balance": ("a trial balance",
+                          "trial balance"),
+    "get_customer_balances": ("customer balances",
+                              "customer balances"),
+    "get_vendor_balances": ("vendor balances",
+                            "vendor balances"),
+    "get_open_invoices": ("the open invoices",
+                          "open invoice list"),
+    "get_open_bills": ("the open bills",
+                       "open bill list"),
+    "get_profit_and_loss": ("the profit and loss",
+                            "profit and loss"),
+    "get_balance_sheet": ("the balance sheet",
+                          "balance sheet"),
+    "get_cash_flow": ("the cash flow statement",
+                      "cash flow statement"),
+    "get_ar_aging": ("the receivables aging",
+                     "receivables aging"),
+    "get_ap_aging": ("the payables aging",
+                     "payables aging"),
+    "get_recent_transactions": ("recent transactions",
+                                "list of recent "
+                                "transactions"),
+    "get_account_activity": ("account activity",
+                             "account activity"),
+}
 
-def _tool_qb_coa(ctx, _inputs):
-    """The Stage 2 tool: Mira's first true MCP call.
-    The chart is NOT read by an in-app engine - it
-    comes from the separate QuickBooks MCP server
+
+def _qb_label(name):
+    return "%s (via QuickBooks MCP server (sandbox))" % name
+
+
+def _tool_qb(ctx, inputs, name):
+    """Every QuickBooks read, through the Stage 2
+    plug: the data is NOT read by an in-app engine -
+    it comes from the separate QuickBooks MCP server
     process over the protocol (src.mcp_client ->
     src.qb_mcp_server), which reads the sandbox
     company. Fences: not set up -> refuse; set up
     but not connected -> refuse; the server itself
     offers no write tool at all. Every outcome
-    carries the server label into the audit log."""
+    carries the server label into the audit log.
+    v77: this is _tool_qb_coa generalised - the
+    chart tool runs through this same body with
+    name='get_chart_of_accounts' and no arguments,
+    and its texts are the originals."""
+    label = _qb_label(name)
+    read_form, have_form = _QB_READS.get(
+        name, ("that", "that"))
+    args = {k: v for k, v in (inputs or {}).items()
+            if v is not None and v != ""}
     if not ctx.session.get("qb_configured"):
         outcome = _refusal(
             "QuickBooks sandbox is not set up yet, "
-            "so I cannot read a chart of accounts. "
+            "so I cannot read %s. "
             "The app owner has not added the Intuit "
             "sandbox keys (QB_CLIENT_ID, "
             "QB_CLIENT_SECRET, QB_REDIRECT_URI) to "
             "the app's Secrets - the Settings page "
             "shows exactly what is missing. My "
             "other tools still work on the data in "
-            "this session.",
+            "this session." % read_form,
             "QuickBooks MCP server (sandbox): not set up",
             "Refused - QuickBooks sandbox is not "
             "set up yet.")
-        outcome["tool_label"] = _QB_TOOL_LABEL
+        outcome["tool_label"] = label
         return outcome
     conn = ctx.session.get("qb_connection") or {}
     client = ctx.session.get("qb_client") or {}
@@ -1427,16 +1766,16 @@ def _tool_qb_coa(ctx, _inputs):
             or not client.get("client_id"):
         outcome = _refusal(
             "QuickBooks sandbox is not connected "
-            "yet, so there is no chart of accounts "
+            "yet, so there is no %s "
             "for me to read. Use 'Connect QuickBooks "
             "(sandbox)' on the Settings page - it "
             "takes you to Intuit's sandbox sign-in "
             "and brings you back connected. My "
-            "other tools still work.",
+            "other tools still work." % have_form,
             "QuickBooks MCP server (sandbox): not connected",
             "Refused - QuickBooks sandbox is not "
             "connected yet.")
-        outcome["tool_label"] = _QB_TOOL_LABEL
+        outcome["tool_label"] = label
         return outcome
     from src.mcp_client import MCPError, run_mcp_tool
 
@@ -1447,9 +1786,14 @@ def _tool_qb_coa(ctx, _inputs):
         "QB_REFRESH_TOKEN": conn.get("refresh_token", ""),
         "QB_REALM_ID": conn.get("realm_id", ""),
     }
+    input_summary = ("QuickBooks MCP server (sandbox), "
+                     "realm %s" % conn.get("realm_id", ""))
+    if args:
+        input_summary += "; " + "; ".join(
+            "%s=%s" % (k, args[k]) for k in sorted(args))
     try:
         result, _transcript = run_mcp_tool(
-            "get_chart_of_accounts", {}, qb_env)
+            name, args, qb_env)
     except MCPError as exc:
         outcome = _outcome(
             "The QuickBooks MCP server round-trip "
@@ -1458,10 +1802,9 @@ def _tool_qb_coa(ctx, _inputs):
             "the Settings page and ask me again."
             % str(exc)[:300],
             "error",
-            "QuickBooks MCP server (sandbox), realm %s"
-            % conn.get("realm_id", ""),
+            input_summary,
             "Error: %s" % str(exc)[:200])
-        outcome["tool_label"] = _QB_TOOL_LABEL
+        outcome["tool_label"] = label
         return outcome
     structured = result.get("structuredContent") or {}
     update = structured.get("qb_token_update")
@@ -1479,27 +1822,41 @@ def _tool_qb_coa(ctx, _inputs):
              if isinstance(block, dict)
              and block.get("type") == "text"]
     text = "\n".join(t for t in texts if t)
-    accounts = structured.get("accounts") or []
     if result.get("isError"):
         outcome = _outcome(
             text or "The QuickBooks MCP server "
                     "reported an error.",
             "error",
-            "QuickBooks MCP server (sandbox), realm %s"
-            % conn.get("realm_id", ""),
+            input_summary,
             "Error from the QuickBooks MCP server "
             "(sandbox).")
-        outcome["tool_label"] = _QB_TOOL_LABEL
+        outcome["tool_label"] = label
         return outcome
+    summary = structured.get("summary")
+    if not summary:
+        accounts = structured.get("accounts") or []
+        if accounts:
+            summary = ("%d account(s) read via "
+                       "QuickBooks MCP server (sandbox)."
+                       % len(accounts))
+        else:
+            summary = ("%s read via QuickBooks MCP "
+                       "server (sandbox)." % name)
     outcome = _outcome(
         text,
         "ok",
-        "QuickBooks MCP server (sandbox), realm %s"
-        % conn.get("realm_id", ""),
-        "%d account(s) read via QuickBooks MCP "
-        "server (sandbox)." % len(accounts))
-    outcome["tool_label"] = _QB_TOOL_LABEL
+        input_summary,
+        summary)
+    outcome["tool_label"] = label
     return outcome
+
+
+def _qb_tool(name):
+    """Bind one QuickBooks tool name to the shared
+    dispatch body (the _TOOLS map below)."""
+    def run(ctx, inputs):
+        return _tool_qb(ctx, inputs, name)
+    return run
 
 
 # ------------------------------------------------------------------
@@ -1516,7 +1873,19 @@ _TOOLS = {
     "check_for_duplicates": _tool_duplicates,
     "review_this": _tool_review,
     "cash_flow_lookahead": _tool_cashflow,
-    "get_chart_of_accounts": _tool_qb_coa,
+    "get_chart_of_accounts": _qb_tool("get_chart_of_accounts"),
+    "get_trial_balance": _qb_tool("get_trial_balance"),
+    "get_customer_balances": _qb_tool("get_customer_balances"),
+    "get_vendor_balances": _qb_tool("get_vendor_balances"),
+    "get_open_invoices": _qb_tool("get_open_invoices"),
+    "get_open_bills": _qb_tool("get_open_bills"),
+    "get_profit_and_loss": _qb_tool("get_profit_and_loss"),
+    "get_balance_sheet": _qb_tool("get_balance_sheet"),
+    "get_cash_flow": _qb_tool("get_cash_flow"),
+    "get_ar_aging": _qb_tool("get_ar_aging"),
+    "get_ap_aging": _qb_tool("get_ap_aging"),
+    "get_recent_transactions": _qb_tool("get_recent_transactions"),
+    "get_account_activity": _qb_tool("get_account_activity"),
 }
 
 
