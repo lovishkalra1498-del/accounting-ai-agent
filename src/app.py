@@ -24,28 +24,43 @@ st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="c
 
 # --- Flexible upload for the three boxes below: CSV as before, or a
 # PDF / photo, read into the same table and shown as a preview. ---
-from src.flex_import import extract_gl_pdf as _top_gl_pdf
-from src.flex_import import extract_gl_photo as _top_gl_photo
-from src.flex_import import extract_recurring_pdf as _top_rec_pdf
-from src.flex_import import extract_recurring_photo as _top_rec_photo
-from src.flex_import import extract_bills_pdf as _top_bills_pdf
-from src.flex_import import extract_bills_photo as _top_bills_photo
-from src.flex_import import extract_payments_pdf as _top_pay_pdf
-from src.flex_import import extract_payments_photo as _top_pay_photo
-from src.pdf_import import extract_bank_pdf as _top_bank_pdf
-from src.photo_import import extract_bank_photo as _top_bank_photo
+# --- v78 speed: the PDF/photo extractors pull in
+# pdfplumber, dotenv and API-client code. Importing
+# them at module level taxed every first render -
+# including a visitor who only opens the Dashboard.
+# They now load lazily, on the first upload read,
+# through wrappers with the exact same call shape. ---
+def _lazy_extractor(_module, _name):
+    def _run(*_args, **_kwargs):
+        import importlib as _il
+
+        return getattr(
+            _il.import_module(_module), _name)(
+                *_args, **_kwargs)
+    return _run
+
 
 _TOP_EXTRACTORS = {
-    ("bank", "pdf"): _top_bank_pdf,
-    ("bank", "photo"): _top_bank_photo,
-    ("gl", "pdf"): _top_gl_pdf,
-    ("gl", "photo"): _top_gl_photo,
-    ("recurring", "pdf"): _top_rec_pdf,
-    ("recurring", "photo"): _top_rec_photo,
-    ("bills", "pdf"): _top_bills_pdf,
-    ("bills", "photo"): _top_bills_photo,
-    ("payments", "pdf"): _top_pay_pdf,
-    ("payments", "photo"): _top_pay_photo,
+    ("bank", "pdf"): _lazy_extractor(
+        "src.pdf_import", "extract_bank_pdf"),
+    ("bank", "photo"): _lazy_extractor(
+        "src.photo_import", "extract_bank_photo"),
+    ("gl", "pdf"): _lazy_extractor(
+        "src.flex_import", "extract_gl_pdf"),
+    ("gl", "photo"): _lazy_extractor(
+        "src.flex_import", "extract_gl_photo"),
+    ("recurring", "pdf"): _lazy_extractor(
+        "src.flex_import", "extract_recurring_pdf"),
+    ("recurring", "photo"): _lazy_extractor(
+        "src.flex_import", "extract_recurring_photo"),
+    ("bills", "pdf"): _lazy_extractor(
+        "src.flex_import", "extract_bills_pdf"),
+    ("bills", "photo"): _lazy_extractor(
+        "src.flex_import", "extract_bills_photo"),
+    ("payments", "pdf"): _lazy_extractor(
+        "src.flex_import", "extract_payments_pdf"),
+    ("payments", "photo"): _lazy_extractor(
+        "src.flex_import", "extract_payments_photo"),
 }
 _TOP_COLUMNS = {
     "bank": ["date", "description", "amount"],
@@ -809,13 +824,19 @@ except Exception:
 # A round button fixed at the bottom-right opens a chat panel
 # docked on the right side: header on top, chat in the middle,
 # type-and-Send box at the bottom. Brain: src/chat.py ask_chat.
-from src.chat import ask_chat as _panel_ask
-from src.chat import ask_chat_with_attachment as _panel_ask_attach
-from src.chat import attachment_from_bytes as _panel_make_attachment
-from src.voice import transcribe as _transcribe_voice
-from src.voice import speak as _speak_voice
-from src.voice import call_token as _call_token
-from src.voice import raw_key as _raw_key
+# --- v78 speed: Mira's chat and voice modules load
+# on first use (panel opened / call started), not on
+# first render. Same names, same call shapes. ---
+_panel_ask = _lazy_extractor("src.chat", "ask_chat")
+_panel_ask_attach = _lazy_extractor(
+    "src.chat", "ask_chat_with_attachment")
+_panel_make_attachment = _lazy_extractor(
+    "src.chat", "attachment_from_bytes")
+_transcribe_voice = _lazy_extractor(
+    "src.voice", "transcribe")
+_speak_voice = _lazy_extractor("src.voice", "speak")
+_call_token = _lazy_extractor("src.voice", "call_token")
+_raw_key = _lazy_extractor("src.voice", "raw_key")
 
 # --- v47: Call Mira - real-time voice conversation ---
 # A "Call Mira" button in the panel mints a short-lived
@@ -3397,6 +3418,105 @@ if _page == "Dashboard":
         unsafe_allow_html=True,
     )
 
+    # --- v78: proof metrics strip + 60-second demo.
+    # Honest numbers only: the strip reads this
+    # session's run log (src/proof_metrics.py) - a
+    # fresh visitor sees zeros, never seeded counts.
+    # The demo runs built-in practice data through
+    # the same smart_match + tie_out engine as a real
+    # close, so the $0.00 unexplained tie-out is the
+    # real proof. Minutes saved is labelled an
+    # estimate with its basis. ---
+    from src.proof_metrics import (
+        record_run as _proof_record,
+        summarize as _proof_summarize)
+
+    _proof = _proof_summarize(st.session_state)
+    _proof_unexp = _proof["last_unexplained"]
+    st.markdown(
+        '<div class="mk-metrics">'
+        + _mk_metric(
+            "⚖", "Recs drafted",
+            str(_proof["recs_drafted"])
+            if _proof["recs_drafted"] else "—",
+            ("This session: "
+             + str(_proof["real_runs"]) + " real, "
+             + str(_proof["demo_runs"]) + " demo")
+            if _proof["recs_drafted"]
+            else "Run the demo below to see real counts")
+        + _mk_metric(
+            "✓", "Transactions matched",
+            str(_proof["transactions_matched"])
+            if _proof["transactions_matched"] else "—",
+            "Matched by the rec engine this session"
+            if _proof["transactions_matched"]
+            else "Nothing matched yet this session")
+        + _mk_metric(
+            "=", "Unexplained difference",
+            ("$" + format(_proof_unexp, ",.2f"))
+            if _proof_unexp is not None else "—",
+            "Last run's tie-out (must be $0.00)"
+            if _proof_unexp is not None
+            else "No run yet this session")
+        + _mk_metric(
+            "◷", "Minutes saved (est.)",
+            str(_proof["minutes_saved_est"])
+            if _proof["minutes_saved_est"] else "—",
+            "Estimate: ~1 min of manual ticking "
+            "per matched line"
+            if _proof["minutes_saved_est"]
+            else "Estimate appears after a run")
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+    st.caption(
+        "Proof, not promises: these counts come only "
+        "from runs in your session — nothing is seeded.")
+
+    def _run_demo():
+        from src.demo_rec import run_demo_rec
+
+        _demo = run_demo_rec()
+        st.session_state["demo_result"] = _demo
+        _proof_record(
+            st.session_state, "demo",
+            len(_demo["matched"]),
+            len(_demo["unmatched_bank"]),
+            len(_demo["unmatched_gl"]),
+            _demo["unexplained"], demo=True)
+
+    st.button(
+        "▶  **Try the 60-second demo rec**\n"
+        "Practice data, no signup, no upload — watch "
+        "Mira match 8 lines and tie out to $0.00 "
+        "unexplained.",
+        key="demo_btn", on_click=_run_demo,
+        width="stretch")
+    _demo_res = st.session_state.get("demo_result")
+    if _demo_res is not None:
+        st.success(
+            "Demo done — practice data only. "
+            + str(len(_demo_res["matched"]))
+            + " lines matched, "
+            + str(len(_demo_res["unmatched_bank"])
+                  + len(_demo_res["unmatched_gl"]))
+            + " reconciling items explained, "
+            "unexplained difference $"
+            + format(_demo_res["unexplained"], ",.2f")
+            + ". AI drafts — you review and decide.")
+        st.write("**Matched lines**")
+        st.dataframe(_demo_res["matched"])
+        st.write("**Tie-out proof**")
+        st.dataframe(_demo_res["proof"])
+        st.write(
+            "**Still open, on purpose:** bank fee and "
+            "interest not yet in the GL; outstanding "
+            "check and deposit in transit not yet at "
+            "the bank. Every cent of the difference is "
+            "explained by these four items.")
+        st.dataframe(_demo_res["unmatched_bank"])
+        st.dataframe(_demo_res["unmatched_gl"])
+
     # --- v74: the QuickBooks card - the
     # connection on the front door. The mockup
     # Lovish approved on Dec 12, 2026 puts the
@@ -4159,6 +4279,20 @@ elif _page == "Month-End Close":
             "advisor": advisor,
                 "excel": buffer.getvalue(),
             }
+            # v78: log this real run for the Dashboard
+            # proof strip (honest session counts).
+            try:
+                from src.proof_metrics import (
+                    record_run as _proof_record_close)
+
+                _proof_record_close(
+                    st.session_state, "month-end close",
+                    len(smart_matched),
+                    len(unmatched_bank), len(unmatched_gl),
+                    float(proof["amount"].iloc[-1]),
+                    demo=False)
+            except Exception:
+                pass
 
     if "result" in st.session_state:
         r = st.session_state["result"]
