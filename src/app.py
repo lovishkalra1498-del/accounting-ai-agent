@@ -3517,6 +3517,78 @@ if _page == "Dashboard":
         st.dataframe(_demo_res["unmatched_bank"])
         st.dataframe(_demo_res["unmatched_gl"])
 
+    # --- v79: saved workspace (XYZ goal 4).
+    # Honest persistence: Streamlit Cloud storage
+    # is ephemeral and shared, so Mira never keeps
+    # your work on the server. One click downloads
+    # a workspace file to your device; one upload
+    # tomorrow restores rec results, checklist
+    # state, payroll ledger and proof counts. ---
+    st.subheader("Your workspace - save it, "
+                 "restore it tomorrow")
+    st.caption(
+        "Closing this tab does not have to lose "
+        "your work. Save a workspace file to your "
+        "own device, then restore it here any "
+        "time - bank rec results, close checklist "
+        "(owners, due dates, log), payroll ledger "
+        "and proof counts come back. Mira stores "
+        "nothing on the server: the file lives "
+        "with you, so your numbers never mix "
+        "with another visitor's.")
+    from src.workspace import (
+        workspace_bytes as _ws_bytes,
+        parse_workspace as _ws_parse,
+        apply_workspace as _ws_apply,
+        describe_restored as _ws_describe)
+    _ws_col1, _ws_col2 = st.columns(2)
+    with _ws_col1:
+        st.download_button(
+            "Save workspace file",
+            data=_ws_bytes(st.session_state),
+            file_name="mira-workspace.json",
+            mime="application/json",
+            key="ws_save_btn", width="stretch")
+    with _ws_col2:
+        _ws_up = st.file_uploader(
+            "Restore workspace file",
+            type=["json"], key="ws_restore_up",
+            label_visibility="collapsed")
+    if _ws_up is not None:
+        _ws_sig = (_ws_up.name, _ws_up.size)
+        if st.session_state.get(
+                "ws_restore_sig") != _ws_sig:
+            st.session_state["ws_restore_sig"] = _ws_sig
+            _ws_obj, _ws_err = _ws_parse(
+                _ws_up.getvalue())
+            if _ws_err:
+                st.error(_ws_err)
+            else:
+                _ws_back = _ws_apply(
+                    st.session_state, _ws_obj)
+                # Widget state must not shadow the
+                # restored values on the next render.
+                for _k in list(st.session_state.keys()):
+                    if str(_k).startswith(
+                            ("v79_owner_", "v79_due_",
+                             "v75_na_")):
+                        del st.session_state[_k]
+                try:
+                    from src.close_pack import (
+                        log_action as _ws_log)
+                    _ws_log(st.session_state, "You",
+                            "Restored workspace file "
+                            + str(_ws_up.name))
+                except Exception:
+                    pass
+                st.success(
+                    "Workspace restored: "
+                    + (", ".join(_ws_describe(
+                        _ws_back))
+                       or "nothing was in the file")
+                    + ".")
+                st.rerun()
+
     # --- v74: the QuickBooks card - the
     # connection on the front door. The mockup
     # Lovish approved on Dec 12, 2026 puts the
@@ -4158,14 +4230,66 @@ elif _page == "Month-End Close":
             "In progress - the steps below show "
             "exactly what is done, what is "
             "blocked, and what has not started.")
+    # --- v79: owner + due date on every step
+    # (XYZ goal 5). "'Review with the team' is
+    # not a task" - a named person and a date, or
+    # Mira flags it. Every assignment, manual
+    # confirm and pack generation is written to
+    # the checklist log automatically. ---
+    from src.close_pack import (
+        assignment as _ck_assign,
+        set_assignment as _ck_set_assign,
+        step_flags as _ck_step_flags,
+        log_action as _ck_log)
+    _ck_triples = [(s[0], s[1], s[2])
+                   for s in _ck_steps]
+    _ck_overdue, _ck_unassigned = _ck_step_flags(
+        _ck_triples, _ck_ss)
+    if _ck_overdue:
+        st.error(
+            "Overdue: " + "; ".join(_ck_overdue)
+            + " - past due date and not done. "
+            "Mira flags it; the owner decides "
+            "what happens next.")
+    if _ck_unassigned:
+        st.warning(
+            "No named owner yet: "
+            + "; ".join(_ck_unassigned)
+            + ". 'Review with the team' is not "
+            "a task - give each step a person "
+            "and a due date below.")
+    _ck_assign_changed = False
     _ck_marks = {"done": "\u2713",
                  "blocked": "\u2715",
                  "open": "\u25cb"}
     for (_ck_name, _ck_state, _ck_ev,
          _ck_nas) in _ck_steps:
+        _ck_flag = ("  **OVERDUE**"
+                    if _ck_name in _ck_overdue
+                    else "")
         st.markdown(
             "**" + _ck_marks[_ck_state] + " "
-            + _ck_name + "** - " + _ck_ev)
+            + _ck_name + "** - " + _ck_ev
+            + _ck_flag)
+        _ck_owner0, _ck_due0 = _ck_assign(
+            _ck_ss, _ck_name)
+        _ck_c1, _ck_c2 = st.columns(2)
+        with _ck_c1:
+            _ck_owner = st.text_input(
+                "Owner - " + _ck_name,
+                value=_ck_owner0,
+                key="v79_owner_" + _ck_name,
+                placeholder="Named person",
+                label_visibility="collapsed")
+        with _ck_c2:
+            _ck_due = st.date_input(
+                "Due - " + _ck_name,
+                value=_ck_due0,
+                key="v79_due_" + _ck_name,
+                label_visibility="collapsed")
+        if _ck_set_assign(_ck_ss, _ck_name,
+                          _ck_owner, _ck_due):
+            _ck_assign_changed = True
         for (_ck_k, _ck_label) in _ck_nas:
             _ck_val = st.checkbox(
                 _ck_label, key="v75_na_" + _ck_k,
@@ -4173,6 +4297,84 @@ elif _page == "Month-End Close":
             if bool(_ck_na.get(_ck_k)) != _ck_val:
                 _ck_na[_ck_k] = _ck_val
                 _ck_ss["close_na"] = dict(_ck_na)
+                _ck_log(
+                    _ck_ss,
+                    _ck_owner or "You",
+                    ("Manual confirm set: "
+                     if _ck_val else
+                     "Manual confirm removed: ")
+                    + _ck_label)
+    if _ck_assign_changed:
+        # Re-render so overdue/unassigned flags
+        # reflect the assignment just made.
+        st.rerun()
+    _ck_log_entries = _ck_ss.get("close_log") or []
+    if _ck_log_entries:
+        with st.expander(
+                "Checklist action log ("
+                + str(len(_ck_log_entries))
+                + ") - who did what, when"):
+            for _e in reversed(_ck_log_entries):
+                st.write(
+                    str(_e.get("when", "")) + " | "
+                    + str(_e.get("who", "")) + " | "
+                    + str(_e.get("what", "")))
+    st.divider()
+
+    # --- v79: one-click Close Evidence Pack
+    # (XYZ goal 5). Real session data only; an
+    # incomplete close or open flags are stated
+    # NOT FINAL on the pack's face - no fake
+    # complete stamp. PDF generation is lazy. ---
+    st.subheader("Close Evidence Pack")
+    st.caption(
+        "One click builds the audit-ready PDF: "
+        "checklist with owners and due dates, "
+        "bank rec tie-out proof, Reviewer and "
+        "anomaly flags with logged override "
+        "reasons, manual confirms, the action "
+        "log, and sign-off lines. If the close "
+        "is incomplete or flags are open, the "
+        "pack says NOT FINAL - it never stamps "
+        "a close clean that is not.")
+    _ep_c1, _ep_c2 = st.columns(2)
+    with _ep_c1:
+        _ep_preparer = st.text_input(
+            "Prepared by (for sign-off)",
+            key="v79_ep_preparer")
+    with _ep_c2:
+        _ep_reviewer = st.text_input(
+            "Reviewed by (for sign-off)",
+            key="v79_ep_reviewer")
+    if st.button("Build Close Evidence Pack PDF",
+                 key="v79_ep_btn"):
+        try:
+            from src.close_pack import (
+                build_evidence_pack as _ep_build)
+            _ep_pdf = _ep_build(
+                _ck_ss, _ck_triples,
+                (_ck_rev if _ck_rev_ran else None),
+                _ck_radar,
+                _ck_ss.get("close_radar_reviewed")
+                or {},
+                _ck_radar_open,
+                preparer=_ep_preparer,
+                reviewer=_ep_reviewer)
+            _ck_ss["evidence_pack_pdf"] = _ep_pdf
+            _ck_log(_ck_ss,
+                    _ep_preparer or "You",
+                    "Generated Close Evidence "
+                    "Pack PDF")
+        except Exception as _ep_exc:
+            st.error("Evidence Pack failed: "
+                     + str(_ep_exc)[:300])
+    if _ck_ss.get("evidence_pack_pdf"):
+        st.download_button(
+            "Download Close Evidence Pack PDF",
+            data=_ck_ss["evidence_pack_pdf"],
+            file_name="close_evidence_pack.pdf",
+            mime="application/pdf",
+            key="v79_ep_download")
     st.divider()
 
     bank_file = st.file_uploader("1. Bank file (bank.csv, PDF or photo)",
