@@ -3351,13 +3351,30 @@ else:
                 unsafe_allow_html=True)
 
 if _page == "Dashboard":
-    st.write(
-        "Welcome. Pick a tool in the sidebar on the left \u2014 "
-        "one page at a time, so nothing is buried in a long "
-        "scroll. AI drafts \u2014 you review and decide.")
-    st.caption(
-        "The banner's strip is a map of the close, not a "
-        "status board — each step happens inside its tool.")
+    # --- v80 Design 6 hero (Lovish approved Dec 20):
+    # clean light isometric look - navy/teal, proof-first.
+    # Pure presentation; every tool below is unchanged.
+    st.markdown(
+        """
+        <div class="d6-hero">
+          <div class="d6-hero-text">
+            <div class="d6-eyebrow">MIRA &middot; HUMAN-APPROVED AI ACCOUNTING</div>
+            <div class="d6-title">Your close,<br/>stacked &amp; proven.</div>
+            <div class="d6-sub">Every schedule a block. Every block checked.
+            <strong>AI drafts. The accountant decides.</strong></div>
+            <div class="d6-sub2">Pick a tool in the sidebar \u2014 one page at a time,
+            so nothing is buried in a long scroll. The banner strip is a map
+            of the close: Import \u2192 Match \u2192 Review \u2192 Approve \u2192 Report.</div>
+          </div>
+          <div class="d6-cubes" aria-hidden="true">
+            <div class="d6-cube d6-c1"><span>RECONCILE</span></div>
+            <div class="d6-cube d6-c2"><span>DRAFT</span></div>
+            <div class="d6-cube d6-c3"><span>DECIDE</span></div>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
     _mk_stmt = (st.session_state.get("stmt_result")
                 or {}).get("frame")
     _mk_stmt_n = len(_mk_stmt) if _mk_stmt is not None else 0
@@ -8661,3 +8678,120 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
+# --- v80 Design 6 (Lovish approved Dec 20, 2026):
+# clean light isometric skin - page #F5F8FC, navy
+# #0F234B headings/sidebar/banner, teal #14B8A6
+# primary accent, white proof/module cards with
+# soft depth. Pure CSS emitted last so it wins at
+# equal specificity; no element, logic, math, or
+# page behaviour changes. Proof strip keeps its
+# honest session-only counts. ---
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stAppViewContainer"] {
+        background: #F5F8FC; }
+    section[data-testid="stSidebar"]:has(
+        [data-testid="stSidebarContent"]) {
+        background: #F5F8FC; }
+    [data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+        background: linear-gradient(170deg, #0F234B 0%,
+            #12305F 70%, #0E4A44 130%);
+        border-radius: 18px; margin: 12px;
+        box-shadow: 0 14px 36px rgba(15, 35, 75, 0.28); }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button[kind="primary"],
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        [data-testid="stBaseButton-primary"] {
+        background: #14B8A6 !important;
+        color: #ffffff !important;
+        box-shadow: 0 4px 14px rgba(20, 184, 166, 0.45); }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button[kind="primary"]:hover,
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        [data-testid="stBaseButton-primary"]:hover {
+        background: #0F9D8C !important; }
+    .mk-banner {
+        background: linear-gradient(90deg, #0F234B 0%,
+            #16407A 75%, #0E6B5E 130%);
+        border-radius: 18px;
+        box-shadow: 0 10px 28px rgba(15, 35, 75, 0.22); }
+    .mk-circle.mk-on { background: #14B8A6;
+        border-color: #14B8A6; }
+    .mk-avatar { background: #14B8A6; }
+    .stButton > button, .stDownloadButton > button,
+    .stFormSubmitButton > button,
+    [data-testid="stFormSubmitButton"] > button {
+        background: linear-gradient(145deg, #14B8A6, #0F9D8C);
+        box-shadow: 0 4px 14px rgba(20, 184, 166, 0.35); }
+    [data-testid="stSidebar"] .stButton > button {
+        background: transparent; box-shadow: none; }
+    .stApp h1, .stApp h2, .stApp h3 {
+        color: #0F234B; letter-spacing: -0.015em; }
+    .mk-metric { background: #ffffff; border-radius: 18px;
+        border: 1px solid #E3EBF4;
+        box-shadow: 0 6px 20px rgba(15, 35, 75, 0.08); }
+    .mk-metric-icon { background: #E0F5F1; color: #0F9D8C; }
+    .mk-metric-label { color: #5F7186; }
+    .mk-metric-value { color: #0F234B; }
+    .mk-metric-cap { color: #0F9D8C; }
+    .mk-tools, .st-key-tools_card { background: #ffffff;
+        border: 1px solid #E3EBF4; border-radius: 18px;
+        box-shadow: 0 6px 20px rgba(15, 35, 75, 0.08); }
+    .mk-tools-title { color: #0F234B; }
+    .mk-tool-icon { background: #E0F5F1; color: #0F9D8C; }
+    .mk-tool-name { color: #0F234B; }
+    .mk-tool-desc { color: #5F7186; }
+    .mk-tool-accent { background: linear-gradient(90deg,
+        #E0F5F1, #F2FBF9); border: 1px solid #BDE9E1; }
+    .st-key-tools_card [class*="st-key-tool_btn_"] button:hover,
+    .st-key-tools_card [class*="st-key-tool_btn_"] button:active,
+    .st-key-tools_card [class*="st-key-tool_btn_"] button:focus {
+        background: #EAF6F3; }
+    .st-key-tools_card [class*="st-key-tool_btn_"] button strong {
+        color: #0F234B; }
+    .st-key-tools_card .st-key-tool_btn_assistant button {
+        background: linear-gradient(90deg, #E0F5F1, #F2FBF9);
+        border: 1px solid #BDE9E1; }
+    .d6-hero { display: flex; gap: 28px; flex-wrap: wrap;
+        align-items: center; background: #ffffff;
+        border: 1px solid #E3EBF4; border-radius: 22px;
+        padding: 34px 38px; margin: 4px 0 18px 0;
+        box-shadow: 0 10px 32px rgba(15, 35, 75, 0.10); }
+    .d6-hero-text { flex: 1 1 420px; min-width: 280px; }
+    .d6-eyebrow { color: #0F9D8C; font-weight: 800;
+        font-size: 0.82rem; letter-spacing: 0.14em;
+        margin-bottom: 12px; }
+    .d6-title { color: #0F234B; font-size: 3rem;
+        line-height: 1.04; font-weight: 850;
+        letter-spacing: -0.025em; margin-bottom: 14px; }
+    .d6-sub { color: #33475F; font-size: 1.12rem;
+        line-height: 1.5; margin-bottom: 10px; }
+    .d6-sub strong { color: #0F234B; }
+    .d6-sub2 { color: #5F7186; font-size: 0.95rem;
+        line-height: 1.55; }
+    .d6-cubes { flex: 0 1 300px; min-width: 220px;
+        display: flex; flex-direction: column; gap: 14px;
+        align-items: center; }
+    .d6-cube { width: 210px; padding: 26px 0 20px 0;
+        text-align: center; border-radius: 16px;
+        transform: perspective(600px) rotateX(18deg)
+            rotateY(-14deg);
+        box-shadow: 14px 18px 30px rgba(15, 35, 75, 0.20); }
+    .d6-cube span { color: #ffffff; font-weight: 850;
+        letter-spacing: 0.12em; font-size: 0.95rem; }
+    .d6-c1 { background: linear-gradient(145deg,
+        #5EEAD4, #14B8A6 60%, #0D9488); margin-right: 70px; }
+    .d6-c2 { background: linear-gradient(145deg,
+        #93C5FD, #3B82F6 60%, #2563EB); margin-left: 40px; }
+    .d6-c3 { background: linear-gradient(145deg,
+        #FCD34D, #F59E0B 60%, #D97706); margin-right: 40px; }
+    .d6-c3 span { color: #0F234B; }
+    @media (max-width: 700px) {
+        .d6-title { font-size: 2.2rem; }
+        .d6-hero { padding: 24px 20px; } }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)

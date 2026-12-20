@@ -1,9 +1,9 @@
-# Accounting AI Agent - Streamlit theme (v1.3 design step)
-# Calm, professional colours for accountants: deep teal accent, soft grey panels.
+# Accounting AI Agent - Streamlit theme (v80 Design 6, Dec 20 2026)
+# Clean light isometric: page #F5F8FC, navy #0F234B, teal #14B8A6.
 [theme]
 base = "light"
-primaryColor = "#14665a"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#eef3f1"
-textColor = "#1a2e35"
+primaryColor = "#14B8A6"
+backgroundColor = "#F5F8FC"
+secondaryBackgroundColor = "#E8EFF6"
+textColor = "#0F234B"
 font = "sans serif"
