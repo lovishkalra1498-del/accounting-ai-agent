@@ -3490,6 +3490,198 @@ if _page == "Dashboard":
         "Proof, not promises: these counts come only "
         "from runs in your session — nothing is seeded.")
 
+    # --- v81: Close Overview + review queue +
+    # flux explainer (demo). Every number below is
+    # read from this session's real state - the
+    # latest close run ("result"), the demo run
+    # ("demo_result"), the readers, payroll and
+    # the Reviewer's stored findings. A fresh
+    # session shows dashes, never seeded counts.
+    # The official 7-step checklist still lives
+    # on the Month-End Close page; this strip is
+    # its honest at-a-glance summary. ---
+    _co_run = st.session_state.get("result")
+    _co_demo = st.session_state.get("demo_result")
+    _co_src = None
+    _co_matched = None
+    _co_total = None
+    _co_open = None
+    _co_drafts = None
+    def _co_len(_v):
+        if _v is None:
+            return 0
+        try:
+            return len(_v)
+        except Exception:
+            return 0
+
+    if _co_run:
+        try:
+            _co_matched = _co_len(
+                _co_run.get("smart"))
+            _co_open = _co_len(
+                _co_run.get("unmatched"))
+            _co_total = _co_matched + _co_open
+            _co_drafts = _co_len(
+                _co_run.get("journals"))
+            _co_src = "your close run"
+        except Exception:
+            _co_matched = _co_total = None
+            _co_open = _co_drafts = None
+    elif _co_demo:
+        try:
+            _co_matched = len(_co_demo["matched"])
+            _co_open = (len(_co_demo["unmatched_bank"])
+                        + len(_co_demo["unmatched_gl"]))
+            _co_total = _co_matched + _co_open
+            _co_src = "the demo run (practice data)"
+        except Exception:
+            _co_matched = _co_total = _co_open = None
+    _co_flags = (st.session_state.get(
+        "close_review_findings") or [])
+    _co_problems = [
+        _f for _f in _co_flags
+        if isinstance(_f, dict)
+        and _f.get("level") == "problem"]
+    _co_signals = 0
+    if _co_run or _co_demo:
+        _co_signals += 1
+    if _mk_rcpt_n or _mk_inv_n:
+        _co_signals += 1
+    if _mk_pay_n:
+        _co_signals += 1
+    if "close_review_findings" in st.session_state:
+        _co_signals += 1
+    st.subheader("Close overview")
+    st.markdown(
+        '<div class="mk-metrics">'
+        + _mk_metric(
+            "▦", "Close progress",
+            str(_co_signals) + " of 4",
+            "Session signals: rec run, documents "
+            "read, payroll saved, Reviewer run")
+        + _mk_metric(
+            "✓", "Lines matched",
+            (str(_co_matched) + " of "
+             + str(_co_total))
+            if _co_total else "—",
+            ("From " + _co_src)
+            if _co_src
+            else "Run a close or the demo below")
+        + _mk_metric(
+            "!", "Exceptions open",
+            str(_co_open) if _co_open is not None
+            else "—",
+            "Unmatched lines, each one explained "
+            "on the close page"
+            if _co_open is not None
+            else "Nothing to count yet")
+        + _mk_metric(
+            "✎", "Drafts awaiting approval",
+            str(_co_drafts)
+            if _co_drafts is not None else "—",
+            "Draft journals in the close pack - "
+            "nothing posts without you"
+            if _co_drafts is not None
+            else "Drafts appear after a close run")
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+    if _co_total:
+        st.progress(
+            _co_matched / _co_total,
+            text=("Matched " + str(_co_matched)
+                  + " of " + str(_co_total)
+                  + " lines — from " + _co_src))
+    st.caption(
+        "The full 7-step checklist, with owners "
+        "and due dates, lives on the Month-End "
+        "Close page. This overview only summarises "
+        "work already done in this session.")
+
+    # --- v81: ready-for-review queue. Lists only
+    # what this session actually holds: draft
+    # journals, open Reviewer problem flags and
+    # open exceptions. Mira drafts; a human
+    # approves or rejects every item here. ---
+    st.subheader("Ready for your review")
+    _rq_items = []
+    if _co_drafts:
+        _rq_items.append(
+            "✎ **" + str(_co_drafts)
+            + " draft journal(s)** from your close "
+            "run are waiting for your approval on "
+            "the Month-End Close page. Drafts only "
+            "- nothing has posted.")
+    for _f in _co_problems[:5]:
+        _rq_items.append(
+            "⚠ **Reviewer flag:** "
+            + str(_f.get("message") or "")[:220])
+    if _co_open:
+        _rq_items.append(
+            "! **" + str(_co_open)
+            + " exception(s) open** from " + _co_src
+            + " - each one is explained in the "
+            "close pack; clear them on the "
+            "Month-End Close page.")
+    if _rq_items:
+        for _rq in _rq_items:
+            st.markdown("- " + _rq)
+    else:
+        st.write(
+            "Nothing is waiting on you right now. "
+            "Run the 60-second demo below or a real "
+            "close, and drafts, flags and exceptions "
+            "will queue up here for your decision.")
+    st.caption(
+        "AI drafts. The accountant decides. "
+        "Nothing in this queue posts, sends or "
+        "files anything on its own.")
+
+    # --- v81: flux explainer - DEMO panel.
+    # There is no live variance engine in the
+    # app yet, so these are three sample
+    # explanations on clearly-labelled practice
+    # data, showing the format Mira will use:
+    # the move, the plain-words reason, and the
+    # ledger lines behind it. ---
+    with st.expander(
+            "Flux explainer — demo (sample data, "
+            "not your books)"):
+        st.caption(
+            "Practice data only. When the live "
+            "version lands, each explanation will "
+            "be built from your own trial balance "
+            "and ledger lines, the same way.")
+        st.markdown(
+            "**Office supplies — up $412 (from "
+            "$180 to $592)**\n\n"
+            "In plain words: one annual software "
+            "renewal was expensed in a single "
+            "month instead of being spread over "
+            "the year. Supporting lines: the "
+            "$450 renewal invoice dated the 3rd, "
+            "less a $38 credit note on the 19th.")
+        st.markdown(
+            "**Payroll — down $1,240 (from "
+            "$9,860 to $8,620)**\n\n"
+            "In plain words: one fewer pay run "
+            "fell inside this month than last "
+            "month - a calendar effect, not a "
+            "pay cut. Supporting lines: two "
+            "biweekly runs this month against "
+            "three last month, at the same "
+            "rates.")
+        st.markdown(
+            "**Bank charges — up $27 (from $12 "
+            "to $39)**\n\n"
+            "In plain words: a one-off wire fee "
+            "on an international vendor payment. "
+            "Supporting lines: the $25 wire fee "
+            "on the 14th plus the usual $12 "
+            "monthly account fee and $2 paper "
+            "statement fee.")
+
     def _run_demo():
         from src.demo_rec import run_demo_rec
 
