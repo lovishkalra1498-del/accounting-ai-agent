@@ -619,26 +619,68 @@ _CMD_NAV_PHRASES = [
 ]
 
 
+_CMD_FILLER = {"the", "my", "please", "mira"}
+
+
+def _cmd_norm(raw):
+    """v86: the one normalizer every command
+    surface shares (the sidebar bar, a chat
+    message, a voice-call request) - lowercase,
+    hyphens become spaces, runs of whitespace
+    collapse. Returns the space-padded text the
+    phrase matcher expects."""
+    return " " + " ".join(
+        (raw or "").lower().replace("-", " ")
+        .split()) + " "
+
+
+def _cmd_strip_filler(_tokens):
+    """v86: drop filler tokens ("the", "my",
+    "please", a vocative "mira") so phrasings
+    like "open the month end close" and "open
+    month-end close" land on the same phrases.
+    One exception: the "mira" of "teach mira"
+    is part of a page name, never a vocative,
+    so it stays."""
+    _out = []
+    for _tok in _tokens:
+        if _tok in _CMD_FILLER and not (
+                _tok == "mira" and _out
+                and _out[-1] == "teach"):
+            continue
+        _out.append(_tok)
+    return _out
+
+
 def _cmd_parse(raw):
     """Parse one typed command. Returns a dict with
     page / action / message, or None when nothing
     matches. Pure function - no session state, no
-    side effects - so it can be tested on its own."""
+    side effects - so it can be tested on its own.
+    v86: matching runs on filler-stripped text
+    (see _cmd_strip_filler); the ask/call-Mira
+    check below still reads the raw-normalized
+    text, because stripping removes the very
+    "mira" it looks for."""
+    _raw_text = _cmd_norm(raw)
+    if _raw_text.strip() == "":
+        return None
     text = " " + " ".join(
-        (raw or "").lower().replace("-", " ")
-        .split()) + " "
+        _cmd_strip_filler(_raw_text.split())) + " "
     if text.strip() == "":
         return None
 
     def _has(phrase):
         return (" " + phrase + " ") in text
 
+    def _raw_has(phrase):
+        return (" " + phrase + " ") in _raw_text
+
     # --- action intents first (they contain page
     # words too, so they win over plain navigation)
-    if _has("run the demo") or _has("run demo") \
-            or _has("try the demo") \
-            or _has("60 second demo") \
-            or _has("60-second demo"):
+    if _has("run demo") or _has("try demo") \
+            or _has("start demo") \
+            or _has("60 second demo"):
         return {
             "page": "Dashboard", "action": "demo",
             "message": "Running the 60-second demo "
@@ -647,7 +689,6 @@ def _cmd_parse(raw):
                        "$0.00 unexplained."}
     if _has("3 way match") or _has("three way match") \
             or _has("run ap review") \
-            or _has("run the match") \
             or _has("run match"):
         return {
             "page": "AP Review", "action": "ap_run",
@@ -704,8 +745,8 @@ def _cmd_parse(raw):
                            "pick your statement file - "
                            "the browser requires that "
                            "one tap from you."}
-    if _has("ask mira") or _has("talk to mira") \
-            or _has("call mira") or _has("chat"):
+    if _raw_has("ask mira") or _raw_has("talk to mira") \
+            or _raw_has("call mira") or _raw_has("chat"):
         return {
             "page": None, "action": "note",
             "message": "Mira's chat and call panel sits "
@@ -722,10 +763,46 @@ def _cmd_parse(raw):
     return None
 
 
+def _cmd_apply(_parsed, _raw, _source):
+    """v86: the one executor every command surface
+    shares - the sidebar bar, a chat message that
+    is exactly a command, and a voice call's
+    open_page request all land here, so a command
+    behaves identically however it arrives: set
+    the page, set the one-shot action flags, post
+    the acknowledgement notice, and write the
+    audit entry, stamped with its surface."""
+    if _parsed.get("page"):
+        st.session_state["_page"] = _parsed["page"]
+    if _parsed.get("action") == "demo":
+        st.session_state["cmd_run_demo"] = True
+    if _parsed.get("action") == "ap_run":
+        st.session_state["cmd_ap_autorun"] = True
+    st.session_state["cmd_notice"] = (
+        _parsed["message"])
+    st.session_state["cmd_notice_kind"] = "success"
+    try:
+        import datetime as _cmd_dt
+        _cmd_log = st.session_state.setdefault(
+            "mira_tool_log", [])
+        _cmd_log.append({
+            "time": _cmd_dt.datetime.now().isoformat(
+                timespec="seconds"),
+            "tool": _source,
+            "status": "done",
+            "result": "Command: " + (_raw or "").strip()
+                      + " -> " + _parsed["message"],
+        })
+    except Exception:
+        pass
+
+
 def _cmd_handle():
     """on_change for the Command Mira input: parse,
     navigate / set flags, acknowledge, and write the
-    command to Mira's tool log (the audit trail)."""
+    command to Mira's tool log (the audit trail).
+    v86: the doing itself lives in _cmd_apply -
+    this is now just the bar's front door."""
     _raw = st.session_state.get("cmd_mira_input", "")
     if not (_raw or "").strip():
         return
@@ -737,33 +814,92 @@ def _cmd_handle():
             "the command bar.")
         st.session_state["cmd_notice_kind"] = "info"
     else:
-        if _parsed.get("page"):
-            st.session_state["_page"] = _parsed["page"]
-        if _parsed.get("action") == "demo":
-            st.session_state["cmd_run_demo"] = True
-        if _parsed.get("action") == "ap_run":
-            st.session_state["cmd_ap_autorun"] = True
-        st.session_state["cmd_notice"] = (
-            _parsed["message"])
-        st.session_state["cmd_notice_kind"] = "success"
-        try:
-            import datetime as _cmd_dt
-            _cmd_log = st.session_state.setdefault(
-                "mira_tool_log", [])
-            _cmd_log.append({
-                "time": _cmd_dt.datetime.now().isoformat(
-                    timespec="seconds"),
-                "tool": "Command bar",
-                "status": "done",
-                "result": "Command: " + _raw.strip()
-                          + " -> " + _parsed["message"],
-            })
-        except Exception:
-            pass
+        _cmd_apply(_parsed, _raw, "Command bar")
     try:
         st.session_state["cmd_mira_input"] = ""
     except Exception:
         pass
+
+
+_CMD_STRICT_ACTIONS = {
+    "run demo": "demo", "try demo": "demo",
+    "start demo": "demo",
+    "run 3 way match": "ap_run",
+    "run three way match": "ap_run",
+    "3 way match": "ap_run",
+    "three way match": "ap_run",
+    "run ap review": "ap_run",
+    "run match": "ap_run",
+}
+_CMD_STRICT_VERBS = [
+    "take me to", "go to", "show me",
+    "navigate to", "open", "show", "launch",
+    "run", "start",
+]
+
+
+def _cmd_parse_strict(raw):
+    """v86: the chat / voice-note gate - is this
+    message EXACTLY a command, nothing more? The
+    loose bar parser matches keywords anywhere in
+    the text, which is right for a command bar
+    and wrong for a conversation: "how do I close
+    the books?" must reach the brain as a
+    question, never fire a navigation. Here the
+    whole normalized, filler-stripped message
+    must be one action phrase, or one leading
+    verb plus one page phrase plus at most a
+    trailing "section" / "page" / "tab". Returns
+    the same dict shape as _cmd_parse, or None.
+    Pure - no session state, no side effects."""
+    _t = " ".join(_cmd_strip_filler(
+        _cmd_norm(raw).split()))
+    if not _t:
+        return None
+    if _t == "review this page":
+        return {
+            "page": None, "action": "note",
+            "message": "Use the Reviewer Agent "
+                       "section on this page and "
+                       "press 'Review this page' - "
+                       "Mira flags problems, you "
+                       "decide."}
+    _act = _CMD_STRICT_ACTIONS.get(_t)
+    if _act == "demo":
+        return {
+            "page": "Dashboard", "action": "demo",
+            "message": "Running the 60-second demo "
+                       "rec on the Dashboard - "
+                       "practice data only, watch "
+                       "it tie out to $0.00 "
+                       "unexplained."}
+    if _act == "ap_run":
+        return {
+            "page": "AP Review", "action": "ap_run",
+            "message": "Opening AP Review and "
+                       "running the 3-way match - "
+                       "verdicts are recommendations; "
+                       "you approve every payment."}
+    _rest = _t
+    for _verb in _CMD_STRICT_VERBS:
+        if _rest == _verb:
+            _rest = ""
+            break
+        if _rest.startswith(_verb + " "):
+            _rest = _rest[len(_verb) + 1:]
+            break
+    for _tail in ("section", "page", "tab"):
+        if _rest.endswith(" " + _tail):
+            _rest = _rest[: -len(_tail) - 1]
+            break
+    if _rest:
+        for _page_name, _phrases in _CMD_NAV_PHRASES:
+            if _rest in _phrases:
+                return {
+                    "page": _page_name, "action": "nav",
+                    "message": "Opening "
+                               + _page_name + "..."}
+    return None
 
 
 # --- v84: Mira Learns Your Style -------------------
@@ -889,6 +1025,14 @@ with st.sidebar:
             st.success(_cmd_notice)
         else:
             st.info(_cmd_notice)
+        # v86: show-once. Until now the notice
+        # stayed in session state and re-rendered
+        # in the sidebar on every page until the
+        # next command replaced it; it is an
+        # acknowledgement, not a banner, so it is
+        # cleared as soon as it has been shown.
+        st.session_state.pop("cmd_notice", None)
+        st.session_state.pop("cmd_notice_kind", None)
     with st.expander("Commands Mira understands"):
         st.markdown(
             "- **open payroll** / **open month-end "
@@ -906,6 +1050,11 @@ with st.sidebar:
             "tap on the uploader to pick the file\n"
             "- **review this page** - where to find "
             "the Reviewer\n"
+            "- The same commands work as a message "
+            "in Mira's chat panel, and out loud on a "
+            "call with her - say **open payroll** "
+            "and she opens the page; the call stays "
+            "connected\n"
             "Every command is written to Mira's tool "
             "log. AI drafts - you review and decide.")
     st.divider()
@@ -2735,6 +2884,42 @@ _V76_TOOLS_NOTE_HI = (
     "सकतीं, और कोई tool भी नहीं कर सकता.")
 
 
+_V86_NAV_NOTE = (
+    " You can also open the app's pages on the "
+    "user's screen. When the user asks you to "
+    "open, go to, or show a page or section - "
+    "for example 'open payroll', 'open the month "
+    "end close', 'show me the fraud arena', "
+    "'open the AP review section' - first say "
+    "one short sentence like: Opening Payroll "
+    "now. Then call the open_page function, with "
+    "the user's own words for what to open in "
+    "'request' and a one-sentence reason. The "
+    "app switches the page at once and this call "
+    "stays connected; when the result comes "
+    "back, confirm briefly that the page is "
+    "open. Use open_page only when the user "
+    "asks to GO somewhere - for questions about "
+    "a page, just answer, do not call it.")
+
+_V86_NAV_NOTE_HI = (
+    " आप app के pages भी user की screen पर खोल "
+    "सकती हैं. जब user किसी page या section को "
+    "खोलने, वहाँ जाने या दिखाने को कहे - जैसे "
+    "'payroll खोलो', 'month end close खोलो', "
+    "'fraud arena दिखाओ', 'AP review section "
+    "खोलो' - तो पहले एक छोटा वाक्य बोलिए, जैसे: "
+    "Payroll खोल रही हूँ. फिर open_page function "
+    "call कीजिए, 'request' में user के अपने "
+    "शब्दों में कि क्या खोलना है, और एक वाक्य "
+    "का reason. App तुरंत page बदल देता है और "
+    "यह call चलती रहती है. Result आने पर "
+    "संक्षेप में बताइए कि page खुल गया है. "
+    "open_page सिर्फ़ तब चलाइए जब user कहीं "
+    "जाने को कहे; page के बारे में सवाल हो तो "
+    "सीधे जवाब दीजिए, function मत चलाइए.")
+
+
 def _v76_deepgram_functions():
     """The call's function definitions, derived
     from the shared registry (src.tools.TOOL_DEFS)
@@ -2747,12 +2932,56 @@ def _v76_deepgram_functions():
     defer_until_eot on every one - see the v76
     note above."""
     from src.tools import TOOL_DEFS as _defs76
-    return [
+    _fns = [
         {"name": _t["name"],
          "description": _t["description"],
          "parameters": _t["input_schema"],
          "defer_until_eot": True}
         for _t in _defs76]
+    # v86: one app-side function on top of the
+    # registry's eight. Opening a page is the
+    # app's own act - it drives
+    # session_state["_page"] - not a src.tools
+    # tool, so it is defined here and intercepted
+    # in _v76_dispatch_voice; it never reaches
+    # dispatch_tool. Until v86 the call had no
+    # navigation function at all, so "open
+    # payroll" said out loud could only ever be
+    # answered with words - the page never moved.
+    _fns.append({
+        "name": "open_page",
+        "description": (
+            "Open one of the app's pages on the "
+            "user's screen when they ask you to "
+            "open, go to, or show a page or "
+            "section - for example 'open payroll', "
+            "'open the month end close', 'open "
+            "payroll section', 'show me the fraud "
+            "arena'. Pass the user's own words "
+            "for what to open in 'request'. The "
+            "app navigates immediately and the "
+            "call stays connected; then confirm "
+            "briefly that the page is open."),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "request": {
+                    "type": "string",
+                    "description": (
+                        "What the user asked to "
+                        "open, in their own words, "
+                        "e.g. 'payroll' or 'the "
+                        "month end close'.")},
+                "reason": {
+                    "type": "string",
+                    "description": (
+                        "One sentence: why this "
+                        "page is being opened "
+                        "(written to the audit "
+                        "log).")}},
+            "required": ["request", "reason"]},
+        "defer_until_eot": True})
+    return _fns
 
 
 def _v76_call_settings():
@@ -2774,10 +3003,12 @@ def _v76_call_settings():
                   .get("provider") or {})
         if _speak.get("model") == "flux-anjali-hi":
             _think["prompt"] = (
-                _think["prompt"] + _V76_TOOLS_NOTE_HI)
+                _think["prompt"] + _V76_TOOLS_NOTE_HI
+                + _V86_NAV_NOTE_HI)
         else:
             _think["prompt"] = (
-                _think["prompt"] + _V76_TOOLS_NOTE)
+                _think["prompt"] + _V76_TOOLS_NOTE
+                + _V86_NAV_NOTE)
         return _out
     except Exception:
         return _settings
@@ -2877,6 +3108,8 @@ def _v76_dispatch_voice(_state, _req):
             "and did not run. Tell the user "
             "plainly that the tool could not run "
             "just now and to ask again.")}
+    if _name == "open_page":
+        return _v86_voice_open_page(_state, _rid, _args)
     _ctx = _state["ctx"]
     _ctx.user_order = str(
         _req.get("order") or "")[:300]
@@ -2885,6 +3118,67 @@ def _v76_dispatch_voice(_state, _req):
     return {"id": _rid,
             "content": _v76_spoken_cap(
                 _outcome.get("text", ""))}
+
+
+def _v86_voice_open_page(_state, _rid, _args):
+    """v86: the call's open_page function - the
+    one app-side act on the voice surface. The
+    model's request (the caller's own words for
+    what to open) runs through the same command
+    parser as the sidebar bar, with the strict
+    chat gate as backstop; a match is executed
+    by _cmd_apply exactly as a typed command is -
+    same page switch, same one-shot flags, same
+    audit entry - and sets the flag the bridge
+    render checks to rerun onto the new page
+    (the v69 invariant - Part 10 sits before the
+    page branches at a fixed position - keeps
+    the call card mounted through the switch,
+    so the call survives its own navigation).
+    No match: the reply names the pages she CAN
+    open, so Mira says so plainly instead of
+    pretending a page opened."""
+    _want = str(_args.get("request")
+                or _args.get("page") or "").strip()
+    _parsed = _cmd_parse(_want) if _want else None
+    if _parsed is None and _want:
+        _parsed = _cmd_parse_strict(_want)
+    if _parsed is None:
+        return {"id": _rid, "content": (
+            "No page opened - there is no page "
+            "matching '" + _want[:80] + "'. Tell "
+            "the user plainly that you could not "
+            "find that page, and name the pages "
+            "you can open: Dashboard, Month-End "
+            "Close, Bank Reconciliation, Credit "
+            "Card Reconciliation, Receipt Reader, "
+            "Invoice Reader, AP Review, Accounts "
+            "Payable, Accounts Receivable, "
+            "Payroll, Reports, Cash-Flow "
+            "Lookahead, Teach Mira, Fraud Arena "
+            "and Settings.")}
+    _cmd_apply(_parsed, _want, "Voice command")
+    st.session_state["v86_voice_nav"] = True
+    if _parsed.get("action") == "demo":
+        _content = (
+            "The Dashboard is open on the user's "
+            "screen and the 60-second demo is "
+            "running there. Confirm briefly.")
+    elif _parsed.get("action") == "ap_run":
+        _content = (
+            "AP Review is open on the user's "
+            "screen and the 3-way match is "
+            "running. Confirm briefly.")
+    elif _parsed.get("action") == "note":
+        _content = _parsed["message"]
+    elif _parsed.get("page"):
+        _content = (
+            "The " + _parsed["page"] + " page is "
+            "now open on the user's screen. "
+            "Confirm briefly that it is open.")
+    else:
+        _content = _parsed["message"]
+    return {"id": _rid, "content": _content}
 
 
 def _v76_handle_voice_tool_request(_session, _raw):
@@ -3478,6 +3772,36 @@ else:
                 _shown = ("\U0001F4CE "
                           + str(_mira_att_now.get("name", "file"))
                           + " - " + _question)
+            # --- v86: a chat message that is
+            # exactly a command IS a command.
+            # Until now the panel sent everything
+            # to the brain as a question, so "open
+            # the month end close" typed here was
+            # answered with words and nothing
+            # opened. The strict gate keeps real
+            # questions flowing to the brain
+            # untouched; only an exact command
+            # (no attachment - a file means the
+            # message is about the file) is
+            # executed through the same _cmd_apply
+            # the sidebar bar uses, confirmed in
+            # the chat, and never sent to the LLM.
+            _v86_cmd = None
+            if not _mira_att_now:
+                _v86_cmd = _cmd_parse_strict(_question)
+            if _v86_cmd is not None:
+                _cmd_apply(_v86_cmd, _question,
+                           "Chat command")
+                st.session_state["panel_msgs"].append(
+                    {"role": "user", "text": _shown})
+                st.session_state["panel_msgs"].append(
+                    {"role": "assistant",
+                     "text": _v86_cmd["message"]})
+                if st.session_state.get(
+                        "mira_voice_on", True):
+                    st.session_state["mira_say"] = (
+                        _v86_cmd["message"])
+                st.rerun()
             st.session_state["panel_msgs"].append(
                 {"role": "user", "text": _shown})
             with st.spinner("Thinking..."):
@@ -3517,7 +3841,23 @@ else:
                     st.session_state["panel_msgs"].append(
                         {"role": "user", "text": _heard})
                     with st.spinner("Thinking..."):
-                        if st.session_state.get(
+                        # v86: a spoken message that
+                        # is exactly a command is
+                        # executed, not answered -
+                        # the same strict gate as a
+                        # typed chat command.
+                        _v86_cmd = None
+                        if not st.session_state.get(
+                                "mira_attachment"):
+                            _v86_cmd = _cmd_parse_strict(
+                                _heard)
+                        if _v86_cmd is not None:
+                            _cmd_apply(
+                                _v86_cmd, _heard,
+                                "Chat command")
+                            _voice_reply = (
+                                _v86_cmd["message"])
+                        elif st.session_state.get(
                                 "mira_attachment"):
                             _voice_reply = _panel_ask_attach(
                                 _heard,
@@ -3634,6 +3974,21 @@ else:
                     _json76p.dumps(_v76_carrier))
                 + "</div>",
                 unsafe_allow_html=True)
+        # v86: a voice open_page set _page during
+        # this pass, but the _page local was read
+        # before the panel rendered, so this pass
+        # would still draw the old page below. One
+        # rerun lands the app on the page the
+        # caller asked for. The carrier above is
+        # rendered again on the rerun pass from
+        # the bridge's stored payload (the request
+        # id is already handled, so nothing runs
+        # twice), the flag is popped so the rerun
+        # cannot loop, and the v69 invariant keeps
+        # the call card mounted through it all.
+        if st.session_state.pop(
+                "v86_voice_nav", False):
+            st.rerun()
 
 if _page == "Dashboard":
     # --- v80 Design 6 hero (Lovish approved Dec 20):
