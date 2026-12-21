@@ -565,6 +565,201 @@ def _nav_go_settings():
 if "_page" not in st.session_state:
     st.session_state["_page"] = "Dashboard"
 
+
+# --- v83: Command Mira ("Say it, Mira does it") -----
+# A plain-English command bar in the sidebar. The
+# parser below is pure deterministic Python - keyword
+# and phrase matching only, no LLM - so it is fast,
+# free and predictable. It drives the exact same
+# session_state["_page"] the nav buttons set, plus
+# two one-shot flags the Dashboard and AP Review
+# branches already know how to honour (the demo
+# runner and the 3-way match). File commands are
+# honest: a web app cannot reach into a visitor's
+# gallery or folders by itself - the browser makes
+# the human tap the uploader once - so those
+# commands navigate to the right page and say
+# exactly where to tap. (Chrome's File System
+# Access API cannot run inside Streamlit's iframe,
+# so no folder grant is faked here.)
+_CMD_NAV_PHRASES = [
+    ("Credit Card Reconciliation",
+     ["credit card reconciliation", "credit card rec",
+      "credit card", "card reconciliation"]),
+    ("AP Review", ["ap review"]),
+    ("Month-End Close",
+     ["month end close", "month-end close",
+      "close checklist", "the close", "close"]),
+    ("Bank Reconciliation",
+     ["bank reconciliation", "bank rec",
+      "reconciliation", "reconcile"]),
+    ("Receipt Reader",
+     ["receipt reader", "receipts", "receipt"]),
+    ("Invoice Reader",
+     ["invoice reader", "invoices", "invoice"]),
+    ("Accounts Payable",
+     ["accounts payable", "payables", "ap"]),
+    ("Accounts Receivable",
+     ["accounts receivable", "receivables", "ar"]),
+    ("Payroll",
+     ["payroll", "salary", "paycheck", "pay check",
+      "wages"]),
+    ("Cash-Flow Lookahead",
+     ["cash flow lookahead", "cash-flow lookahead",
+      "cash flow", "cashflow", "lookahead"]),
+    ("Reports", ["reports", "report"]),
+    ("Settings", ["settings", "help", "feedback"]),
+    ("Dashboard", ["dashboard", "home"]),
+]
+
+
+def _cmd_parse(raw):
+    """Parse one typed command. Returns a dict with
+    page / action / message, or None when nothing
+    matches. Pure function - no session state, no
+    side effects - so it can be tested on its own."""
+    text = " " + " ".join(
+        (raw or "").lower().replace("-", " ")
+        .split()) + " "
+    if text.strip() == "":
+        return None
+
+    def _has(phrase):
+        return (" " + phrase + " ") in text
+
+    # --- action intents first (they contain page
+    # words too, so they win over plain navigation)
+    if _has("run the demo") or _has("run demo") \
+            or _has("try the demo") \
+            or _has("60 second demo") \
+            or _has("60-second demo"):
+        return {
+            "page": "Dashboard", "action": "demo",
+            "message": "Running the 60-second demo "
+                       "rec on the Dashboard - practice "
+                       "data only, watch it tie out to "
+                       "$0.00 unexplained."}
+    if _has("3 way match") or _has("three way match") \
+            or _has("run ap review") \
+            or _has("run the match") \
+            or _has("run match"):
+        return {
+            "page": "AP Review", "action": "ap_run",
+            "message": "Opening AP Review and running "
+                       "the 3-way match - verdicts are "
+                       "recommendations; you approve "
+                       "every payment."}
+    if _has("review this page"):
+        return {
+            "page": None, "action": "note",
+            "message": "Use the Reviewer Agent section "
+                       "on this page and press 'Review "
+                       "this page' - Mira flags "
+                       "problems, you decide."}
+    # --- file intents: navigate + one honest tap
+    if _has("bank statement") and (
+            _has("apply") or _has("upload")
+            or _has("use") or _has("import")):
+        return {
+            "page": "Bank Reconciliation",
+            "action": "note",
+            "message": "Opening Bank Reconciliation. "
+                       "Tap the uploader there and pick "
+                       "your bank statement file - the "
+                       "browser requires that one tap "
+                       "from you. Mira reads it the "
+                       "moment it lands."}
+    if _has("upload"):
+        if _has("receipt") or _has("receipts"):
+            return {
+                "page": "Receipt Reader",
+                "action": "note",
+                "message": "Opening Receipt Reader. "
+                           "Tap the uploader and pick "
+                           "your receipt photos - the "
+                           "browser requires that one "
+                           "tap from you. Mira reads "
+                           "them all from there."}
+        if _has("invoice") or _has("invoices"):
+            return {
+                "page": "Invoice Reader",
+                "action": "note",
+                "message": "Opening Invoice Reader. "
+                           "Tap the uploader and pick "
+                           "your invoice files - the "
+                           "browser requires that one "
+                           "tap from you."}
+        if _has("statement"):
+            return {
+                "page": "Bank Reconciliation",
+                "action": "note",
+                "message": "Opening Bank Reconciliation. "
+                           "Tap the uploader there and "
+                           "pick your statement file - "
+                           "the browser requires that "
+                           "one tap from you."}
+    if _has("ask mira") or _has("talk to mira") \
+            or _has("call mira") or _has("chat"):
+        return {
+            "page": None, "action": "note",
+            "message": "Mira's chat and call panel sits "
+                       "at the top of every page - ask "
+                       "her right there."}
+    # --- plain navigation
+    for _page_name, _phrases in _CMD_NAV_PHRASES:
+        for _phrase in _phrases:
+            if _has(_phrase):
+                return {
+                    "page": _page_name, "action": "nav",
+                    "message": "Opening "
+                               + _page_name + "..."}
+    return None
+
+
+def _cmd_handle():
+    """on_change for the Command Mira input: parse,
+    navigate / set flags, acknowledge, and write the
+    command to Mira's tool log (the audit trail)."""
+    _raw = st.session_state.get("cmd_mira_input", "")
+    if not (_raw or "").strip():
+        return
+    _parsed = _cmd_parse(_raw)
+    if _parsed is None:
+        st.session_state["cmd_notice"] = (
+            "I don't know that command yet. Try one "
+            "from 'Commands Mira understands' below "
+            "the command bar.")
+        st.session_state["cmd_notice_kind"] = "info"
+    else:
+        if _parsed.get("page"):
+            st.session_state["_page"] = _parsed["page"]
+        if _parsed.get("action") == "demo":
+            st.session_state["cmd_run_demo"] = True
+        if _parsed.get("action") == "ap_run":
+            st.session_state["cmd_ap_autorun"] = True
+        st.session_state["cmd_notice"] = (
+            _parsed["message"])
+        st.session_state["cmd_notice_kind"] = "success"
+        try:
+            import datetime as _cmd_dt
+            _cmd_log = st.session_state.setdefault(
+                "mira_tool_log", [])
+            _cmd_log.append({
+                "time": _cmd_dt.datetime.now().isoformat(
+                    timespec="seconds"),
+                "tool": "Command bar",
+                "status": "done",
+                "result": "Command: " + _raw.strip()
+                          + " -> " + _parsed["message"],
+            })
+        except Exception:
+            pass
+    try:
+        st.session_state["cmd_mira_input"] = ""
+    except Exception:
+        pass
+
+
 # --- v69: page tracking under a live call ---------
 # Until v68 this block also flagged an interruption
 # when the page changed under a live call, because
@@ -625,6 +820,42 @@ with st.sidebar:
             on_click=_nav_go, args=(_nav_dest,),
             width="stretch",
         )
+    st.markdown("**⌨ Command Mira**")
+    st.caption(
+        "Say it, Mira does it - type a command and "
+        "press Enter.")
+    st.text_input(
+        "Tell Mira what to do...",
+        key="cmd_mira_input",
+        placeholder="try: open payroll",
+        on_change=_cmd_handle,
+        label_visibility="collapsed")
+    _cmd_notice = st.session_state.get("cmd_notice")
+    if _cmd_notice:
+        if st.session_state.get(
+                "cmd_notice_kind") == "success":
+            st.success(_cmd_notice)
+        else:
+            st.info(_cmd_notice)
+    with st.expander("Commands Mira understands"):
+        st.markdown(
+            "- **open payroll** / **open month-end "
+            "close** / **open bank reconciliation** / "
+            "**open ap review** / **open dashboard** "
+            "- any page by name (salary also means "
+            "Payroll, bank rec also works)\n"
+            "- **run the demo** - the 60-second demo "
+            "rec, on the Dashboard\n"
+            "- **run the 3-way match** - AP Review, "
+            "run for you\n"
+            "- **apply my bank statement** / **upload "
+            "my receipts** - Mira opens the right "
+            "page; the browser still needs your one "
+            "tap on the uploader to pick the file\n"
+            "- **review this page** - where to find "
+            "the Reviewer\n"
+            "Every command is written to Mira's tool "
+            "log. AI drafts - you review and decide.")
     st.divider()
     st.caption(
         "Tip: import your bank statement on the Bank "
@@ -3377,6 +3608,13 @@ if _page == "Dashboard":
         """,
         unsafe_allow_html=True,
     )
+    _dash_cmd_notice = st.session_state.get("cmd_notice")
+    if _dash_cmd_notice:
+        if st.session_state.get(
+                "cmd_notice_kind") == "success":
+            st.success(_dash_cmd_notice)
+        else:
+            st.info(_dash_cmd_notice)
     _mk_stmt = (st.session_state.get("stmt_result")
                 or {}).get("frame")
     _mk_stmt_n = len(_mk_stmt) if _mk_stmt is not None else 0
@@ -3695,6 +3933,13 @@ if _page == "Dashboard":
             len(_demo["unmatched_bank"]),
             len(_demo["unmatched_gl"]),
             _demo["unexplained"], demo=True)
+
+    if st.session_state.pop("cmd_run_demo", False):
+        _run_demo()
+        st.session_state["cmd_notice"] = (
+            "Ran the 60-second demo rec on your "
+            "command - results are just below.")
+        st.session_state["cmd_notice_kind"] = "success"
 
     st.button(
         "▶  **Try the 60-second demo rec**\n"
@@ -8841,6 +9086,13 @@ elif _page == "AP Review":
         _ap_inv, _ap_pos, _ap_grn = (
             _ap_demo_invoices, _ap_demo_pos,
             _ap_demo_receipts)
+
+    if st.session_state.pop("cmd_ap_autorun", False) \
+            and _ap_inv is not None:
+        st.session_state["ap_review_results"] = (
+            _ap_run_match(_ap_inv, _ap_pos, _ap_grn))
+        st.session_state["ap_review_demo"] = (
+            _ap_using_demo)
 
     if _ap_inv is not None:
         if st.button("Run the 3-way match",
