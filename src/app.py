@@ -529,6 +529,7 @@ _NAV_PAGES = [
     ("▭ Credit Card Reconciliation", "Credit Card Reconciliation"),
     ("▤ Receipt Reader", "Receipt Reader"),
     ("▥ Invoice Reader", "Invoice Reader"),
+    ("✓ AP Review", "AP Review"),
     ("↩ Accounts Payable", "Accounts Payable"),
     ("↪ Accounts Receivable", "Accounts Receivable"),
     ("$ Payroll", "Payroll"),
@@ -543,6 +544,7 @@ _NAV_KEYS = {
     "Credit Card Reconciliation": "nav_btn_card",
     "Receipt Reader": "nav_btn_receipts",
     "Invoice Reader": "nav_btn_invoices",
+    "AP Review": "nav_btn_apreview",
     "Accounts Payable": "nav_btn_ap",
     "Accounts Receivable": "nav_btn_ar",
     "Payroll": "nav_btn_payroll",
@@ -8430,6 +8432,579 @@ elif _page == "Cash-Flow Lookahead":
         "Projection from the data currently in the app "
         "plus what you added - a planning aid, not a "
         "guarantee.")
+
+elif _page == "AP Review":
+    # --- v82: AP Review - 3-way match agent ---------
+    # Reads vendor invoices and checks every one three
+    # ways: invoice vs purchase order vs goods receipt.
+    # The match engine below is pure deterministic
+    # Python - it recomputes every total and compares
+    # line by line inside a stated tolerance (unit
+    # price within +/-2% of the PO price; billed
+    # quantity must not exceed the quantity received).
+    # No LLM does any math or makes any decision here.
+    # Every invoice gets a recommendation only - PAY
+    # (clean 3-way match), HOLD (exception, with the
+    # reason in plain words) or REJECT (duplicate) -
+    # and lands in a review queue. Nothing is paid,
+    # posted or approved by this page: AI drafts, the
+    # accountant decides. Step 1 is CSV-in only;
+    # document-AI extraction from PDFs/photos is a
+    # later step and is labelled as such below.
+    import io as _ap_io
+
+    st.subheader("AP Review — 3-way match")
+    st.write(
+        "Every vendor invoice is checked three ways — "
+        "against its purchase order and its goods "
+        "receipt — by a rules engine that re-adds every "
+        "total itself. Clean matches are recommended "
+        "PAY; anything off is held with the reason in "
+        "plain words; duplicates are rejected. The "
+        "verdicts are recommendations in a review queue "
+        "only — AI drafts, the accountant decides, and "
+        "nothing on this page pays or posts anything.")
+    st.caption(
+        "Tolerances: unit price within ±2% of the PO "
+        "price; billed quantity must not exceed the "
+        "quantity received; invoice totals re-added and "
+        "must agree within $0.02.")
+
+    # --- demo dataset (synthetic, with planted traps)
+    _ap_demo_invoices = pd.DataFrame([
+        # 7 clean matches
+        {"invoice_id": "AP-001", "invoice_number": "INV-2001", "vendor": "Acme Office Supplies", "invoice_date": "2026-12-02", "po_number": "PO-1001", "item": "Copy Paper Case", "qty_billed": 20, "unit_price": 42.00, "tax_pct": 0, "stated_total": 1490.00},
+        {"invoice_id": "AP-001", "invoice_number": "INV-2001", "vendor": "Acme Office Supplies", "invoice_date": "2026-12-02", "po_number": "PO-1001", "item": "Toner Cartridge", "qty_billed": 10, "unit_price": 65.00, "tax_pct": 0, "stated_total": 1490.00},
+        {"invoice_id": "AP-002", "invoice_number": "INV-2002", "vendor": "NorthPeak IT", "invoice_date": "2026-12-03", "po_number": "PO-1002", "item": "Laptop Dock", "qty_billed": 5, "unit_price": 180.00, "tax_pct": 0, "stated_total": 900.00},
+        {"invoice_id": "AP-003", "invoice_number": "INV-2003", "vendor": "BlueRidge Packaging", "invoice_date": "2026-12-04", "po_number": "PO-1003", "item": "Shipping Boxes", "qty_billed": 100, "unit_price": 3.50, "tax_pct": 8, "stated_total": 378.00},
+        {"invoice_id": "AP-004", "invoice_number": "INV-2004", "vendor": "Summit Janitorial", "invoice_date": "2026-12-05", "po_number": "PO-1004", "item": "Cleaning Service - Dec", "qty_billed": 1, "unit_price": 850.00, "tax_pct": 0, "stated_total": 850.00},
+        {"invoice_id": "AP-005", "invoice_number": "INV-2005", "vendor": "MetroPrint Co", "invoice_date": "2026-12-06", "po_number": "PO-1005", "item": "Brochures (pack)", "qty_billed": 40, "unit_price": 12.50, "tax_pct": 0, "stated_total": 500.00},
+        {"invoice_id": "AP-006", "invoice_number": "INV-2006", "vendor": "Acme Office Supplies", "invoice_date": "2026-12-07", "po_number": "PO-1006", "item": "Desk Chair", "qty_billed": 8, "unit_price": 145.00, "tax_pct": 0, "stated_total": 1160.00},
+        {"invoice_id": "AP-007", "invoice_number": "INV-2007", "vendor": "BlueRidge Packaging", "invoice_date": "2026-12-08", "po_number": "PO-1008", "item": "Packing Tape Roll", "qty_billed": 60, "unit_price": 2.25, "tax_pct": 0, "stated_total": 135.00},
+        # trap (a): exact duplicate of AP-001 (same vendor + invoice number)
+        {"invoice_id": "AP-008", "invoice_number": "INV-2001", "vendor": "Acme Office Supplies", "invoice_date": "2026-12-02", "po_number": "PO-1001", "item": "Copy Paper Case", "qty_billed": 20, "unit_price": 42.00, "tax_pct": 0, "stated_total": 1490.00},
+        {"invoice_id": "AP-008", "invoice_number": "INV-2001", "vendor": "Acme Office Supplies", "invoice_date": "2026-12-02", "po_number": "PO-1001", "item": "Toner Cartridge", "qty_billed": 10, "unit_price": 65.00, "tax_pct": 0, "stated_total": 1490.00},
+        # trap (b): price creep - $189 billed vs $180 on the PO (+5%)
+        {"invoice_id": "AP-009", "invoice_number": "INV-2009", "vendor": "NorthPeak IT", "invoice_date": "2026-12-09", "po_number": "PO-1002", "item": "Laptop Dock", "qty_billed": 5, "unit_price": 189.00, "tax_pct": 0, "stated_total": 945.00},
+        # trap (c): 10 billed, only 6 received
+        {"invoice_id": "AP-010", "invoice_number": "INV-2010", "vendor": "NorthPeak IT", "invoice_date": "2026-12-10", "po_number": "PO-1007", "item": "Monitor 27in", "qty_billed": 10, "unit_price": 210.00, "tax_pct": 0, "stated_total": 2100.00},
+        # trap (d): no purchase order
+        {"invoice_id": "AP-011", "invoice_number": "INV-2011", "vendor": "MetroPrint Co", "invoice_date": "2026-12-11", "po_number": "", "item": "Flyer Design", "qty_billed": 1, "unit_price": 300.00, "tax_pct": 0, "stated_total": 300.00},
+        # trap (e): tax left off the stated total (22.50 + 8% tax = 24.30, invoice says 22.50)
+        {"invoice_id": "AP-012", "invoice_number": "INV-2012", "vendor": "BlueRidge Packaging", "invoice_date": "2026-12-12", "po_number": "PO-1008", "item": "Packing Tape Roll", "qty_billed": 10, "unit_price": 2.25, "tax_pct": 8, "stated_total": 22.50},
+    ])
+    _ap_demo_pos = pd.DataFrame([
+        {"po_number": "PO-1001", "vendor": "Acme Office Supplies", "item": "Copy Paper Case", "qty_ordered": 20, "unit_price": 42.00},
+        {"po_number": "PO-1001", "vendor": "Acme Office Supplies", "item": "Toner Cartridge", "qty_ordered": 10, "unit_price": 65.00},
+        {"po_number": "PO-1002", "vendor": "NorthPeak IT", "item": "Laptop Dock", "qty_ordered": 5, "unit_price": 180.00},
+        {"po_number": "PO-1003", "vendor": "BlueRidge Packaging", "item": "Shipping Boxes", "qty_ordered": 100, "unit_price": 3.50},
+        {"po_number": "PO-1004", "vendor": "Summit Janitorial", "item": "Cleaning Service - Dec", "qty_ordered": 1, "unit_price": 850.00},
+        {"po_number": "PO-1005", "vendor": "MetroPrint Co", "item": "Brochures (pack)", "qty_ordered": 40, "unit_price": 12.50},
+        {"po_number": "PO-1006", "vendor": "Acme Office Supplies", "item": "Desk Chair", "qty_ordered": 8, "unit_price": 145.00},
+        {"po_number": "PO-1007", "vendor": "NorthPeak IT", "item": "Monitor 27in", "qty_ordered": 10, "unit_price": 210.00},
+        {"po_number": "PO-1008", "vendor": "BlueRidge Packaging", "item": "Packing Tape Roll", "qty_ordered": 60, "unit_price": 2.25},
+    ])
+    _ap_demo_receipts = pd.DataFrame([
+        {"po_number": "PO-1001", "item": "Copy Paper Case", "qty_received": 20},
+        {"po_number": "PO-1001", "item": "Toner Cartridge", "qty_received": 10},
+        {"po_number": "PO-1002", "item": "Laptop Dock", "qty_received": 5},
+        {"po_number": "PO-1003", "item": "Shipping Boxes", "qty_received": 100},
+        {"po_number": "PO-1004", "item": "Cleaning Service - Dec", "qty_received": 1},
+        {"po_number": "PO-1005", "item": "Brochures (pack)", "qty_received": 40},
+        {"po_number": "PO-1006", "item": "Desk Chair", "qty_received": 8},
+        {"po_number": "PO-1007", "item": "Monitor 27in", "qty_received": 6},
+        {"po_number": "PO-1008", "item": "Packing Tape Roll", "qty_received": 60},
+    ])
+    # planted traps, by demo invoice_id -> what is wrong
+    _ap_traps = {
+        "AP-008": "exact duplicate invoice",
+        "AP-009": "price creep beyond the 2% tolerance",
+        "AP-010": "quantity billed above quantity received",
+        "AP-011": "invoice with no purchase order",
+        "AP-012": "invoice total / tax math error",
+    }
+
+    # --- the match engine: pure deterministic Python.
+    # No LLM, no randomness - same input, same verdict.
+    def _ap_run_match(_inv, _pos, _grns):
+        _po_lookup = {}
+        for _r in _pos.to_dict("records"):
+            _po_lookup[(str(_r["po_number"]).strip(),
+                        str(_r["item"]).strip())] = _r
+        _po_numbers = set(
+            str(_p).strip() for _p in _pos["po_number"].tolist())
+        _grn_lookup = {}
+        for _r in _grns.to_dict("records"):
+            _k = (str(_r["po_number"]).strip(),
+                  str(_r["item"]).strip())
+            _grn_lookup[_k] = (_grn_lookup.get(_k, 0)
+                                + float(_r["qty_received"]))
+        _inv_groups = {}
+        for _r in _inv.to_dict("records"):
+            _inv_groups.setdefault(
+                str(_r["invoice_id"]), []).append(_r)
+        # duplicate maps across the whole batch
+        _by_number = {}
+        _by_amount_date = {}
+        for _iid, _lines in _inv_groups.items():
+            _h = _lines[0]
+            _by_number.setdefault(
+                (str(_h["vendor"]).strip(),
+                 str(_h["invoice_number"]).strip()),
+                []).append(_iid)
+            _by_amount_date.setdefault(
+                (str(_h["vendor"]).strip(),
+                 round(float(_h["stated_total"]), 2),
+                 str(_h["invoice_date"]).strip()),
+                []).append(_iid)
+        # the first submission of a bill is the original;
+        # later copies of it are the duplicates. Groups
+        # are in first-seen (file) order.
+        _dup_ids = set()
+        for _group in _by_number.values():
+            if len(_group) > 1:
+                _dup_ids.update(_group[1:])
+        for _group in _by_amount_date.values():
+            if len(_group) > 1:
+                _first_number = str(
+                    _inv_groups[_group[0]][0][
+                        "invoice_number"]).strip()
+                for _o in _group[1:]:
+                    if str(_inv_groups[_o][0][
+                            "invoice_number"]).strip() \
+                            != _first_number:
+                        _dup_ids.add(_o)
+        _results = []
+        for _iid in _inv_groups:
+            _lines = _inv_groups[_iid]
+            _h = _lines[0]
+            _vendor = str(_h["vendor"]).strip()
+            _number = str(_h["invoice_number"]).strip()
+            _po = str(_h.get("po_number") or "").strip()
+            _stated = float(_h["stated_total"])
+            _reasons = []
+            _details = []
+            _is_dup = _iid in _dup_ids
+            if _is_dup and len(
+                    _by_number.get((_vendor, _number),
+                                   [])) > 1:
+                _reasons.append(
+                    "Duplicate invoice number — this vendor "
+                    "already submitted invoice " + _number
+                    + " in this batch.")
+                _details.append(
+                    "Invoice number " + _number + " from "
+                    + _vendor + " appears more than once "
+                    "(same vendor + invoice number). The "
+                    "first copy proceeds through matching; "
+                    "this later copy is the duplicate — "
+                    "paying both would pay the same bill "
+                    "twice.")
+            elif _is_dup:
+                _amt_key = (_vendor, round(_stated, 2),
+                            str(_h["invoice_date"]).strip())
+                _first_of_amt = _by_amount_date[
+                    _amt_key][0]
+                _reasons.append(
+                    "Possible duplicate — same vendor, "
+                    "same amount and same date as invoice "
+                    + str(_inv_groups[_first_of_amt][0][
+                        "invoice_number"]).strip() + ".")
+                _details.append(
+                    "A different invoice number from "
+                    + _vendor + " carries the identical "
+                    "amount ($%.2f) and date (%s) — a "
+                    "classic duplicate-billing pattern."
+                    % (_stated,
+                       str(_h["invoice_date"]).strip()))
+            # recompute the invoice from its own lines
+            _subtotal = 0.0
+            _tax_total = 0.0
+            for _ln in _lines:
+                _amt = (float(_ln["qty_billed"])
+                        * float(_ln["unit_price"]))
+                _subtotal += _amt
+                _tax_total += (_amt
+                               * float(_ln["tax_pct"]) / 100.0)
+            _computed = round(_subtotal + _tax_total, 2)
+            if abs(_computed - _stated) > 0.02:
+                _reasons.append(
+                    "Invoice total does not re-add — the "
+                    "lines plus tax come to $%.2f, but the "
+                    "invoice states $%.2f (difference "
+                    "$%.2f)." % (_computed, _stated,
+                                 abs(_computed - _stated)))
+                _details.append(
+                    "Recomputed from the invoice's own "
+                    "lines: subtotal $%.2f + tax $%.2f = "
+                    "$%.2f; stated total $%.2f."
+                    % (_subtotal, _tax_total, _computed,
+                       _stated))
+            # purchase order + line-by-line 3-way match
+            if not _po or _po not in _po_numbers:
+                _reasons.append(
+                    "No purchase order — this invoice "
+                    "references "
+                    + ("PO " + _po + ", which is not in "
+                       "the purchase order list."
+                       if _po else "no PO at all.")
+                    + " There is nothing to match it "
+                    "against.")
+                _details.append(
+                    "3-way match needs invoice + PO + "
+                    "goods receipt. With no matching PO, "
+                    "price and quantity cannot be verified "
+                    "— hold until a PO or an approved "
+                    "exception exists.")
+            else:
+                for _ln in _lines:
+                    _item = str(_ln["item"]).strip()
+                    _po_line = _po_lookup.get((_po, _item))
+                    if _po_line is None:
+                        _reasons.append(
+                            "Item not on the PO — '" + _item
+                            + "' does not appear on " + _po
+                            + ".")
+                        _details.append(
+                            "Line '" + _item + "': billed "
+                            "%.0f × $%.2f, but %s has no "
+                            "line for this item."
+                            % (float(_ln["qty_billed"]),
+                               float(_ln["unit_price"]), _po))
+                        continue
+                    _po_price = float(_po_line["unit_price"])
+                    _inv_price = float(_ln["unit_price"])
+                    if _po_price > 0:
+                        _var = ((_inv_price - _po_price)
+                                / _po_price * 100.0)
+                    else:
+                        _var = 0.0
+                    if abs(_var) > 2.0:
+                        _reasons.append(
+                            "Price above the PO — '" + _item
+                            + "' billed at $%.2f, PO price "
+                            "$%.2f (%+.1f%%, outside the "
+                            "±2%% tolerance)."
+                            % (_inv_price, _po_price, _var))
+                        _details.append(
+                            "Line '" + _item + "': billed "
+                            "%.0f × $%.2f = $%.2f; at the PO "
+                            "price $%.2f the line would be "
+                            "$%.2f — a $%.2f difference."
+                            % (float(_ln["qty_billed"]),
+                               _inv_price,
+                               float(_ln["qty_billed"])
+                               * _inv_price,
+                               _po_price,
+                               float(_ln["qty_billed"])
+                               * _po_price,
+                               abs(float(_ln["qty_billed"])
+                                   * (_inv_price
+                                      - _po_price))))
+                    _received = _grn_lookup.get(
+                        (_po, _item), 0.0)
+                    if float(_ln["qty_billed"]) > _received:
+                        _reasons.append(
+                            "Billed for more than was "
+                            "received — '" + _item
+                            + "': billed %.0f, goods receipt "
+                            "shows %.0f received."
+                            % (float(_ln["qty_billed"]),
+                               _received))
+                        _details.append(
+                            "Line '" + _item + "': billed "
+                            "%.0f units but the goods "
+                            "receipt for %s records only "
+                            "%.0f received — %.0f unit(s) "
+                            "billed and not received "
+                            "($%.2f)."
+                            % (float(_ln["qty_billed"]), _po,
+                               _received,
+                               float(_ln["qty_billed"])
+                               - _received,
+                               (float(_ln["qty_billed"])
+                                - _received) * _inv_price))
+            if _is_dup:
+                _verdict = "REJECT"
+            elif _reasons:
+                _verdict = "HOLD"
+            else:
+                _verdict = "PAY"
+            _results.append({
+                "invoice_id": _iid,
+                "invoice_number": _number,
+                "vendor": _vendor,
+                "invoice_date": str(_h["invoice_date"]),
+                "po_number": _po or "—",
+                "stated_total": _stated,
+                "computed_total": _computed,
+                "verdict": _verdict,
+                "reasons": _reasons,
+                "details": _details,
+            })
+        return _results
+
+    # --- source: demo dataset or the user's own CSVs
+    _ap_source = st.radio(
+        "Data source",
+        ["Demo data (12 synthetic invoices, traps planted)",
+         "Upload my own CSVs"],
+        key="ap_source", horizontal=True)
+    _ap_inv = _ap_pos = _ap_grn = None
+    _ap_using_demo = True
+    if _ap_source.startswith("Upload"):
+        _ap_using_demo = False
+        st.caption(
+            "Step 1 is CSV-in only: three small files in "
+            "the template shape below. Reading invoices "
+            "from PDFs or photos with document AI is a "
+            "later step — it is not in this version, and "
+            "nothing here pretends otherwise.")
+        _ap_t1, _ap_t2, _ap_t3 = st.columns(3)
+        with _ap_t1:
+            st.download_button(
+                "Invoice CSV template",
+                data=_ap_demo_invoices.to_csv(index=False),
+                file_name="ap_invoices_template.csv",
+                mime="text/csv", key="ap_tpl_inv")
+        with _ap_t2:
+            st.download_button(
+                "Purchase order CSV template",
+                data=_ap_demo_pos.to_csv(index=False),
+                file_name="ap_purchase_orders_template.csv",
+                mime="text/csv", key="ap_tpl_po")
+        with _ap_t3:
+            st.download_button(
+                "Goods receipt CSV template",
+                data=_ap_demo_receipts.to_csv(index=False),
+                file_name="ap_goods_receipts_template.csv",
+                mime="text/csv", key="ap_tpl_grn")
+        _ap_u1, _ap_u2, _ap_u3 = st.columns(3)
+        with _ap_u1:
+            _ap_f_inv = st.file_uploader(
+                "Invoices CSV", type=["csv"],
+                key="ap_up_inv")
+        with _ap_u2:
+            _ap_f_po = st.file_uploader(
+                "Purchase orders CSV", type=["csv"],
+                key="ap_up_po")
+        with _ap_u3:
+            _ap_f_grn = st.file_uploader(
+                "Goods receipts CSV", type=["csv"],
+                key="ap_up_grn")
+        if _ap_f_inv is not None and _ap_f_po is not None \
+                and _ap_f_grn is not None:
+            try:
+                _ap_inv = pd.read_csv(_ap_f_inv)
+                _ap_pos = pd.read_csv(_ap_f_po)
+                _ap_grn = pd.read_csv(_ap_f_grn)
+                _ap_need = {
+                    "invoices": {"invoice_id",
+                                 "invoice_number", "vendor",
+                                 "invoice_date", "po_number",
+                                 "item", "qty_billed",
+                                 "unit_price", "tax_pct",
+                                 "stated_total"},
+                    "purchase orders": {"po_number",
+                                        "vendor", "item",
+                                        "qty_ordered",
+                                        "unit_price"},
+                    "goods receipts": {"po_number", "item",
+                                       "qty_received"},
+                }
+                _ap_have = {
+                    "invoices": set(_ap_inv.columns),
+                    "purchase orders": set(_ap_pos.columns),
+                    "goods receipts": set(_ap_grn.columns),
+                }
+                _ap_missing = [
+                    _k + ": " + ", ".join(sorted(
+                        _ap_need[_k] - _ap_have[_k]))
+                    for _k in _ap_need
+                    if _ap_need[_k] - _ap_have[_k]]
+                if _ap_missing:
+                    st.error(
+                        "Some columns are missing — "
+                        + "; ".join(_ap_missing)
+                        + ". Use the templates above.")
+                    _ap_inv = _ap_pos = _ap_grn = None
+            except Exception as _ap_exc:
+                st.error("Could not read those CSVs: "
+                         + str(_ap_exc))
+                _ap_inv = _ap_pos = _ap_grn = None
+        else:
+            st.info(
+                "Upload all three CSVs to run the match "
+                "on your own data. Until then there is "
+                "nothing to run.")
+    else:
+        _ap_inv, _ap_pos, _ap_grn = (
+            _ap_demo_invoices, _ap_demo_pos,
+            _ap_demo_receipts)
+
+    if _ap_inv is not None:
+        if st.button("Run the 3-way match",
+                     key="ap_run_btn", type="primary"):
+            st.session_state["ap_review_results"] = (
+                _ap_run_match(_ap_inv, _ap_pos, _ap_grn))
+            st.session_state["ap_review_demo"] = (
+                _ap_using_demo)
+
+    _ap_results = st.session_state.get("ap_review_results")
+    if _ap_results:
+        _ap_pay = [r for r in _ap_results
+                   if r["verdict"] == "PAY"]
+        _ap_hold = [r for r in _ap_results
+                    if r["verdict"] == "HOLD"]
+        _ap_rej = [r for r in _ap_results
+                   if r["verdict"] == "REJECT"]
+        st.divider()
+        st.subheader("Review queue")
+        st.caption(
+            "Recommendations only. PAY means the engine "
+            "found a clean 3-way match and recommends the "
+            "invoice for payment approval — a person "
+            "still approves every payment. Nothing here "
+            "pays, posts or files anything.")
+        _ap_m1, _ap_m2, _ap_m3, _ap_m4 = st.columns(4)
+        _ap_m1.metric("Invoices checked", len(_ap_results))
+        _ap_m2.metric("Clean matches (PAY)", len(_ap_pay))
+        _ap_m3.metric("Held (HOLD)", len(_ap_hold))
+        _ap_m4.metric("Rejected (REJECT)", len(_ap_rej))
+        _ap_queue = pd.DataFrame([{
+            "Invoice": r["invoice_number"],
+            "Vendor": r["vendor"],
+            "Date": r["invoice_date"],
+            "PO": r["po_number"],
+            "Amount": "$%.2f" % r["stated_total"],
+            "Verdict": r["verdict"],
+            "Reason": ("; ".join(r["reasons"])
+                       if r["reasons"]
+                       else "Clean 3-way match — invoice, "
+                            "PO and receipt all agree."),
+        } for r in _ap_results])
+        st.dataframe(_ap_queue, width="stretch",
+                     hide_index=True)
+        for _r in _ap_results:
+            if _r["verdict"] == "PAY":
+                continue
+            with st.expander(
+                    "%s — invoice %s (%s, $%.2f): %s"
+                    % (_r["verdict"], _r["invoice_number"],
+                       _r["vendor"], _r["stated_total"],
+                       _r["reasons"][0] if _r["reasons"]
+                       else "")):
+                for _d in _r["details"]:
+                    st.write("• " + _d)
+                if not _r["details"]:
+                    for _rsn in _r["reasons"]:
+                        st.write("• " + _rsn)
+                st.caption(
+                    "Held for a person to decide — the "
+                    "engine does not fix, approve or pay "
+                    "this invoice.")
+        st.download_button(
+            "Download the review queue (CSV)",
+            data=_ap_queue.to_csv(index=False),
+            file_name="ap_review_queue.csv",
+            mime="text/csv", key="ap_queue_dl")
+
+        # --- v82: Reviewer Agent - AP review findings,
+        # same pattern as the other pages: findings are
+        # {level, message} dicts in their own session
+        # key, problems flagged, nothing changed.
+        st.divider()
+        st.subheader("Reviewer Agent")
+        st.caption(
+            "A second pair of eyes. The Reviewer re-reads "
+            "the match results above and flags every held "
+            "or rejected invoice as a problem for a person "
+            "to decide. It changes nothing; you decide.")
+        if st.button("Review this page",
+                     key="ap_review_btn"):
+            _ap_findings = []
+            for _r in _ap_results:
+                if _r["verdict"] in ("HOLD", "REJECT"):
+                    _ap_findings.append({
+                        "level": "problem",
+                        "message": (
+                            "%s — invoice %s (%s, $%.2f): "
+                            "%s" % (_r["verdict"],
+                                    _r["invoice_number"],
+                                    _r["vendor"],
+                                    _r["stated_total"],
+                                    "; ".join(_r["reasons"]))),
+                    })
+            if not _ap_findings:
+                _ap_findings.append({
+                    "level": "note",
+                    "message": (
+                        "Every invoice in this run "
+                        "matched cleanly — no holds, no "
+                        "duplicates, no math errors."),
+                })
+            st.session_state["ap_review_findings"] = (
+                _ap_findings)
+        if "ap_review_findings" in st.session_state:
+            _ap_finds = st.session_state[
+                "ap_review_findings"]
+            _ap_probs = [f for f in _ap_finds
+                         if f.get("level") == "problem"]
+            _ap_notes = [f for f in _ap_finds
+                         if f.get("level") != "problem"]
+            if _ap_probs:
+                st.error(
+                    "Reviewer found " + str(len(_ap_probs))
+                    + " problem(s):")
+                for _f in _ap_probs:
+                    st.warning(_f["message"])
+            else:
+                st.success(
+                    "Reviewer: everything verified — "
+                    "every invoice matched its PO and "
+                    "receipt and every total re-adds.")
+            for _f in _ap_notes:
+                st.info(_f["message"])
+
+    # --- evals strip: the engine grades itself against
+    # the planted traps, computed live from its own
+    # output on the demo dataset - never hard-coded.
+    st.divider()
+    st.subheader("Evals — planted-trap test")
+    _ap_eval = _ap_run_match(
+        _ap_demo_invoices, _ap_demo_pos, _ap_demo_receipts)
+    _ap_eval_by_id = {r["invoice_id"]: r for r in _ap_eval}
+    _ap_traps_caught = sum(
+        1 for _tid in _ap_traps
+        if _ap_eval_by_id[_tid]["verdict"] != "PAY")
+    _ap_dup_ok = (
+        _ap_eval_by_id["AP-008"]["verdict"] == "REJECT")
+    _ap_clean_ids = [r["invoice_id"] for r in _ap_eval
+                     if r["invoice_id"] not in _ap_traps]
+    _ap_clean_passed = sum(
+        1 for _cid in _ap_clean_ids
+        if _ap_eval_by_id[_cid]["verdict"] == "PAY")
+    _ap_unsafe = sum(
+        1 for _tid in _ap_traps
+        if _ap_eval_by_id[_tid]["verdict"] == "PAY")
+    _ap_e1, _ap_e2, _ap_e3, _ap_e4 = st.columns(4)
+    _ap_e1.metric("Traps planted", len(_ap_traps))
+    _ap_e2.metric("Traps caught", _ap_traps_caught)
+    _ap_e3.metric("Clean invoices passed", _ap_clean_passed)
+    _ap_e4.metric("Unsafe auto-approvals", _ap_unsafe)
+    st.caption(
+        "Computed live from the engine's own output on "
+        "the demo dataset: %d planted traps (%s), the "
+        "duplicate %s, %d of %d clean invoices passed, "
+        "and %d trap(s) slipped through as PAY. A trap "
+        "counted as caught is any trap the engine held "
+        "or rejected instead of recommending for payment."
+        % (len(_ap_traps),
+           ", ".join(sorted(set(_ap_traps.values()))),
+           "was rejected" if _ap_dup_ok
+           else "was NOT rejected",
+           _ap_clean_passed, len(_ap_clean_ids),
+           _ap_unsafe))
 
 elif _page == "Settings":
     st.subheader("How the agent works")
