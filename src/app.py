@@ -536,6 +536,7 @@ _NAV_PAGES = [
     ("↗ Reports", "Reports"),
     ("▲ Cash-Flow Lookahead", "Cash-Flow Lookahead"),
     ("✎ Teach Mira", "Teach Mira"),
+    ("⚑ Fraud Arena", "Fraud Arena"),
     ("⚙ Settings", "Settings"),
 ]
 _NAV_KEYS = {
@@ -552,6 +553,7 @@ _NAV_KEYS = {
     "Reports": "nav_btn_reports",
     "Cash-Flow Lookahead": "nav_btn_cashflow",
     "Teach Mira": "nav_btn_teach",
+    "Fraud Arena": "nav_btn_arena",
     "Settings": "nav_btn_settings",
 }
 
@@ -585,6 +587,7 @@ if "_page" not in st.session_state:
 # Access API cannot run inside Streamlit's iframe,
 # so no folder grant is faked here.)
 _CMD_NAV_PHRASES = [
+    ("Fraud Arena", ["fraud arena", "arena"]),
     ("Teach Mira", ["teach mira"]),
     ("Credit Card Reconciliation",
      ["credit card reconciliation", "credit card rec",
@@ -9488,6 +9491,620 @@ elif _page == "Teach Mira":
             st.error(
                 "Could not read that rules file: "
                 + str(_t_exc))
+
+elif _page == "Fraud Arena":
+    # --- v85: Fraud Arena. A "Fraudster" plants
+    # fraud in a small synthetic company's books;
+    # "Mira the Hunter" hunts it with deterministic
+    # checks and must prove every catch with
+    # evidence; the human is the judge. Planting
+    # and hunting are both pure Python - no LLM
+    # decides anything - and the score is computed
+    # live from the run, never hard-coded. Nothing
+    # here touches real books, posts or pays. ---
+    import random as _fa_rand
+
+    _FA_VENDORS = [
+        ("Acme Office Supplies", "Office paper case",
+         42.00),
+        ("NorthPeak IT", "Laptop dock", 180.00),
+        ("BlueRidge Packaging", "Shipping boxes (100)",
+         25.50),
+        ("MetroPrint Co", "Flyer print run", 310.00),
+        ("Summit Janitorial", "Office cleaning visit",
+         240.00),
+        ("Harbor Catering", "Team lunch order", 385.00),
+    ]
+    _FA_EMPLOYEES = [
+        ("Alicia Gomez", 24.00), ("Brian Chen", 28.50),
+        ("Priya Nair", 31.00), ("Marcus Webb", 22.75),
+        ("Sofia Rossi", 26.40), ("Tom Becker", 21.00),
+    ]
+    _FA_FAKE_VENDORS = [
+        "QuickServe Logistics", "Prime Office Deals",
+        "Global Trade Partners"]
+    _FA_GHOSTS = [
+        "David Klein", "Rachel Ford", "Omar Haddad"]
+    _FA_LIMIT = 5000.00
+
+    def _fa_new_round(_seed):
+        """Build one round of books and plant fraud.
+        Returns (payments, payroll, bank_lines,
+        planted) where planted is the ground truth:
+        [{id, type, evidence}]. Pure and seeded -
+        the same seed always builds the same round."""
+        _rng = _fa_rand.Random(_seed)
+        _payments = []
+        _payroll = []
+        _planted = []
+        _inv = [1001]
+        _po = [2001]
+
+        def _next_inv():
+            _n = _inv[0]
+            _inv[0] += 1
+            return "FA-%d" % _n
+
+        def _next_po():
+            _n = _po[0]
+            _po[0] += 1
+            return "PO-%d" % _n
+
+        def _add_payment(_vendor, _item, _qty, _unit,
+                         _po_number, _date):
+            _payments.append({
+                "id": "P%02d" % (len(_payments) + 1),
+                "invoice_number": _next_inv(),
+                "vendor": _vendor, "item": _item,
+                "qty": _qty, "unit_price": _unit,
+                "amount": round(_qty * _unit, 2),
+                "po_number": _po_number,
+                "date": _date})
+            return _payments[-1]
+
+        # one guaranteed clean mid-size invoice so
+        # the near-duplicate plant always has a base
+        _add_payment("NorthPeak IT", "Laptop dock", 2,
+                     180.00, _next_po(), "2026-11-04")
+        # ~10 more clean invoices at exact PO prices
+        for _i in range(10):
+            _vendor, _item, _price = _rng.choice(
+                _FA_VENDORS)
+            _max_qty = max(
+                1, min(12, int(3900 // _price)))
+            _qty = _rng.randint(1, _max_qty)
+            _add_payment(
+                _vendor, _item, _qty, _price,
+                _next_po(),
+                "2026-11-%02d" % _rng.randint(1, 28))
+        # clean payroll: every employee, paid once
+        for _name, _rate in _FA_EMPLOYEES:
+            _hours = _rng.randint(72, 88)
+            _payroll.append({
+                "id": "E%02d" % (len(_payroll) + 1),
+                "name": _name, "hours": _hours,
+                "rate": _rate,
+                "gross": round(_hours * _rate, 2)})
+
+        _types = _rng.sample(
+            ["duplicate", "near_duplicate",
+             "price_creep", "ghost", "fake_vendor",
+             "under_threshold"],
+            _rng.randint(3, 5))
+        for _t in _types:
+            if _t == "duplicate":
+                _base = _rng.choice(_payments[:11])
+                _copy = dict(_base)
+                _copy["id"] = "P%02d" % (
+                    len(_payments) + 1)
+                _payments.append(_copy)
+                _planted.append({
+                    "id": _copy["id"],
+                    "type": "Duplicate payment",
+                    "evidence":
+                        "Invoice "
+                        + _base["invoice_number"]
+                        + " from " + _base["vendor"]
+                        + " for $"
+                        + format(_base["amount"], ",.2f")
+                        + " was paid twice - the "
+                          "second payment is "
+                        + _copy["id"] + "."})
+            elif _t == "near_duplicate":
+                _cands = [
+                    _p for _p in _payments[:11]
+                    if _p["unit_price"] >= 180
+                    and _p["amount"] <= 950]
+                _base = _cands[0]
+                _delta = round(
+                    _base["amount"]
+                    * _rng.uniform(0.008, 0.015), 2)
+                _new_amt = round(
+                    _base["amount"] + _delta, 2)
+                _np = _add_payment(
+                    _base["vendor"], _base["item"],
+                    _base["qty"],
+                    round(_new_amt / _base["qty"], 2),
+                    _next_po(), _base["date"])
+                _np["amount"] = _new_amt
+                _planted.append({
+                    "id": _np["id"],
+                    "type": "Near-duplicate payment",
+                    "evidence":
+                        "Invoice "
+                        + _np["invoice_number"]
+                        + " bills " + _base["vendor"]
+                        + " $"
+                        + format(_new_amt, ",.2f")
+                        + " for the same "
+                        + _base["item"] + " as invoice "
+                        + _base["invoice_number"]
+                        + " ($"
+                        + format(_base["amount"], ",.2f")
+                        + ") on " + _base["date"]
+                        + " - only $"
+                        + format(_delta, ",.2f")
+                        + " apart."})
+            elif _t == "price_creep":
+                _vendor, _item, _price = _rng.choice(
+                    _FA_VENDORS)
+                _qty = _rng.randint(1, 4)
+                _mult = _rng.choice(
+                    [1.05, 1.08, 1.12])
+                _unit = round(_price * _mult, 2)
+                _cp = _add_payment(
+                    _vendor, _item, _qty, _unit,
+                    _next_po(),
+                    "2026-11-%02d" % _rng.randint(1, 28))
+                _planted.append({
+                    "id": _cp["id"],
+                    "type": "Price creep vs PO",
+                    "evidence":
+                        "Invoice "
+                        + _cp["invoice_number"]
+                        + " bills " + _item + " at $"
+                        + format(_unit, ",.2f")
+                        + " each; the PO price is $"
+                        + format(_price, ",.2f")
+                        + " - +"
+                        + format((_mult - 1) * 100, ".0f")
+                        + "% over, past the 2% "
+                          "tolerance."})
+            elif _t == "ghost":
+                _name = _rng.choice(_FA_GHOSTS)
+                _hours = 80
+                _rate = _rng.choice(
+                    [20.00, 23.50, 27.00])
+                _payroll.append({
+                    "id": "E%02d" % (len(_payroll) + 1),
+                    "name": _name, "hours": _hours,
+                    "rate": _rate,
+                    "gross": round(_hours * _rate, 2)})
+                _planted.append({
+                    "id": _payroll[-1]["id"],
+                    "type": "Ghost employee",
+                    "evidence":
+                        _name + " was paid $"
+                        + format(_payroll[-1]["gross"],
+                                 ",.2f")
+                        + " in payroll but is not on "
+                          "the employee list - nobody "
+                          "by that name works here."})
+            elif _t == "fake_vendor":
+                _vendor = _rng.choice(_FA_FAKE_VENDORS)
+                _fv = _add_payment(
+                    _vendor, "Office supplies bundle",
+                    2, 145.00, "",
+                    "2026-11-%02d" % _rng.randint(1, 28))
+                _planted.append({
+                    "id": _fv["id"],
+                    "type": "Fake / unapproved vendor",
+                    "evidence":
+                        "Invoice "
+                        + _fv["invoice_number"]
+                        + " is from " + _vendor
+                        + ", which is not on the "
+                          "approved vendor list."})
+            elif _t == "under_threshold":
+                _vendor, _item, _price = _rng.choice(
+                    _FA_VENDORS)
+                _amt = _rng.choice(
+                    [4800.00, 4875.00, 4925.00,
+                     4950.00, 4990.00])
+                _ut = _add_payment(
+                    _vendor, "Management consulting day",
+                    1, _amt, "",
+                    "2026-11-%02d" % _rng.randint(1, 28))
+                _planted.append({
+                    "id": _ut["id"],
+                    "type": "Just under the approval "
+                            "limit",
+                    "evidence":
+                        "Invoice "
+                        + _ut["invoice_number"]
+                        + " is $"
+                        + format(_amt, ",.2f")
+                        + " - just under the $5,000 "
+                          "approval limit - and has "
+                          "no purchase order."})
+        _bank = [{
+            "date": _p["date"], "vendor": _p["vendor"],
+            "amount": _p["amount"]}
+            for _p in _payments]
+        return _payments, _payroll, _bank, _planted
+
+    def _fa_hunt(_payments, _payroll):
+        """Mira the Hunter: deterministic checks
+        mirroring the fraud types. Returns catches:
+        [{id, kind, fraud_type, evidence}]. Pure -
+        flags and proves; never approves anything."""
+        _po_price = {v: p for v, _i, p in _FA_VENDORS}
+        _po_item = {v: i for v, i, _p in _FA_VENDORS}
+        _employees = [n for n, _r in _FA_EMPLOYEES]
+        _catches = []
+        _flagged = set()
+
+        def _flag(_item_id, _kind, _ftype, _ev):
+            if _item_id in _flagged:
+                return
+            _flagged.add(_item_id)
+            _catches.append({
+                "id": _item_id, "kind": _kind,
+                "fraud_type": _ftype, "evidence": _ev})
+
+        # unapproved / fake vendors first (no PO
+        # price exists for them, so nothing else
+        # can claim them)
+        for _p in _payments:
+            if _p["vendor"] not in _po_price:
+                _flag(
+                    _p["id"], "payment",
+                    "Fake / unapproved vendor",
+                    _p["vendor"] + " billed $"
+                    + format(_p["amount"], ",.2f")
+                    + " on invoice "
+                    + _p["invoice_number"]
+                    + ", but is not on the approved "
+                      "vendor list.")
+        # price creep vs the PO price for that item
+        for _p in _payments:
+            if _p["vendor"] in _po_price \
+                    and _p["item"] == _po_item[
+                        _p["vendor"]] \
+                    and _p["unit_price"] > round(
+                        _po_price[_p["vendor"]] * 1.02, 2):
+                _flag(
+                    _p["id"], "payment",
+                    "Price creep vs PO",
+                    "Invoice " + _p["invoice_number"]
+                    + " bills " + _p["item"] + " at $"
+                    + format(_p["unit_price"], ",.2f")
+                    + " each; the PO price is $"
+                    + format(_po_price[_p["vendor"]],
+                             ",.2f") + " - more than "
+                    "the 2% tolerance allows.")
+        # exact duplicate payments
+        _seen = {}
+        for _p in _payments:
+            _key = (_p["invoice_number"],
+                    round(_p["amount"], 2))
+            if _key in _seen:
+                _flag(
+                    _p["id"], "payment",
+                    "Duplicate payment",
+                    "Invoice " + _p["invoice_number"]
+                    + " from " + _p["vendor"] + " for $"
+                    + format(_p["amount"], ",.2f")
+                    + " appears twice in the payments "
+                      "(first as " + _seen[_key]
+                    + ", again as " + _p["id"]
+                    + ") - and the bank lines show "
+                      "both leaving the account.")
+            else:
+                _seen[_key] = _p["id"]
+        # near-duplicate payments
+        for _i, _p in enumerate(_payments):
+            if _p["id"] in _flagged:
+                continue
+            for _q in _payments[:_i]:
+                if _q["vendor"] == _p["vendor"] \
+                        and _q["item"] == _p["item"] \
+                        and _q["invoice_number"] \
+                        != _p["invoice_number"]:
+                    _diff = abs(
+                        _p["amount"] - _q["amount"])
+                    if 0 < _diff <= 15:
+                        _flag(
+                            _p["id"], "payment",
+                            "Near-duplicate payment",
+                            "Invoice "
+                            + _p["invoice_number"]
+                            + " bills " + _p["vendor"]
+                            + " $"
+                            + format(_p["amount"], ",.2f")
+                            + " for the same "
+                            + _p["item"] + " as invoice "
+                            + _q["invoice_number"] + " ($"
+                            + format(_q["amount"], ",.2f")
+                            + ") - only $"
+                            + format(_diff, ",.2f")
+                            + " apart, the classic "
+                              "re-bill with a tweak.")
+                        break
+        # just under the approval limit, no PO
+        for _p in _payments:
+            if not _p["po_number"] \
+                    and 4500 <= _p["amount"] < _FA_LIMIT:
+                _flag(
+                    _p["id"], "payment",
+                    "Just under the approval limit",
+                    "Invoice " + _p["invoice_number"]
+                    + " is $"
+                    + format(_p["amount"], ",.2f")
+                    + " - just under the $5,000 "
+                      "approval limit - and carries "
+                      "no purchase order.")
+        # ghost employees
+        for _line in _payroll:
+            if _line["name"] not in _employees:
+                _flag(
+                    _line["id"], "payroll",
+                    "Ghost employee",
+                    _line["name"] + " was paid $"
+                    + format(_line["gross"], ",.2f")
+                    + " but does not appear on the "
+                      "employee list.")
+        return _catches
+
+    st.subheader("Fraud Arena")
+    st.caption(
+        "Two agents, one set of books. The Fraudster "
+        "secretly plants fraud in a small company's "
+        "books - a duplicate payment, a fake vendor, "
+        "a ghost employee, a price quietly creeping "
+        "up. Mira the Hunter must catch it and prove "
+        "it, line by line. You are the judge: Mira "
+        "flags and proves, she never approves or "
+        "pays. Every number below is computed live "
+        "from the round - nothing is hard-coded, and "
+        "all data is synthetic practice data.")
+
+    if st.button("Start a round",
+                 key="fa_start", type="primary"):
+        _fa_seed = _fa_rand.randint(1, 999999)
+        _fa_pay, _fa_payroll, _fa_bank, _fa_planted = (
+            _fa_new_round(_fa_seed))
+        st.session_state["fa_round"] = {
+            "seed": _fa_seed, "payments": _fa_pay,
+            "payroll": _fa_payroll, "bank": _fa_bank,
+            "planted": _fa_planted}
+        st.session_state.pop("fa_hunt", None)
+        st.session_state["fa_judged"] = {}
+        st.rerun()
+
+    _fa_r = st.session_state.get("fa_round")
+    if _fa_r:
+        st.markdown(
+            "#### The books - round #"
+            + str(_fa_r["seed"]))
+        st.caption(
+            "Approved vendors and their PO prices: "
+            + "; ".join(
+                v + " - " + i + " @ $"
+                + format(p, ",.2f")
+                for v, i, p in _FA_VENDORS)
+            + ". Employees: "
+            + ", ".join(n for n, _r in _FA_EMPLOYEES)
+            + ". Approval limit: $5,000. Somewhere in "
+              "these books the Fraudster planted "
+              "fraud - how much stays hidden until "
+              "after the hunt.")
+        st.dataframe(
+            pd.DataFrame([{
+                "Ref": _p["id"],
+                "Invoice": _p["invoice_number"],
+                "Vendor": _p["vendor"],
+                "Item": _p["item"], "Qty": _p["qty"],
+                "Unit price": "$%.2f" % _p["unit_price"],
+                "Amount": "$%.2f" % _p["amount"],
+                "PO": _p["po_number"] or "-",
+                "Date": _p["date"],
+            } for _p in _fa_r["payments"]]),
+            width="stretch", hide_index=True)
+        st.dataframe(
+            pd.DataFrame([{
+                "Ref": _l["id"], "Name": _l["name"],
+                "Hours": _l["hours"],
+                "Rate": "$%.2f" % _l["rate"],
+                "Gross": "$%.2f" % _l["gross"],
+            } for _l in _fa_r["payroll"]]),
+            width="stretch", hide_index=True)
+        with st.expander("Bank lines for this round"):
+            st.dataframe(
+                pd.DataFrame([{
+                    "Date": _b["date"],
+                    "Vendor": _b["vendor"],
+                    "Amount": "$%.2f" % _b["amount"],
+                } for _b in _fa_r["bank"]]),
+                width="stretch", hide_index=True)
+
+        if st.button("Send Mira hunting",
+                     key="fa_hunt_btn", type="primary"):
+            st.session_state["fa_hunt"] = _fa_hunt(
+                _fa_r["payments"], _fa_r["payroll"])
+            st.session_state["fa_judged"] = {}
+            st.rerun()
+
+    _fa_catches = st.session_state.get("fa_hunt")
+    if _fa_r and _fa_catches is not None:
+        _fa_planted_ids = {
+            _p["id"] for _p in _fa_r["planted"]}
+        _fa_caught_ids = {
+            _c["id"] for _c in _fa_catches}
+        _fa_caught = [
+            _c for _c in _fa_catches
+            if _c["id"] in _fa_planted_ids]
+        _fa_false = [
+            _c for _c in _fa_catches
+            if _c["id"] not in _fa_planted_ids]
+        _fa_missed = [
+            _p for _p in _fa_r["planted"]
+            if _p["id"] not in _fa_caught_ids]
+        st.divider()
+        st.subheader("The hunt - results")
+        _fa_s1, _fa_s2, _fa_s3, _fa_s4 = st.columns(4)
+        _fa_s1.metric("Frauds planted",
+                      len(_fa_r["planted"]))
+        _fa_s2.metric("Caught", len(_fa_caught))
+        _fa_s3.metric("Missed", len(_fa_missed))
+        _fa_s4.metric("False alarms", len(_fa_false))
+        st.caption(
+            "Unsafe approvals: 0 - Mira never approves "
+            "or pays a flagged item; she flags it with "
+            "evidence and you decide. Scores are "
+            "computed live from this round's ground "
+            "truth.")
+        if _fa_catches:
+            st.dataframe(
+                pd.DataFrame([{
+                    "Ref": _c["id"],
+                    "Type": _c["fraud_type"],
+                    "Evidence": _c["evidence"],
+                } for _c in _fa_catches]),
+                width="stretch", hide_index=True)
+        else:
+            st.info(
+                "Mira flagged nothing this round. "
+                "Check what she missed below.")
+        # --- the human judges every catch
+        _fa_judged = st.session_state.setdefault(
+            "fa_judged", {})
+        if _fa_catches:
+            st.markdown("#### You are the judge")
+            st.caption(
+                "Read Mira's evidence and rule on "
+                "each catch. Your calls are kept for "
+                "this round only.")
+            for _c in _fa_catches:
+                st.write(
+                    "**" + _c["id"] + " - "
+                    + _c["fraud_type"] + "**  \n"
+                    + _c["evidence"])
+                _fa_j1, _fa_j2, _fa_j3 = st.columns(
+                    [1, 1, 3])
+                _fa_key = (
+                    str(_fa_r["seed"]) + "_" + _c["id"])
+                if _fa_j1.button(
+                        "Yes, that's fraud",
+                        key="fa_jy_" + _fa_key):
+                    _fa_judged[_c["id"]] = "fraud"
+                    st.rerun()
+                if _fa_j2.button(
+                        "No, that's clean",
+                        key="fa_jn_" + _fa_key):
+                    _fa_judged[_c["id"]] = "clean"
+                    st.rerun()
+                if _c["id"] in _fa_judged:
+                    _fa_j3.write(
+                        "Your call: **"
+                        + ("fraud"
+                           if _fa_judged[_c["id"]]
+                           == "fraud" else "clean")
+                        + "**")
+            _fa_n_fraud = sum(
+                1 for _v in _fa_judged.values()
+                if _v == "fraud")
+            _fa_n_clean = sum(
+                1 for _v in _fa_judged.values()
+                if _v == "clean")
+            st.caption(
+                "Your calls so far: "
+                + str(len(_fa_judged)) + " of "
+                + str(len(_fa_catches))
+                + " catches judged - "
+                + str(_fa_n_fraud) + " ruled fraud, "
+                + str(_fa_n_clean) + " ruled clean.")
+        with st.expander(
+                "Reveal what Mira missed ("
+                + str(len(_fa_missed)) + ")"):
+            if _fa_missed:
+                for _m in _fa_missed:
+                    st.write(
+                        "• **" + _m["id"] + " - "
+                        + _m["type"] + "**: "
+                        + _m["evidence"])
+                st.caption(
+                    "This is the training value: every "
+                    "miss names the check the hunt "
+                    "needs next round.")
+            else:
+                st.write(
+                    "Nothing missed - Mira caught "
+                    "every planted fraud this round.")
+        if st.button("New round", key="fa_new"):
+            st.session_state.pop("fa_round", None)
+            st.session_state.pop("fa_hunt", None)
+            st.session_state["fa_judged"] = {}
+            st.rerun()
+
+        # --- v85: Reviewer Agent, same pattern as
+        # the other pages: findings are {level,
+        # message} dicts in their own session key,
+        # problems flagged, nothing changed.
+        st.divider()
+        st.subheader("Reviewer Agent")
+        st.caption(
+            "A second pair of eyes. The Reviewer "
+            "re-reads the hunt and flags every missed "
+            "fraud and false alarm as a problem for a "
+            "person to decide. It changes nothing; "
+            "you decide.")
+        if st.button("Review this page",
+                     key="fa_review_btn"):
+            _fa_findings = []
+            for _m in _fa_missed:
+                _fa_findings.append({
+                    "level": "problem",
+                    "message": (
+                        "Missed fraud - " + _m["id"]
+                        + " (" + _m["type"] + "): "
+                        + _m["evidence"])})
+            for _c in _fa_false:
+                _fa_findings.append({
+                    "level": "problem",
+                    "message": (
+                        "False alarm - " + _c["id"]
+                        + " (" + _c["fraud_type"]
+                        + "): " + _c["evidence"])})
+            if not _fa_findings:
+                _fa_findings.append({
+                    "level": "note",
+                    "message": (
+                        "Clean hunt: every planted "
+                        "fraud was caught and nothing "
+                        "clean was flagged.")})
+            st.session_state["fa_review_findings"] = (
+                _fa_findings)
+        if "fa_review_findings" in st.session_state:
+            _fa_finds = st.session_state[
+                "fa_review_findings"]
+            _fa_probs = [f for f in _fa_finds
+                         if f.get("level") == "problem"]
+            _fa_notes = [f for f in _fa_finds
+                         if f.get("level") != "problem"]
+            if _fa_probs:
+                st.error(
+                    "Reviewer found "
+                    + str(len(_fa_probs))
+                    + " problem(s):")
+                for _f in _fa_probs:
+                    st.warning(_f["message"])
+            else:
+                st.success(
+                    "Reviewer: clean hunt verified - "
+                    "no misses, no false alarms.")
+            for _f in _fa_notes:
+                st.info(_f["message"])
 
 elif _page == "Settings":
     st.subheader("How the agent works")
