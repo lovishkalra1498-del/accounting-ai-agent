@@ -535,6 +535,7 @@ _NAV_PAGES = [
     ("$ Payroll", "Payroll"),
     ("↗ Reports", "Reports"),
     ("▲ Cash-Flow Lookahead", "Cash-Flow Lookahead"),
+    ("✎ Teach Mira", "Teach Mira"),
     ("⚙ Settings", "Settings"),
 ]
 _NAV_KEYS = {
@@ -550,6 +551,7 @@ _NAV_KEYS = {
     "Payroll": "nav_btn_payroll",
     "Reports": "nav_btn_reports",
     "Cash-Flow Lookahead": "nav_btn_cashflow",
+    "Teach Mira": "nav_btn_teach",
     "Settings": "nav_btn_settings",
 }
 
@@ -583,6 +585,7 @@ if "_page" not in st.session_state:
 # Access API cannot run inside Streamlit's iframe,
 # so no folder grant is faked here.)
 _CMD_NAV_PHRASES = [
+    ("Teach Mira", ["teach mira"]),
     ("Credit Card Reconciliation",
      ["credit card reconciliation", "credit card rec",
       "credit card", "card reconciliation"]),
@@ -758,6 +761,52 @@ def _cmd_handle():
         st.session_state["cmd_mira_input"] = ""
     except Exception:
         pass
+
+
+# --- v84: Mira Learns Your Style -------------------
+# The accountant teaches Mira explicit rules -
+# "when you see X, treat it as Y" - and Mira keeps
+# them in session_state["teach_rules"], shows them
+# back, and applies them as clearly-labelled notes
+# where a vendor matches (AP Review). Rules never
+# change a verdict, a total or a posting: they are
+# the accountant's style, written down. Persistence
+# is honest: rules live in this session, plus a
+# JSON download/upload on the Teach Mira page that
+# the accountant keeps with their workspace file.
+# (The v79 workspace format in src/workspace.py is
+# left untouched rather than risking its restore.)
+_TEACH_EXAMPLE_RULES = [
+    {"keyword": "AWS",
+     "category": "Software subscriptions",
+     "note": "Example rule - delete it any time.",
+     "example": True},
+    {"keyword": "NorthPeak",
+     "category": "IT equipment",
+     "note": "Example rule - it matches the AP "
+             "Review demo vendor NorthPeak IT, so "
+             "you can see a rule at work there.",
+     "example": True},
+]
+
+if "teach_rules" not in st.session_state:
+    st.session_state["teach_rules"] = [
+        dict(_r) for _r in _TEACH_EXAMPLE_RULES]
+
+
+def _teach_match(vendor):
+    """First saved rule whose keyword appears in a
+    vendor name, else None. Lookup only - it changes
+    nothing."""
+    _v = (vendor or "").lower()
+    for _rule in (st.session_state.get(
+            "teach_rules") or []):
+        _kw = (_rule.get("keyword") or "") \
+            .strip().lower()
+        if _kw and _kw in _v:
+            return _rule
+    return None
+
 
 
 # --- v69: page tracking under a live call ---------
@@ -3729,6 +3778,43 @@ if _page == "Dashboard":
     st.caption(
         "Proof, not promises: these counts come only "
         "from runs in your session — nothing is seeded.")
+
+    # --- v84: Mira works the way you taught her.
+    # Counts and the latest rules come only from
+    # this session's saved rules - a fresh session
+    # shows just the two labelled examples, never
+    # invented history. ---
+    _tm_rules = st.session_state.get(
+        "teach_rules") or []
+    _tm_own = [r for r in _tm_rules
+               if not r.get("example")]
+    st.markdown(
+        "#### Mira works the way you taught her")
+    if _tm_rules:
+        st.caption(
+            str(len(_tm_rules)) + " rule(s) saved - "
+            + str(len(_tm_own)) + " taught by you, "
+            + str(len(_tm_rules) - len(_tm_own))
+            + " example(s). Latest first:")
+        for _tm_r in list(reversed(_tm_rules))[:3]:
+            st.write(
+                "\u2022 **"
+                + str(_tm_r.get("keyword", ""))
+                + "** \u2192 "
+                + str(_tm_r.get("category", ""))
+                + (" (example)"
+                   if _tm_r.get("example") else ""))
+    else:
+        st.caption(
+            "No rules yet. Teach Mira once - 'when "
+            "you see AWS, treat it as Software "
+            "subscriptions' - and she works that "
+            "way every time after.")
+    st.button(
+        "\u270e Teach Mira a rule",
+        key="dash_teach_btn",
+        on_click=_nav_go, args=("Teach Mira",))
+    st.divider()
 
     # --- v81: Close Overview + review queue +
     # flux explainer (demo). Every number below is
@@ -9137,6 +9223,25 @@ elif _page == "AP Review":
         } for r in _ap_results])
         st.dataframe(_ap_queue, width="stretch",
                      hide_index=True)
+        _ap_rule_hits = []
+        for _r in _ap_results:
+            _rule = _teach_match(_r["vendor"])
+            if _rule is not None:
+                _ap_rule_hits.append((_r, _rule))
+        if _ap_rule_hits:
+            st.markdown("**Your rules at work**")
+            for _r, _rule in _ap_rule_hits:
+                st.write(
+                    "\u2022 Invoice "
+                    + _r["invoice_number"] + " ("
+                    + _r["vendor"] + "): Per your "
+                    "rule: " + str(_rule["keyword"])
+                    + " \u2192 "
+                    + str(_rule["category"])
+                    + (" (example rule)"
+                       if _rule.get("example") else "")
+                    + ". A note only - the verdict "
+                      "above is unchanged.")
         for _r in _ap_results:
             if _r["verdict"] == "PAY":
                 continue
@@ -9257,6 +9362,132 @@ elif _page == "AP Review":
            else "was NOT rejected",
            _ap_clean_passed, len(_ap_clean_ids),
            _ap_unsafe))
+
+elif _page == "Teach Mira":
+    # --- v84: Mira Learns Your Style. One simple,
+    # robust rule shape: keyword -> category, with a
+    # note. Add, review, delete; download/upload the
+    # rule book as JSON. Rules are shown wherever a
+    # vendor matches (AP Review) as "Per your rule"
+    # notes - they never change a verdict. ---
+    import json as _teach_json
+
+    st.subheader("Teach Mira your style")
+    st.caption(
+        "Every accountant works differently. Teach "
+        "Mira a rule once - 'when you see this "
+        "vendor, treat it as that category' - and "
+        "she shows it back and applies it as a note "
+        "wherever the vendor appears, starting with "
+        "AP Review. Rules never change a verdict, a "
+        "total or a posting: AI drafts, the "
+        "accountant decides.")
+    with st.form("teach_rule_form"):
+        _t_kw = st.text_input(
+            "When you see (vendor or keyword)",
+            placeholder="e.g. AWS")
+        _t_cat = st.text_input(
+            "Treat it as (category / account)",
+            placeholder="e.g. Software subscriptions")
+        _t_note = st.text_input(
+            "Note (optional)",
+            placeholder="Why - Mira shows this back "
+                        "to you with the rule")
+        _t_sub = st.form_submit_button(
+            "Teach Mira this rule")
+    if _t_sub:
+        if _t_kw.strip() and _t_cat.strip():
+            st.session_state["teach_rules"].append({
+                "keyword": _t_kw.strip(),
+                "category": _t_cat.strip(),
+                "note": _t_note.strip(),
+                "example": False})
+            st.success(
+                "Learned: " + _t_kw.strip() + " -> "
+                + _t_cat.strip()
+                + ". Mira will flag this vendor with "
+                  "your category from now on.")
+            st.rerun()
+        else:
+            st.error(
+                "Both halves are needed: a vendor or "
+                "keyword, and the category Mira "
+                "should treat it as.")
+    st.markdown("#### Mira's rule book")
+    _t_rules = st.session_state.get(
+        "teach_rules") or []
+    if not _t_rules:
+        st.info(
+            "No rules yet - the rule book is empty. "
+            "Add your first rule above.")
+    for _t_i, _t_r in enumerate(_t_rules):
+        _t_c1, _t_c2 = st.columns([5, 1])
+        with _t_c1:
+            st.write(
+                "**" + str(_t_r.get("keyword", ""))
+                + "** -> "
+                + str(_t_r.get("category", ""))
+                + ("  (example rule)"
+                   if _t_r.get("example") else ""))
+            if _t_r.get("note"):
+                st.caption(str(_t_r["note"]))
+        with _t_c2:
+            if st.button(
+                    "Delete",
+                    key="teach_del_%d" % _t_i):
+                st.session_state["teach_rules"].pop(
+                    _t_i)
+                st.rerun()
+    st.divider()
+    st.markdown("#### Keep your rules")
+    st.caption(
+        "Honest persistence: your rules live in "
+        "this session. Download them as a small "
+        "JSON file and keep it with your saved "
+        "workspace file; upload it here on your "
+        "next visit and your rule book is back. "
+        "This page does not change the workspace "
+        "file itself.")
+    st.download_button(
+        "Download my rules (JSON)",
+        data=_teach_json.dumps(
+            _t_rules, indent=2),
+        file_name="mira-rules.json",
+        mime="application/json", key="teach_dl")
+    _t_up = st.file_uploader(
+        "Restore rules from a JSON file",
+        type=["json"], key="teach_up")
+    if _t_up is not None:
+        try:
+            _t_data = _teach_json.load(_t_up)
+            _t_clean = []
+            for _t_item in _t_data:
+                if isinstance(_t_item, dict) \
+                        and _t_item.get("keyword") \
+                        and _t_item.get("category"):
+                    _t_clean.append({
+                        "keyword": str(
+                            _t_item["keyword"]),
+                        "category": str(
+                            _t_item["category"]),
+                        "note": str(
+                            _t_item.get("note", "")),
+                        "example": bool(
+                            _t_item.get(
+                                "example", False))})
+            if not _t_clean:
+                raise ValueError(
+                    "no keyword -> category rules "
+                    "found in that file")
+            st.session_state["teach_rules"] = _t_clean
+            st.success(
+                "Restored " + str(len(_t_clean))
+                + " rule(s) from your file.")
+            st.rerun()
+        except Exception as _t_exc:
+            st.error(
+                "Could not read that rules file: "
+                + str(_t_exc))
 
 elif _page == "Settings":
     st.subheader("How the agent works")
