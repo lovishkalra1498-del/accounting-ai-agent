@@ -5087,141 +5087,26 @@ elif _page == "Month-End Close":
     _ck_done = len([
         _s for _s in _ck_steps if _s[1] == "done"])
 
-    st.subheader("Close checklist - live")
-    st.caption(
-        "This checklist checks itself off from "
-        "the work already done in this session - "
-        "it never takes your word for a step it "
-        "can see. AP and AR share one tool and "
-        "one stored result, so they are one step "
-        "here. A step it cannot see (a month "
-        "with no payroll, say) is confirmed by "
-        "hand below the step, and the row "
-        "labels it a manual confirm.")
-    st.progress(
-        _ck_done / _ck_total if _ck_total else 0)
-    st.write(
-        "**" + str(_ck_done) + " of "
-        + str(_ck_total) + " steps complete**")
-    if _ck_rev_problems:
-        st.error(
-            "NOT FINAL: the Reviewer has "
-            + str(len(_ck_rev_problems))
-            + " open problem flag(s) on this "
-            "close. Firm standard: a close is "
-            "not final while Reviewer flags are "
-            "open - see the Reviewer Agent "
-            "section below.")
-    elif _ck_radar_open:
-        st.error(
-            "NOT FINAL: " + str(_ck_radar_open)
-            + " anomaly problem flag(s) on this "
-            "close are still unreviewed. Firm "
-            "standard: a close is not final "
-            "while anomaly flags are unreviewed "
-            "- see the Anomaly Radar section "
-            "below.")
-    elif _ck_done == _ck_total:
-        st.success(
-            "Close complete - every step is "
-            "done and no Reviewer or anomaly "
-            "flag is open. The close pack below "
-            "is ready for sign-off.")
-    else:
-        st.info(
-            "In progress - the steps below show "
-            "exactly what is done, what is "
-            "blocked, and what has not started.")
-    # --- v79: owner + due date on every step
-    # (XYZ goal 5). "'Review with the team' is
-    # not a task" - a named person and a date, or
-    # Mira flags it. Every assignment, manual
-    # confirm and pack generation is written to
-    # the checklist log automatically. ---
+    # --- v91: the on-page checklist UI is
+    # gone (Lovish's direction, Dec 25): the
+    # "Close checklist - live" subheader, the
+    # progress bar and verdict banners, the
+    # owner + due-date rows with their
+    # manual-confirm checkboxes, and the
+    # action-log expander no longer render -
+    # the page goes from the intro straight
+    # to the Close Evidence Pack below. The
+    # step computation above is unchanged:
+    # the pack is built from these triples,
+    # and build_evidence_pack reads owners,
+    # manual confirms and the log from
+    # session state with empty defaults, so
+    # an untouched session behaves exactly
+    # as a fresh one did before. ---
     from src.close_pack import (
-        assignment as _ck_assign,
-        set_assignment as _ck_set_assign,
-        step_flags as _ck_step_flags,
         log_action as _ck_log)
     _ck_triples = [(s[0], s[1], s[2])
                    for s in _ck_steps]
-    _ck_overdue, _ck_unassigned = _ck_step_flags(
-        _ck_triples, _ck_ss)
-    if _ck_overdue:
-        st.error(
-            "Overdue: " + "; ".join(_ck_overdue)
-            + " - past due date and not done. "
-            "Mira flags it; the owner decides "
-            "what happens next.")
-    if _ck_unassigned:
-        st.warning(
-            "No named owner yet: "
-            + "; ".join(_ck_unassigned)
-            + ". 'Review with the team' is not "
-            "a task - give each step a person "
-            "and a due date below.")
-    _ck_assign_changed = False
-    _ck_marks = {"done": "\u2713",
-                 "blocked": "\u2715",
-                 "open": "\u25cb"}
-    for (_ck_name, _ck_state, _ck_ev,
-         _ck_nas) in _ck_steps:
-        _ck_flag = ("  **OVERDUE**"
-                    if _ck_name in _ck_overdue
-                    else "")
-        st.markdown(
-            "**" + _ck_marks[_ck_state] + " "
-            + _ck_name + "** - " + _ck_ev
-            + _ck_flag)
-        _ck_owner0, _ck_due0 = _ck_assign(
-            _ck_ss, _ck_name)
-        _ck_c1, _ck_c2 = st.columns(2)
-        with _ck_c1:
-            _ck_owner = st.text_input(
-                "Owner - " + _ck_name,
-                value=_ck_owner0,
-                key="v79_owner_" + _ck_name,
-                placeholder="Named person",
-                label_visibility="collapsed")
-        with _ck_c2:
-            _ck_due = st.date_input(
-                "Due - " + _ck_name,
-                value=_ck_due0,
-                key="v79_due_" + _ck_name,
-                label_visibility="collapsed")
-        if _ck_set_assign(_ck_ss, _ck_name,
-                          _ck_owner, _ck_due):
-            _ck_assign_changed = True
-        for (_ck_k, _ck_label) in _ck_nas:
-            _ck_val = st.checkbox(
-                _ck_label, key="v75_na_" + _ck_k,
-                value=bool(_ck_na.get(_ck_k)))
-            if bool(_ck_na.get(_ck_k)) != _ck_val:
-                _ck_na[_ck_k] = _ck_val
-                _ck_ss["close_na"] = dict(_ck_na)
-                _ck_log(
-                    _ck_ss,
-                    _ck_owner or "You",
-                    ("Manual confirm set: "
-                     if _ck_val else
-                     "Manual confirm removed: ")
-                    + _ck_label)
-    if _ck_assign_changed:
-        # Re-render so overdue/unassigned flags
-        # reflect the assignment just made.
-        st.rerun()
-    _ck_log_entries = _ck_ss.get("close_log") or []
-    if _ck_log_entries:
-        with st.expander(
-                "Checklist action log ("
-                + str(len(_ck_log_entries))
-                + ") - who did what, when"):
-            for _e in reversed(_ck_log_entries):
-                st.write(
-                    str(_e.get("when", "")) + " | "
-                    + str(_e.get("who", "")) + " | "
-                    + str(_e.get("what", "")))
-    st.divider()
 
     # --- v79: one-click Close Evidence Pack
     # (XYZ goal 5). Real session data only; an
