@@ -4485,9 +4485,9 @@ if _page == "Dashboard":
                   + " of " + str(_co_total)
                   + " lines — from " + _co_src))
     st.caption(
-        "The full 7-step checklist, with owners "
-        "and due dates, lives on the Month-End "
-        "Close page. This overview only summarises "
+        "Run the close and build the Close "
+        "Evidence Pack on the Month-End Close "
+        "page. This overview only summarises "
         "work already done in this session.")
 
     # --- v81: ready-for-review queue. Lists only
