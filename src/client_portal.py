@@ -1,10 +1,22 @@
-# --- v87: Client Portal -----------------------------------
+# --- v88: Client Portal -----------------------------------
 # STAGING BUILD - demo only. This module is NOT live.
+# (v87 is the live version; v88 is staged for review.)
 #
 # Purpose: one place where a client uploads the documents
 # the firm asked for and answers the firm's questions -
 # the web client channel that replaces the dropped
 # WhatsApp route (gap #3 vs Double, Dec 25, 2026).
+#
+# v88 change - TWO-WAY questions. In v87 questions flowed
+# one way only: the firm asked, the client answered. Now
+# every question carries a direction (asked_by: Firm or
+# Client). The client can ask the firm a question from the
+# Client view ("Ask your firm a question"); it lands in
+# the Firm view under "Questions from this client", the
+# firm answers there, and the answer shows in the client's
+# "Your questions" list. Firm-asked questions work exactly
+# as in v87. Every ask and every answer is written to the
+# audit log with the correct actor, as before.
 #
 # Controls, built to a firm-grade standard:
 # 1. Immutable audit log. Every portal action - document
@@ -321,7 +333,16 @@ def portal_record_upload(S, req_id, file_name, file_bytes,
     return True, "File recorded."
 
 
-# --- questions --------------------------------------------
+# --- questions (two-way since v88) -------------------------
+# A question has a direction: asked_by is the Firm or the
+# Client. The OTHER side answers it: the client answers
+# firm-asked questions, the firm answers client-asked
+# ones. answered_by records who gave the answer, so both
+# views can label it honestly ("Your answer" / "Firm's
+# answer"). Records restored from a v87 export may lack
+# answered_by; the restore fills it in (see
+# portal_restore_questions_csv) and the render layer reads
+# it with .get() so an old record can never crash the page.
 
 def portal_ask_question(S, client_id, question, actor=ACTOR_FIRM,
                         ts=None):
@@ -333,6 +354,7 @@ def portal_ask_question(S, client_id, question, actor=ACTOR_FIRM,
         "asked_by": actor,
         "status": Q_OPEN,
         "answer": "",
+        "answered_by": "",
         "asked_on": (ts or _now())[:10],
         "answered_on": "",
     })
@@ -346,6 +368,7 @@ def portal_answer_question(S, q_id, answer, actor=ACTOR_CLIENT,
     for q in S["portal_questions"]:
         if q["q_id"] == q_id:
             q["answer"] = answer
+            q["answered_by"] = actor
             q["status"] = Q_ANSWERED
             q["answered_on"] = (ts or _now())[:10]
             portal_log(S, actor,
@@ -357,9 +380,17 @@ def portal_answer_question(S, q_id, answer, actor=ACTOR_CLIENT,
     return False
 
 
-def portal_questions_for(S, client_id):
-    return [q for q in S["portal_questions"]
-            if q["client_id"] == client_id]
+def portal_questions_for(S, client_id, asked_by=None):
+    """Questions for one client. asked_by optionally filters
+    by direction (ACTOR_FIRM or ACTOR_CLIENT); a record with
+    a missing direction counts as Firm-asked, matching the
+    restore default."""
+    qs = [q for q in S["portal_questions"]
+          if q["client_id"] == client_id]
+    if asked_by is not None:
+        qs = [q for q in qs
+              if (q.get("asked_by") or ACTOR_FIRM) == asked_by]
+    return qs
 
 
 # --- ownership and overdue --------------------------------
@@ -395,6 +426,15 @@ def portal_client_summary(S, client_id, today=None):
                        if portal_is_overdue(r, today)),
         "open_questions": sum(1 for q in qs
                               if q["status"] == Q_OPEN),
+        # v88: open questions split by who owes the answer -
+        # firm-asked ones wait on the client, client-asked
+        # ones wait on the firm (ownership clarity).
+        "open_questions_for_client": sum(
+            1 for q in qs if q["status"] == Q_OPEN
+            and (q.get("asked_by") or ACTOR_FIRM) == ACTOR_FIRM),
+        "open_questions_for_firm": sum(
+            1 for q in qs if q["status"] == Q_OPEN
+            and q.get("asked_by") == ACTOR_CLIENT),
         "with_client": sum(1 for r in reqs
                            if portal_next_step_owner(r) == ACTOR_CLIENT),
         "with_firm": sum(1 for r in reqs
@@ -409,7 +449,7 @@ _REQ_FIELDS = ["req_id", "client_id", "client_name", "item",
                "received_on", "reviewed_on", "file_name"]
 _Q_FIELDS = ["q_id", "client_id", "client_name", "question",
              "asked_by", "status", "answer", "asked_on",
-             "answered_on"]
+             "answered_on", "answered_by"]
 _AUDIT_FIELDS = ["timestamp", "actor", "client", "action",
                  "detail"]
 
@@ -447,6 +487,52 @@ def portal_questions_csv(S):
         row["client_name"] = portal_client_name(S, q["client_id"])
         rows.append(row)
     return _to_csv(rows, _Q_FIELDS)
+
+
+def portal_restore_questions_csv(S, csv_text, actor=ACTOR_FIRM,
+                                 ts=None):
+    """Restore questions from an exported questions CSV.
+    Backward compatible with the v87 format: a v87 file has
+    no answered_by column (the answerer is inferred from
+    the direction - the other side answered), and a row
+    with a missing or blank asked_by defaults to
+    Firm-asked, since in v87 only the firm could ask.
+    Replaces the current question list; the restore itself
+    is audit-logged, like the requests restore."""
+    reader = csv.DictReader(io.StringIO(csv_text))
+    questions = []
+    for row in reader:
+        if not row.get("q_id"):
+            continue
+        asked_by = (row.get("asked_by") or "").strip() \
+            or ACTOR_FIRM
+        status = row.get("status", Q_OPEN) or Q_OPEN
+        answered_by = (row.get("answered_by") or "").strip()
+        if status == Q_ANSWERED and not answered_by:
+            answered_by = ACTOR_CLIENT if asked_by == ACTOR_FIRM \
+                else ACTOR_FIRM
+        questions.append({
+            "q_id": row["q_id"],
+            "client_id": row.get("client_id", ""),
+            "question": row.get("question", ""),
+            "asked_by": asked_by,
+            "status": status,
+            "answer": row.get("answer", ""),
+            "answered_by": answered_by,
+            "asked_on": row.get("asked_on", ""),
+            "answered_on": row.get("answered_on", ""),
+        })
+    S["portal_questions"] = questions
+    for r in questions:
+        try:
+            n = int(r["q_id"].split("-")[1])
+            S["portal_seq"]["q"] = max(S["portal_seq"]["q"], n)
+        except Exception:
+            pass
+    portal_log(S, actor, "(all clients)", "Questions restored",
+               "Restored %d questions from CSV."
+               % len(questions), ts=ts)
+    return len(questions)
 
 
 def portal_audit_csv(S):
@@ -536,6 +622,14 @@ def portal_seed_demo(S, ts=None):
         actor=ACTOR_FIRM, ts=ts)
     portal_answer_question(S, q2, "The owner - same as last "
                            "month.", actor=ACTOR_CLIENT, ts=ts)
+    # v88: one question the client asked the firm, left open
+    # so the firm view's "Questions from this client"
+    # section (and its answer box) shows on first open.
+    portal_ask_question(
+        S, cid,
+        "Can I drop off paper receipts at your office "
+        "instead of uploading them?", actor=ACTOR_CLIENT,
+        ts=ts)
     portal_log(S, ACTOR_SYSTEM, "Maple Street Retail LLC (demo)",
                "Demo data loaded",
                "Synthetic demo client created for review "
@@ -558,7 +652,9 @@ def render_client_portal(st, pd):
     st.write(
         "One place for each client to provide what the firm "
         "needs: the documents requested for the period and "
-        "answers to the firm's questions. Clients submit; "
+        "answers to the firm's questions. The client can "
+        "also ask the firm questions here, and the firm "
+        "answers them in the same place. Clients submit; "
         "the firm reviews. Nothing here is final until the "
         "firm has marked it Reviewed - AI drafts, the "
         "accountant decides.")
@@ -618,7 +714,10 @@ def _render_firm_view(st, pd, S, names):
                 "Awaiting firm review": s["received"],
                 "Reviewed": s["reviewed"],
                 "Overdue": s["overdue"],
-                "Open questions": s["open_questions"],
+                "Questions awaiting client":
+                    s["open_questions_for_client"],
+                "Questions awaiting firm":
+                    s["open_questions_for_firm"],
             })
         st.dataframe(pd.DataFrame(summary_rows),
                      use_container_width=True, hide_index=True)
@@ -695,9 +794,10 @@ def _render_firm_view(st, pd, S, names):
                 else:
                     st.error("Enter the item to request.")
 
-        # --- questions -----------------------------------
+        # --- questions the firm asked this client --------
         st.markdown("**Questions for this client**")
-        qs = portal_questions_for(S, client_id)
+        qs = portal_questions_for(S, client_id,
+                                  asked_by=ACTOR_FIRM)
         if not qs:
             st.write("No questions for this client yet.")
         for q in qs:
@@ -718,6 +818,36 @@ def _render_firm_view(st, pd, S, names):
                     st.rerun()
                 else:
                     st.error("Enter a question.")
+
+        # --- questions this client asked the firm (v88) --
+        st.markdown("**Questions from this client**")
+        cqs = portal_questions_for(S, client_id,
+                                   asked_by=ACTOR_CLIENT)
+        if not cqs:
+            st.write("This client has not asked any "
+                     "questions yet.")
+        for q in cqs:
+            if q["status"] == Q_ANSWERED:
+                st.write("**%s** - Answered" % q["question"])
+                st.write("Firm's answer (%s): %s" %
+                         (q["answered_on"], q["answer"]))
+            else:
+                st.write("**%s** - awaiting the firm's reply "
+                         "(asked %s)"
+                         % (q["question"], q["asked_on"]))
+                ans = st.text_area(
+                    "Your answer",
+                    key="portal_firm_ans_%s" % q["q_id"])
+                if st.button("Submit answer",
+                             key="portal_firm_ans_btn_%s"
+                                 % q["q_id"]):
+                    if ans.strip():
+                        portal_answer_question(
+                            S, q["q_id"], ans.strip(),
+                            actor=ACTOR_FIRM)
+                        st.rerun()
+                    else:
+                        st.error("Enter an answer first.")
 
     # --- add a client -------------------------------------
     with st.expander("Add a client"):
@@ -850,7 +980,7 @@ def _render_client_view(st, pd, S, names):
                      % (r["item"], r["reviewed_on"]))
 
     st.markdown("**Questions from your firm**")
-    qs = portal_questions_for(S, client_id)
+    qs = portal_questions_for(S, client_id, asked_by=ACTOR_FIRM)
     open_qs = [q for q in qs if q["status"] == Q_OPEN]
     if not qs:
         st.write("No questions at the moment.")
@@ -872,3 +1002,34 @@ def _render_client_view(st, pd, S, names):
             st.write("%s\n\nYour answer (%s): %s" %
                      (q["question"], q["answered_on"],
                       q["answer"]))
+
+    # --- the client asks the firm (v88) -------------------
+    st.markdown("**Ask your firm a question**")
+    own_q = st.text_area(
+        "Your question",
+        key="portal_client_new_q",
+        help="Anything you need to ask your accounting "
+             "firm. They will see it in the portal and "
+             "answer it here.")
+    if st.button("Submit question", key="portal_client_ask"):
+        if own_q.strip():
+            portal_ask_question(S, client_id, own_q.strip(),
+                                actor=ACTOR_CLIENT)
+            st.rerun()
+        else:
+            st.error("Enter a question first.")
+
+    st.markdown("**Your questions**")
+    own = portal_questions_for(S, client_id,
+                               asked_by=ACTOR_CLIENT)
+    if not own:
+        st.write("You have not asked your firm any "
+                 "questions yet.")
+    for q in own:
+        if q["status"] == Q_ANSWERED:
+            st.write("**%s**" % q["question"])
+            st.write("Firm's answer (%s): %s" %
+                     (q["answered_on"], q["answer"]))
+        else:
+            st.write("**%s**\n\nAwaiting the firm's reply."
+                     % q["question"])
