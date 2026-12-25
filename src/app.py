@@ -4057,32 +4057,89 @@ if _page == "Dashboard":
             '<div class="mk-metric-value">' + value + "</div>"
             '<div class="mk-metric-cap">' + cap + "</div></div>")
 
-    st.markdown(
-        '<div class="mk-metrics">'
-        + _mk_metric(
-            "▤", "Bank statement",
-            (str(_mk_stmt_n) + " lines") if _mk_stmt_n else "—",
-            "Imported this session" if _mk_stmt_n
-            else "Nothing yet this session")
-        + _mk_metric(
-            "✓", "Receipts read",
-            str(_mk_rcpt_n) if _mk_rcpt_n else "—",
-            "Read this session" if _mk_rcpt_n
-            else "Nothing yet this session")
-        + _mk_metric(
-            "▥", "Invoices read",
-            str(_mk_inv_n) if _mk_inv_n else "—",
-            "Read this session" if _mk_inv_n
-            else "Nothing yet this session")
-        + _mk_metric(
-            "$", "Paychecks saved",
-            str(_mk_pay_n) if _mk_pay_n is not None else "—",
-            "Saved to the payroll ledger"
-            if _mk_pay_n is not None
-            else "Nothing yet this session")
-        + "</div>",
-        unsafe_allow_html=True,
-    )
+    # --- v89: the session-metrics row (Bank
+    # statement / Receipts read / Invoices read /
+    # Paychecks saved) is gone - Lovish asked for
+    # a cleaner front door. The _mk_* counts above
+    # still feed the Close Overview signals and
+    # the "This session" block below, and the
+    # proof strip still uses _mk_metric. ---
+
+    # --- v3.4 clickable tool rows: every row of the
+    # "Your tools" card is now a real full-width
+    # button. The eight tool rows route through the
+    # same _nav_go on_click callback as the sidebar
+    # nav (the combined AP/AR row opens Accounts
+    # Payable, which pre-selects the AP side;
+    # Accounts Receivable is one sidebar click away).
+    # The AI Assistant row does not navigate - it
+    # opens the floating chat panel by setting the
+    # panel_open flag the panel block at the end of
+    # this file reads. The rows live in a keyed
+    # container the v3.4 CSS at the end of this file
+    # styles as the v3.2 white card; each button's
+    # label carries the row's glyph, its bold name
+    # and the exact v3.1 description text, so the
+    # card reads exactly as before - only now it
+    # clicks. ---
+    def _open_assistant():
+        st.session_state["panel_open"] = True
+
+    _TOOL_ROWS = [
+        ("▦", "Month-End Close",
+         "upload the bank file, GL cash file and recurring "
+         "tasks, run the reconciliation, and download the "
+         "Excel close pack.",
+         "Month-End Close", "tool_btn_close"),
+        ("⚖", "Bank Reconciliation",
+         "import a bank statement (photo, PDF or CSV), "
+         "review every line, and confirm it.",
+         "Bank Reconciliation", "tool_btn_bank"),
+        ("▤", "Receipt Reader",
+         "read receipts from photos or PDFs and pair each "
+         "one with its bank line.",
+         "Receipt Reader", "tool_btn_receipts"),
+        ("▥", "Invoice Reader",
+         "read supplier invoices and pair each one with "
+         "the bank line that paid it.",
+         "Invoice Reader", "tool_btn_invoices"),
+        ("⇄", "Accounts Payable / Accounts Receivable",
+         "match bills or invoices to payments and see "
+         "what is still open.",
+         "Accounts Payable", "tool_btn_apar"),
+        ("$", "Payroll",
+         "calculate a paycheck (federal, state, Social "
+         "Security and Medicare in one run), save it to "
+         "the ledger, and build the year-end W-2 draft.",
+         "Payroll", "tool_btn_payroll"),
+        ("↗", "Reports",
+         "where every download the agent produces lives.",
+         "Reports", "tool_btn_reports"),
+        ("⚙", "Settings",
+         "how the agent handles your data, and its "
+         "boundaries.",
+         "Settings", "tool_btn_settings"),
+    ]
+    with st.container(key="tools_card"):
+        st.markdown(
+            '<div class="mk-tools-title">Your tools</div>',
+            unsafe_allow_html=True)
+        for (_t_icon, _t_name, _t_desc, _t_dest,
+             _t_key) in _TOOL_ROWS:
+            st.button(
+                _t_icon + "  **" + _t_name + "**\n" + _t_desc,
+                key=_t_key,
+                on_click=_nav_go, args=(_t_dest,),
+                width="stretch",
+            )
+        st.button(
+            "💬  **Ask Mira**\n"
+            "bottom right, on every page: ask anything, by "
+            "text or voice.",
+            key="tool_btn_assistant",
+            on_click=_open_assistant,
+            width="stretch",
+        )
 
     # --- v78: proof metrics strip + 60-second demo.
     # Honest numbers only: the strip reads this
@@ -4139,41 +4196,189 @@ if _page == "Dashboard":
         "Proof, not promises: these counts come only "
         "from runs in your session — nothing is seeded.")
 
-    # --- v84: Mira works the way you taught her.
-    # Counts and the latest rules come only from
-    # this session's saved rules - a fresh session
-    # shows just the two labelled examples, never
-    # invented history. ---
-    _tm_rules = st.session_state.get(
-        "teach_rules") or []
-    _tm_own = [r for r in _tm_rules
-               if not r.get("example")]
-    st.markdown(
-        "#### Mira works the way you taught her")
-    if _tm_rules:
-        st.caption(
-            str(len(_tm_rules)) + " rule(s) saved - "
-            + str(len(_tm_own)) + " taught by you, "
-            + str(len(_tm_rules) - len(_tm_own))
-            + " example(s). Latest first:")
-        for _tm_r in list(reversed(_tm_rules))[:3]:
-            st.write(
-                "\u2022 **"
-                + str(_tm_r.get("keyword", ""))
-                + "** \u2192 "
-                + str(_tm_r.get("category", ""))
-                + (" (example)"
-                   if _tm_r.get("example") else ""))
-    else:
-        st.caption(
-            "No rules yet. Teach Mira once - 'when "
-            "you see AWS, treat it as Software "
-            "subscriptions' - and she works that "
-            "way every time after.")
-    st.button(
-        "\u270e Teach Mira a rule",
-        key="dash_teach_btn",
-        on_click=_nav_go, args=("Teach Mira",))
+
+    # --- v89: Teach Mira and the QuickBooks
+    # card share one row (approved v4 mockup) -
+    # what Mira has learned on the left (~55%),
+    # the QuickBooks connection on the right
+    # (~45%), so the connect is seen up front
+    # instead of below the workspace block. Both
+    # blocks are the v84 / v74 code unchanged
+    # apart from indentation. ---
+    _duo_teach, _duo_qb = st.columns(
+        [55, 45], gap="large")
+    with _duo_teach:
+        # --- v84: Mira works the way you taught her.
+        # Counts and the latest rules come only from
+        # this session's saved rules - a fresh session
+        # shows just the two labelled examples, never
+        # invented history. ---
+        _tm_rules = st.session_state.get(
+            "teach_rules") or []
+        _tm_own = [r for r in _tm_rules
+                   if not r.get("example")]
+        st.markdown(
+            "#### Mira works the way you taught her")
+        if _tm_rules:
+            st.caption(
+                str(len(_tm_rules)) + " rule(s) saved - "
+                + str(len(_tm_own)) + " taught by you, "
+                + str(len(_tm_rules) - len(_tm_own))
+                + " example(s). Latest first:")
+            for _tm_r in list(reversed(_tm_rules))[:3]:
+                st.write(
+                    "\u2022 **"
+                    + str(_tm_r.get("keyword", ""))
+                    + "** \u2192 "
+                    + str(_tm_r.get("category", ""))
+                    + (" (example)"
+                       if _tm_r.get("example") else ""))
+        else:
+            st.caption(
+                "No rules yet. Teach Mira once - 'when "
+                "you see AWS, treat it as Software "
+                "subscriptions' - and she works that "
+                "way every time after.")
+        st.button(
+            "\u270e Teach Mira a rule",
+            key="dash_teach_btn",
+            on_click=_nav_go, args=("Teach Mira",))
+    with _duo_qb:
+        # --- v74: the QuickBooks card - the
+        # connection on the front door. The mockup
+        # Lovish approved on Dec 12, 2026 puts the
+        # connect where a visitor lands: under the
+        # session cards, above "Your tools", with
+        # the QuickBooks mark and the same three
+        # honest states as the Settings section
+        # (Region B, untouched - Settings stays the
+        # management home; Disconnect lives there).
+        # The OAuth machinery is NOT forked: this
+        # block repeats Region B's exact guarded
+        # pattern - local import, config from
+        # Secrets, the session nonce, make_state,
+        # build_authorize_url - so both surfaces
+        # mint the same signed link, and the tests
+        # pin both. Pure markup from session state
+        # + Secrets: no disk, no network, no
+        # module-level import, so the Dashboard
+        # costs nothing extra to open.
+        # v89: the card is rendered inside the duo
+        # block's right column (Teach Mira row), and
+        # its inline colours moved to the new theme
+        # palette; the three honest states and the
+        # guarded OAuth pattern are unchanged.
+        _qb_card_mod = None
+        _qb_cfg_card = {}
+        try:
+            from src import qb_connect as _qb_card_mod
+
+            _qb_cfg_card = _qb_card_mod.config_from_secrets(
+                st.secrets)
+        except Exception:
+            _qb_card_mod = None
+            _qb_cfg_card = {}
+        _qb_logo = (
+            '<svg width="56" height="56" '
+            'viewBox="0 0 56 56" role="img" '
+            'aria-label="QuickBooks">'
+            '<rect width="56" height="56" rx="14" '
+            'fill="#2CA01C"/>'
+            '<text x="28" y="38" '
+            'font-family="Arial, sans-serif" '
+            'font-size="25" font-weight="700" '
+            'fill="#ffffff" text-anchor="middle">'
+            "qb</text></svg>")
+        if _qb_card_mod is None or not _qb_card_mod.is_configured(
+                _qb_cfg_card):
+            _qb_missing_card = (
+                _qb_card_mod.missing_keys(_qb_cfg_card)
+                if _qb_card_mod is not None else [
+                    "QB_CLIENT_ID", "QB_CLIENT_SECRET",
+                    "QB_REDIRECT_URI"])
+            _qb_card_body = (
+                '<div style="color:#5F6A72;'
+                'font-size:0.92rem;margin-top:6px">'
+                "Not set up yet - nothing is broken. "
+                "Mira's QuickBooks tool stays off until "
+                "the app owner adds these Secrets: "
+                + ", ".join(_qb_missing_card)
+                + ". Every other part of the agent works "
+                "exactly as before.</div>")
+        elif st.session_state.get("qb_connection"):
+            _qb_card_body = (
+                '<div style="color:#1E7B34;'
+                'font-weight:600;margin-top:6px">'
+                "\u2713 Connected - QuickBooks sandbox "
+                "company (realm %s).</div>"
+                '<div style="color:#5F6A72;'
+                'font-size:0.92rem;margin-top:4px">'
+                "Ask Mira for the chart of accounts and "
+                "she will read it live through the "
+                "QuickBooks MCP server. Sandbox test "
+                "data only. Disconnect lives on the "
+                "Settings page.</div>"
+                % st.session_state["qb_connection"].get(
+                    "realm_id", ""))
+        else:
+            if "qb_oauth_state" not in st.session_state:
+                import uuid as _qb_uuid_card
+
+                st.session_state["qb_oauth_state"] = \
+                    _qb_uuid_card.uuid4().hex
+            _qb_card_url = _qb_card_mod.build_authorize_url(
+                _qb_cfg_card,
+                _qb_card_mod.make_state(
+                    _qb_cfg_card,
+                    nonce=st.session_state[
+                        "qb_oauth_state"]))
+            _qb_card_body = (
+                '<div style="margin-top:10px">'
+                '<a href="%s" target="_blank" '
+                'rel="noopener noreferrer" '
+                'style="display:inline-block;'
+                'background:#C2521E;color:#ffffff;'
+                'font-weight:600;padding:0.45rem 1rem;'
+                'border-radius:8px;'
+                'text-decoration:none;">Connect '
+                "QuickBooks (sandbox)</a></div>"
+                '<div style="color:#5F6A72;'
+                'font-size:0.82rem;margin-top:8px">'
+                "Finish in the new tab - it returns "
+                "here connected, so ask Mira for the "
+                "chart of accounts in the returned "
+                "tab. The link works for about 10 "
+                "minutes; reload this page for a "
+                "fresh one.</div>"
+                % _qb_card_url)
+        st.markdown(
+            '<div style="display:flex;gap:16px;'
+            'align-items:flex-start;'
+            'background:#ffffff;'
+            'border:1px solid #E7E2D6;'
+            'border-radius:16px;padding:18px 20px;'
+            'margin:0 0 16px 0;'
+            'box-shadow:0 4px 16px '
+            'rgba(26,29,33,0.08)">'
+            '<div style="flex:0 0 56px">' + _qb_logo
+            + "</div>"
+            '<div style="flex:1 1 auto">'
+            '<div style="font-size:1.25rem;'
+            'font-weight:700;color:#1A1D21">'
+            "QuickBooks</div>"
+            '<div style="color:#5F6A72;'
+            'font-size:0.95rem;margin-top:2px">'
+            "Connect your QuickBooks books - Mira can "
+            "read your chart of accounts live, straight "
+            "from QuickBooks.</div>"
+            + _qb_card_body
+            + '<div style="color:#98A0A6;'
+            'font-size:0.8rem;margin-top:10px">'
+            "Read-only - sandbox test company - Mira "
+            "drafts, you decide.</div>"
+            "</div></div>",
+            unsafe_allow_html=True)
+
     st.divider()
 
     # --- v81: Close Overview + review queue +
@@ -4491,211 +4696,6 @@ if _page == "Dashboard":
                     + ".")
                 st.rerun()
 
-    # --- v74: the QuickBooks card - the
-    # connection on the front door. The mockup
-    # Lovish approved on Dec 12, 2026 puts the
-    # connect where a visitor lands: under the
-    # session cards, above "Your tools", with
-    # the QuickBooks mark and the same three
-    # honest states as the Settings section
-    # (Region B, untouched - Settings stays the
-    # management home; Disconnect lives there).
-    # The OAuth machinery is NOT forked: this
-    # block repeats Region B's exact guarded
-    # pattern - local import, config from
-    # Secrets, the session nonce, make_state,
-    # build_authorize_url - so both surfaces
-    # mint the same signed link, and the tests
-    # pin both. Pure markup from session state
-    # + Secrets: no disk, no network, no
-    # module-level import, so the Dashboard
-    # costs nothing extra to open.
-    _qb_card_mod = None
-    _qb_cfg_card = {}
-    try:
-        from src import qb_connect as _qb_card_mod
-
-        _qb_cfg_card = _qb_card_mod.config_from_secrets(
-            st.secrets)
-    except Exception:
-        _qb_card_mod = None
-        _qb_cfg_card = {}
-    _qb_logo = (
-        '<svg width="56" height="56" '
-        'viewBox="0 0 56 56" role="img" '
-        'aria-label="QuickBooks">'
-        '<rect width="56" height="56" rx="14" '
-        'fill="#2CA01C"/>'
-        '<text x="28" y="38" '
-        'font-family="Arial, sans-serif" '
-        'font-size="25" font-weight="700" '
-        'fill="#ffffff" text-anchor="middle">'
-        "qb</text></svg>")
-    if _qb_card_mod is None or not _qb_card_mod.is_configured(
-            _qb_cfg_card):
-        _qb_missing_card = (
-            _qb_card_mod.missing_keys(_qb_cfg_card)
-            if _qb_card_mod is not None else [
-                "QB_CLIENT_ID", "QB_CLIENT_SECRET",
-                "QB_REDIRECT_URI"])
-        _qb_card_body = (
-            '<div style="color:#5a6d68;'
-            'font-size:0.92rem;margin-top:6px">'
-            "Not set up yet - nothing is broken. "
-            "Mira's QuickBooks tool stays off until "
-            "the app owner adds these Secrets: "
-            + ", ".join(_qb_missing_card)
-            + ". Every other part of the agent works "
-            "exactly as before.</div>")
-    elif st.session_state.get("qb_connection"):
-        _qb_card_body = (
-            '<div style="color:#1E7B34;'
-            'font-weight:600;margin-top:6px">'
-            "\u2713 Connected - QuickBooks sandbox "
-            "company (realm %s).</div>"
-            '<div style="color:#44554f;'
-            'font-size:0.92rem;margin-top:4px">'
-            "Ask Mira for the chart of accounts and "
-            "she will read it live through the "
-            "QuickBooks MCP server. Sandbox test "
-            "data only. Disconnect lives on the "
-            "Settings page.</div>"
-            % st.session_state["qb_connection"].get(
-                "realm_id", ""))
-    else:
-        if "qb_oauth_state" not in st.session_state:
-            import uuid as _qb_uuid_card
-
-            st.session_state["qb_oauth_state"] = \
-                _qb_uuid_card.uuid4().hex
-        _qb_card_url = _qb_card_mod.build_authorize_url(
-            _qb_cfg_card,
-            _qb_card_mod.make_state(
-                _qb_cfg_card,
-                nonce=st.session_state[
-                    "qb_oauth_state"]))
-        _qb_card_body = (
-            '<div style="margin-top:10px">'
-            '<a href="%s" target="_blank" '
-            'rel="noopener noreferrer" '
-            'style="display:inline-block;'
-            'background:#4D7CFE;color:#ffffff;'
-            'font-weight:600;padding:0.45rem 1rem;'
-            'border-radius:8px;'
-            'text-decoration:none;">Connect '
-            "QuickBooks (sandbox)</a></div>"
-            '<div style="color:#5a6d68;'
-            'font-size:0.82rem;margin-top:8px">'
-            "Finish in the new tab - it returns "
-            "here connected, so ask Mira for the "
-            "chart of accounts in the returned "
-            "tab. The link works for about 10 "
-            "minutes; reload this page for a "
-            "fresh one.</div>"
-            % _qb_card_url)
-    st.markdown(
-        '<div style="display:flex;gap:16px;'
-        'align-items:flex-start;'
-        'background:#ffffff;'
-        'border:1px solid #C9D7FC;'
-        'border-radius:16px;padding:18px 20px;'
-        'margin:0 0 16px 0;'
-        'box-shadow:0 4px 16px '
-        'rgba(16,16,20,0.08)">'
-        '<div style="flex:0 0 56px">' + _qb_logo
-        + "</div>"
-        '<div style="flex:1 1 auto">'
-        '<div style="font-size:1.25rem;'
-        'font-weight:700;color:#102a26">'
-        "QuickBooks</div>"
-        '<div style="color:#44554f;'
-        'font-size:0.95rem;margin-top:2px">'
-        "Connect your QuickBooks books - Mira can "
-        "read your chart of accounts live, straight "
-        "from QuickBooks.</div>"
-        + _qb_card_body
-        + '<div style="color:#5a6d68;'
-        'font-size:0.8rem;margin-top:10px">'
-        "Read-only - sandbox test company - Mira "
-        "drafts, you decide.</div>"
-        "</div></div>",
-        unsafe_allow_html=True)
-
-    # --- v3.4 clickable tool rows: every row of the
-    # "Your tools" card is now a real full-width
-    # button. The eight tool rows route through the
-    # same _nav_go on_click callback as the sidebar
-    # nav (the combined AP/AR row opens Accounts
-    # Payable, which pre-selects the AP side;
-    # Accounts Receivable is one sidebar click away).
-    # The AI Assistant row does not navigate - it
-    # opens the floating chat panel by setting the
-    # panel_open flag the panel block at the end of
-    # this file reads. The rows live in a keyed
-    # container the v3.4 CSS at the end of this file
-    # styles as the v3.2 white card; each button's
-    # label carries the row's glyph, its bold name
-    # and the exact v3.1 description text, so the
-    # card reads exactly as before - only now it
-    # clicks. ---
-    def _open_assistant():
-        st.session_state["panel_open"] = True
-
-    _TOOL_ROWS = [
-        ("▦", "Month-End Close",
-         "upload the bank file, GL cash file and recurring "
-         "tasks, run the reconciliation, and download the "
-         "Excel close pack.",
-         "Month-End Close", "tool_btn_close"),
-        ("⚖", "Bank Reconciliation",
-         "import a bank statement (photo, PDF or CSV), "
-         "review every line, and confirm it.",
-         "Bank Reconciliation", "tool_btn_bank"),
-        ("▤", "Receipt Reader",
-         "read receipts from photos or PDFs and pair each "
-         "one with its bank line.",
-         "Receipt Reader", "tool_btn_receipts"),
-        ("▥", "Invoice Reader",
-         "read supplier invoices and pair each one with "
-         "the bank line that paid it.",
-         "Invoice Reader", "tool_btn_invoices"),
-        ("⇄", "Accounts Payable / Accounts Receivable",
-         "match bills or invoices to payments and see "
-         "what is still open.",
-         "Accounts Payable", "tool_btn_apar"),
-        ("$", "Payroll",
-         "calculate a paycheck (federal, state, Social "
-         "Security and Medicare in one run), save it to "
-         "the ledger, and build the year-end W-2 draft.",
-         "Payroll", "tool_btn_payroll"),
-        ("↗", "Reports",
-         "where every download the agent produces lives.",
-         "Reports", "tool_btn_reports"),
-        ("⚙", "Settings",
-         "how the agent handles your data, and its "
-         "boundaries.",
-         "Settings", "tool_btn_settings"),
-    ]
-    with st.container(key="tools_card"):
-        st.markdown(
-            '<div class="mk-tools-title">Your tools</div>',
-            unsafe_allow_html=True)
-        for (_t_icon, _t_name, _t_desc, _t_dest,
-             _t_key) in _TOOL_ROWS:
-            st.button(
-                _t_icon + "  **" + _t_name + "**\n" + _t_desc,
-                key=_t_key,
-                on_click=_nav_go, args=(_t_dest,),
-                width="stretch",
-            )
-        st.button(
-            "💬  **Ask Mira**\n"
-            "bottom right, on every page: ask anything, by "
-            "text or voice.",
-            key="tool_btn_assistant",
-            on_click=_open_assistant,
-            width="stretch",
-        )
     st.subheader("This session")
     _dash_stmt = st.session_state.get("stmt_result") or {}
     _dash_stmt_frame = _dash_stmt.get("frame")
@@ -11026,6 +11026,127 @@ st.markdown(
     @media (max-width: 700px) {
         .d6-title { font-size: 2.2rem; }
         .d6-hero { padding: 24px 20px; } }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# --- v89 new theme (Lovish approved Dec 25, 2026):
+# the warm look of the approved v89 mockups - cream
+# page #F5F1E8, white cards with thin #E7E2D6
+# borders, terracotta #C2521E accents (hover /
+# deep tone #A03F13), ink #1A1D21 headings, warm
+# greys #5F6A72 / #98A0A6 for secondary text, and
+# terracotta small-caps section labels. Pure CSS
+# emitted last so it wins at equal specificity;
+# the v80 Design 6 layout (hero, cubes, floating
+# sidebar shape, card geometry) is kept - only its
+# colours move. No element, logic, math, or page
+# behaviour changes. ---
+st.markdown(
+    """
+    <style>
+    .stApp, [data-testid="stAppViewContainer"] {
+        background: #F5F1E8; }
+    section[data-testid="stSidebar"]:has(
+        [data-testid="stSidebarContent"]) {
+        background: #F5F1E8; }
+    [data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+        background: linear-gradient(170deg, #2B2320 0%,
+            #3A2C24 70%, #4A2413 130%);
+        box-shadow: 0 14px 36px rgba(26, 29, 33, 0.28); }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button[kind="primary"],
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        [data-testid="stBaseButton-primary"] {
+        background: #C2521E !important;
+        box-shadow: 0 4px 14px rgba(194, 82, 30, 0.45); }
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        button[kind="primary"]:hover,
+    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
+        [data-testid="stBaseButton-primary"]:hover {
+        background: #A03F13 !important; }
+    .mk-banner {
+        background: linear-gradient(90deg, #2B2320 0%,
+            #59331D 75%, #A03F13 130%);
+        box-shadow: 0 10px 28px rgba(26, 29, 33, 0.22); }
+    .mk-circle.mk-on { background: #C2521E;
+        border-color: #C2521E; }
+    .mk-avatar { background: #C2521E; }
+    .stButton > button, .stDownloadButton > button,
+    .stFormSubmitButton > button,
+    [data-testid="stFormSubmitButton"] > button {
+        background: linear-gradient(145deg, #C2521E, #A03F13);
+        box-shadow: 0 4px 14px rgba(194, 82, 30, 0.35); }
+    [data-testid="stSidebar"] .stButton > button {
+        background: transparent; box-shadow: none; }
+    @keyframes assistant-pulse {
+        0% { box-shadow: 0 0 0 0 rgba(194, 82, 30, 0.45),
+            8px 8px 16px #d9cfbc, -8px -8px 16px #ffffff; }
+        70% { box-shadow: 0 0 0 14px rgba(194, 82, 30, 0),
+            8px 8px 16px #d9cfbc, -8px -8px 16px #ffffff; }
+        100% { box-shadow: 0 0 0 0 rgba(194, 82, 30, 0),
+            8px 8px 16px #d9cfbc, -8px -8px 16px #ffffff; } }
+    .stApp h1, .stApp h2, .stApp h3 {
+        color: #1A1D21; letter-spacing: -0.015em; }
+    .stApp hr { border-color: #E7E2D6; }
+    .mk-metric { background: #ffffff; border-radius: 18px;
+        border: 1px solid #E7E2D6;
+        box-shadow: 0 6px 20px rgba(26, 29, 33, 0.07); }
+    .mk-metric-icon { background: #FAF0E9; color: #C2521E; }
+    .mk-metric-label { color: #5F6A72;
+        text-transform: uppercase; letter-spacing: 0.08em;
+        font-size: 0.78rem; font-weight: 700; }
+    .mk-metric-value { color: #1A1D21; }
+    .mk-metric-cap { color: #98A0A6; }
+    .mk-tools, .st-key-tools_card { background: #ffffff;
+        border: 1px solid #E7E2D6; border-radius: 18px;
+        box-shadow: 0 6px 20px rgba(26, 29, 33, 0.07); }
+    .mk-tools-title { color: #C2521E;
+        text-transform: uppercase; letter-spacing: 0.12em;
+        font-size: 0.95rem; }
+    .mk-tool-icon { background: #FAF0E9; color: #C2521E; }
+    .mk-tool-name { color: #1A1D21; }
+    .mk-tool-desc { color: #5F6A72; }
+    .mk-tool-accent { background: linear-gradient(90deg,
+        #FAF0E9, #FDFAF3); border: 1px solid #ECD9CB; }
+    .st-key-tools_card [class*="st-key-tool_btn_"] {
+        border-top-color: #EFEADF; }
+    .st-key-tools_card [class*="st-key-tool_btn_"] button:hover,
+    .st-key-tools_card [class*="st-key-tool_btn_"] button:active,
+    .st-key-tools_card [class*="st-key-tool_btn_"] button:focus {
+        background: #FAF0E9; }
+    .st-key-tools_card [class*="st-key-tool_btn_"] button strong {
+        color: #1A1D21; }
+    .st-key-tools_card .st-key-tool_btn_assistant button {
+        background: linear-gradient(90deg, #FAF0E9, #FDFAF3);
+        border: 1px solid #ECD9CB; }
+    .st-key-tools_card .st-key-tool_btn_assistant
+        button:hover {
+        background: linear-gradient(90deg, #ECD9CB,
+        #FAF0E9); }
+    .d6-hero { border: 1px solid #E7E2D6;
+        box-shadow: 0 10px 32px rgba(26, 29, 33, 0.08); }
+    .d6-eyebrow { color: #C2521E; }
+    .d6-title { color: #1A1D21; }
+    .d6-sub { color: #37414A; }
+    .d6-sub strong { color: #1A1D21; }
+    .d6-sub2 { color: #5F6A72; }
+    .d6-cube { box-shadow: 14px 18px 30px
+        rgba(26, 29, 33, 0.20); }
+    .d6-c1 { background: linear-gradient(145deg,
+        #E07B4C, #C2521E 60%, #A03F13); }
+    .d6-c2 { background: linear-gradient(145deg,
+        #F0E3CE, #D9C3AE 60%, #C4A582); }
+    .d6-c2 span { color: #A03F13; }
+    .d6-c3 { background: linear-gradient(145deg,
+        #8A5A33, #6E4525 60%, #59371D); }
+    .d6-c3 span { color: #ffffff; }
+    [data-testid="stProgress"] > div > div > div {
+        background-color: #C2521E !important; }
+    [data-testid="stExpander"] {
+        border-color: #E7E2D6; }
     </style>
     """,
     unsafe_allow_html=True,
