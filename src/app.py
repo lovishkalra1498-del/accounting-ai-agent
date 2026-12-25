@@ -537,6 +537,7 @@ _NAV_PAGES = [
     ("▲ Cash-Flow Lookahead", "Cash-Flow Lookahead"),
     ("✎ Teach Mira", "Teach Mira"),
     ("⚑ Fraud Arena", "Fraud Arena"),
+    ("▣ Client Portal", "Client Portal"),
     ("⚙ Settings", "Settings"),
 ]
 _NAV_KEYS = {
@@ -554,6 +555,7 @@ _NAV_KEYS = {
     "Cash-Flow Lookahead": "nav_btn_cashflow",
     "Teach Mira": "nav_btn_teach",
     "Fraud Arena": "nav_btn_arena",
+    "Client Portal": "nav_btn_portal",
     "Settings": "nav_btn_settings",
 }
 
@@ -10460,6 +10462,17 @@ elif _page == "Fraud Arena":
                     "no misses, no false alarms.")
             for _f in _fa_notes:
                 st.info(_f["message"])
+
+elif _page == "Client Portal":
+    # --- v87: Client Portal (staging) --------
+    # One place per client for document requests,
+    # uploads and answers to the firm's questions.
+    # Firm-grade controls (immutable audit log,
+    # maker-checker statuses) live in the module;
+    # see src/client_portal.py and the v87 README.
+    from src.client_portal import render_client_portal
+
+    render_client_portal(st, pd)
 
 elif _page == "Settings":
     st.subheader("How the agent works")

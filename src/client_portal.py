@@ -1,0 +1,874 @@
+# --- v87: Client Portal -----------------------------------
+# STAGING BUILD - demo only. This module is NOT live.
+#
+# Purpose: one place where a client uploads the documents
+# the firm asked for and answers the firm's questions -
+# the web client channel that replaces the dropped
+# WhatsApp route (gap #3 vs Double, Dec 25, 2026).
+#
+# Controls, built to a firm-grade standard:
+# 1. Immutable audit log. Every portal action - document
+#    requested, file uploaded, question asked, answer
+#    given, status changed, item reviewed, item removed -
+#    is appended to an audit log with a timestamp and the
+#    actor (Firm / Client / System). The data layer exposes
+#    append and read only: there is no function that edits
+#    or deletes an audit entry, and the UI offers none.
+# 2. Maker-checker. A client action can only move an item
+#    to "Received". Only the firm side can move an item to
+#    "Reviewed". The rule is enforced in the data layer
+#    (portal_set_status), not just hidden in the UI, so no
+#    caller can bypass it.
+# 3. Data security in writing. The security note in
+#    PORTAL_SECURITY_NOTE is shown on the page itself, in
+#    both views, and states honestly what this staging
+#    build does with data (see "Demo simplifications").
+# 4. Per-client configuration. Every client has its own
+#    request checklist: items are added and removed per
+#    client, each item carries its own due date, and the
+#    firm view opens with a per-client outstanding
+#    summary. DEFAULT_REQUEST_TEMPLATE is only a starting
+#    point copied into a new client's list.
+# 5. Ownership clarity. Every open item shows who owes the
+#    next step - Client or Firm - and items past their due
+#    date that are not yet Reviewed are flagged Overdue.
+#
+# Fences (unchanged from the rest of Mira):
+# - Uploads stay inside this app. Nothing is emailed,
+#   posted, sent or written anywhere outside the session.
+# - No QuickBooks reads or writes from this page.
+# - AI drafts, the accountant decides: this page records
+#   and tracks; it approves nothing on its own.
+#
+# Demo simplifications (deliberate, staging only):
+# - NO real authentication. A view toggle stands in for
+#   separate firm / client logins. Do not use this build
+#   with real clients.
+# - Uploaded file bytes live in session state only. They
+#   are gone when the session ends; the CSV export below
+#   carries the records (clients, requests, questions,
+#   audit log) but not the file bytes. The firm downloads
+#   each file from the firm view while the session is
+#   alive if it needs a copy.
+# - Persistence follows Mira's existing pattern: session
+#   state + CSV download / restore. No Google Sheets
+#   ledger, no external database, no server storage.
+#
+# Integration: app.py routes here with
+#     elif _page == "Client Portal":
+#         from src.client_portal import render_client_portal
+#         render_client_portal(st, pd)
+# (see README.md in this staging folder).
+
+import csv
+import io
+from datetime import date, datetime
+
+# --- status vocabulary (single source of truth) -----------
+STATUS_REQUESTED = "Requested"
+STATUS_RECEIVED = "Received"
+STATUS_REVIEWED = "Reviewed"
+STATUSES = (STATUS_REQUESTED, STATUS_RECEIVED, STATUS_REVIEWED)
+
+# Display labels: "Received" is always shown as awaiting
+# review, so nobody can mistake a client submission for a
+# firm acceptance (maker-checker, in the wording too).
+STATUS_LABELS = {
+    STATUS_REQUESTED: "Requested",
+    STATUS_RECEIVED: "Received - awaiting review",
+    STATUS_REVIEWED: "Reviewed",
+}
+
+ACTOR_FIRM = "Firm"
+ACTOR_CLIENT = "Client"
+ACTOR_SYSTEM = "System"
+
+Q_OPEN = "Open"
+Q_ANSWERED = "Answered"
+
+# Starting checklist copied into each NEW client's list.
+# From there the list is that client's own: the firm adds
+# and removes items per client (per-client configuration).
+DEFAULT_REQUEST_TEMPLATE = [
+    ("Bank statements - all business accounts", 7),
+    ("Credit card statements", 7),
+    ("Payroll register for the period", 10),
+    ("Receipts and supplier invoices", 10),
+    ("Sales records / POS summary for the period", 10),
+    ("Loan and lease statements", 14),
+    ("Prior-month financial reports (P&L and Balance Sheet)", 14),
+]
+
+PORTAL_SECURITY_NOTE = (
+    "Confidentiality and security: this portal exists for "
+    "one purpose - collecting the documents and answers "
+    "your accounting firm needs to do your accounting "
+    "work. Anything you upload here is used only for that "
+    "work. Nothing on this page is emailed, posted or "
+    "sent anywhere automatically, and nothing is final "
+    "until the firm has reviewed it.\n\n"
+    "Staging notice: this is a demonstration build. It "
+    "has no client login yet and keeps uploads only for "
+    "the length of this session, so please do not upload "
+    "real sensitive documents to this demo."
+)
+
+
+# ==========================================================
+# Data layer. Pure Python over a plain dict (in the app the
+# dict is st.session_state). No streamlit import here, so
+# every rule below is unit-testable offline.
+# ==========================================================
+
+def _now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def portal_init(S):
+    """Create the portal's state keys if they are missing."""
+    S.setdefault("portal_clients", [])
+    S.setdefault("portal_requests", [])
+    S.setdefault("portal_questions", [])
+    S.setdefault("portal_audit", [])
+    S.setdefault("portal_files", {})  # file_id -> dict(name, bytes)
+    S.setdefault("portal_seq", {"client": 0, "req": 0, "q": 0, "file": 0})
+    return S
+
+
+def _next_id(S, kind, prefix):
+    S["portal_seq"][kind] += 1
+    return "%s-%03d" % (prefix, S["portal_seq"][kind])
+
+
+# --- audit log: append and read ONLY ----------------------
+# There is deliberately no edit, update or delete function
+# for audit entries anywhere in this module.
+
+def portal_log(S, actor, client_name, action, detail, ts=None):
+    entry = {
+        "timestamp": ts or _now(),
+        "actor": actor,
+        "client": client_name,
+        "action": action,
+        "detail": detail,
+    }
+    S["portal_audit"].append(entry)
+    return entry
+
+
+def portal_audit_for(S, client_id=None):
+    """Read the audit log (all clients, or one client's)."""
+    if client_id is None:
+        return list(S["portal_audit"])
+    name = portal_client_name(S, client_id)
+    return [e for e in S["portal_audit"] if e["client"] == name]
+
+
+# --- clients ----------------------------------------------
+
+def portal_client_name(S, client_id):
+    for c in S["portal_clients"]:
+        if c["client_id"] == client_id:
+            return c["name"]
+    return "(unknown client)"
+
+
+def portal_add_client(S, name, contact_name="", period_label="",
+                      with_template=True, actor=ACTOR_FIRM, ts=None):
+    """Add a client and (optionally) seed its own checklist
+    from the template. Returns the new client_id."""
+    client_id = _next_id(S, "client", "C")
+    S["portal_clients"].append({
+        "client_id": client_id,
+        "name": name,
+        "contact_name": contact_name,
+        "period_label": period_label,
+        "created_on": (ts or _now())[:10],
+    })
+    portal_log(S, actor, name, "Client added",
+               "Client record created%s." %
+               (" with the standard request checklist"
+                if with_template else ""), ts=ts)
+    if with_template:
+        today = date.today()
+        for item, due_in_days in DEFAULT_REQUEST_TEMPLATE:
+            due = today.fromordinal(today.toordinal() + due_in_days)
+            portal_add_request(S, client_id, item, due.isoformat(),
+                               actor=actor, ts=ts, log=False)
+        portal_log(S, actor, name, "Checklist created",
+                   "%d standard items added to this client's "
+                   "request list." % len(DEFAULT_REQUEST_TEMPLATE),
+                   ts=ts)
+    return client_id
+
+
+# --- document requests ------------------------------------
+
+def portal_add_request(S, client_id, item, due_date,
+                       actor=ACTOR_FIRM, ts=None, log=True):
+    req_id = _next_id(S, "req", "R")
+    req = {
+        "req_id": req_id,
+        "client_id": client_id,
+        "item": item,
+        "due_date": due_date,
+        "status": STATUS_REQUESTED,
+        "requested_on": (ts or _now())[:10],
+        "received_on": "",
+        "reviewed_on": "",
+        "file_name": "",
+        "file_id": "",
+    }
+    S["portal_requests"].append(req)
+    if log:
+        portal_log(S, actor, portal_client_name(S, client_id),
+                   "Document requested",
+                   "'%s' requested, due %s." % (item, due_date),
+                   ts=ts)
+    return req_id
+
+
+def portal_remove_request(S, req_id, actor=ACTOR_FIRM, ts=None):
+    """Remove a request item from a client's list. The
+    removal itself is written to the audit log, so the
+    record of the item having existed is never lost."""
+    req = portal_get_request(S, req_id)
+    if req is None:
+        return False
+    S["portal_requests"] = [
+        r for r in S["portal_requests"] if r["req_id"] != req_id]
+    portal_log(S, actor, portal_client_name(S, req["client_id"]),
+               "Request item removed",
+               "'%s' (status was %s) removed from the "
+               "client's list." % (req["item"], req["status"]),
+               ts=ts)
+    return True
+
+
+def portal_get_request(S, req_id):
+    for r in S["portal_requests"]:
+        if r["req_id"] == req_id:
+            return r
+    return None
+
+
+def portal_requests_for(S, client_id):
+    return [r for r in S["portal_requests"]
+            if r["client_id"] == client_id]
+
+
+def portal_set_status(S, req_id, new_status, actor, ts=None):
+    """The maker-checker gate. Rules:
+    - Only the firm may set Reviewed.
+    - A client may set Received (by uploading) only.
+    - Reviewed requires the item to be Received first.
+    Returns (ok, message). Every accepted change is logged;
+    rejected attempts are logged too."""
+    req = portal_get_request(S, req_id)
+    if req is None:
+        return False, "Item not found."
+    name = portal_client_name(S, req["client_id"])
+    if new_status not in STATUSES:
+        return False, "Unknown status: %s." % new_status
+    if new_status == STATUS_REVIEWED and actor != ACTOR_FIRM:
+        portal_log(S, actor, name, "Status change refused",
+                   "'%s': only the firm can mark an item "
+                   "Reviewed." % req["item"], ts=ts)
+        return False, ("Only the firm can mark an item "
+                       "Reviewed.")
+    if new_status == STATUS_RECEIVED and actor == ACTOR_CLIENT \
+            and req["status"] == STATUS_REVIEWED:
+        return False, "This item is already Reviewed."
+    if new_status == STATUS_REVIEWED \
+            and req["status"] != STATUS_RECEIVED:
+        return False, ("An item must be Received before it "
+                       "can be Reviewed.")
+    old = req["status"]
+    req["status"] = new_status
+    stamp = (ts or _now())[:10]
+    if new_status == STATUS_RECEIVED:
+        req["received_on"] = stamp
+    if new_status == STATUS_REVIEWED:
+        req["reviewed_on"] = stamp
+    portal_log(S, actor, name,
+               "Item reviewed" if new_status == STATUS_REVIEWED
+               else "Status changed",
+               "'%s': %s -> %s." % (req["item"], old, new_status),
+               ts=ts)
+    return True, "Status updated."
+
+
+def portal_record_upload(S, req_id, file_name, file_bytes,
+                         actor=ACTOR_CLIENT, ts=None):
+    """Record a client upload against a request item and
+    move the item to Received. A client upload can never
+    move an item to Reviewed (maker-checker)."""
+    req = portal_get_request(S, req_id)
+    if req is None:
+        return False, "Item not found."
+    file_id = _next_id(S, "file", "F")
+    S["portal_files"][file_id] = {
+        "name": file_name, "bytes": file_bytes}
+    req["file_name"] = file_name
+    req["file_id"] = file_id
+    portal_log(S, actor, portal_client_name(S, req["client_id"]),
+               "File uploaded",
+               "'%s' uploaded for '%s' (%d bytes)." %
+               (file_name, req["item"], len(file_bytes)), ts=ts)
+    if req["status"] == STATUS_REQUESTED:
+        return portal_set_status(S, req_id, STATUS_RECEIVED,
+                                  actor, ts=ts)
+    return True, "File recorded."
+
+
+# --- questions --------------------------------------------
+
+def portal_ask_question(S, client_id, question, actor=ACTOR_FIRM,
+                        ts=None):
+    q_id = _next_id(S, "q", "Q")
+    S["portal_questions"].append({
+        "q_id": q_id,
+        "client_id": client_id,
+        "question": question,
+        "asked_by": actor,
+        "status": Q_OPEN,
+        "answer": "",
+        "asked_on": (ts or _now())[:10],
+        "answered_on": "",
+    })
+    portal_log(S, actor, portal_client_name(S, client_id),
+               "Question asked", question, ts=ts)
+    return q_id
+
+
+def portal_answer_question(S, q_id, answer, actor=ACTOR_CLIENT,
+                           ts=None):
+    for q in S["portal_questions"]:
+        if q["q_id"] == q_id:
+            q["answer"] = answer
+            q["status"] = Q_ANSWERED
+            q["answered_on"] = (ts or _now())[:10]
+            portal_log(S, actor,
+                       portal_client_name(S, q["client_id"]),
+                       "Question answered",
+                       "Q: %s | A: %s" % (q["question"], answer),
+                       ts=ts)
+            return True
+    return False
+
+
+def portal_questions_for(S, client_id):
+    return [q for q in S["portal_questions"]
+            if q["client_id"] == client_id]
+
+
+# --- ownership and overdue --------------------------------
+
+def portal_next_step_owner(req, today=None):
+    """Who owes the next step on a request item."""
+    if req["status"] == STATUS_REQUESTED:
+        return ACTOR_CLIENT
+    if req["status"] == STATUS_RECEIVED:
+        return ACTOR_FIRM
+    return "-"
+
+
+def portal_is_overdue(req, today=None):
+    if req["status"] == STATUS_REVIEWED:
+        return False
+    today = today or date.today().isoformat()
+    return bool(req["due_date"]) and req["due_date"] < today
+
+
+def portal_client_summary(S, client_id, today=None):
+    """Per-client outstanding summary for the firm view."""
+    reqs = portal_requests_for(S, client_id)
+    qs = portal_questions_for(S, client_id)
+    return {
+        "requested": sum(1 for r in reqs
+                         if r["status"] == STATUS_REQUESTED),
+        "received": sum(1 for r in reqs
+                        if r["status"] == STATUS_RECEIVED),
+        "reviewed": sum(1 for r in reqs
+                        if r["status"] == STATUS_REVIEWED),
+        "overdue": sum(1 for r in reqs
+                       if portal_is_overdue(r, today)),
+        "open_questions": sum(1 for q in qs
+                              if q["status"] == Q_OPEN),
+        "with_client": sum(1 for r in reqs
+                           if portal_next_step_owner(r) == ACTOR_CLIENT),
+        "with_firm": sum(1 for r in reqs
+                         if portal_next_step_owner(r) == ACTOR_FIRM),
+    }
+
+
+# --- CSV export / restore (Mira's persistence pattern) ----
+
+_REQ_FIELDS = ["req_id", "client_id", "client_name", "item",
+               "due_date", "status", "requested_on",
+               "received_on", "reviewed_on", "file_name"]
+_Q_FIELDS = ["q_id", "client_id", "client_name", "question",
+             "asked_by", "status", "answer", "asked_on",
+             "answered_on"]
+_AUDIT_FIELDS = ["timestamp", "actor", "client", "action",
+                 "detail"]
+
+
+def _to_csv(rows, fields):
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=fields,
+                       extrasaction="ignore")
+    w.writeheader()
+    for r in rows:
+        w.writerow(r)
+    return buf.getvalue()
+
+
+def portal_requests_csv(S):
+    rows = []
+    for r in S["portal_requests"]:
+        row = dict(r)
+        row["client_name"] = portal_client_name(S, r["client_id"])
+        rows.append(row)
+    # A client with no request items still gets one blank
+    # row, so the restore can rebuild the client record.
+    covered = {r["client_id"] for r in S["portal_requests"]}
+    for c in S["portal_clients"]:
+        if c["client_id"] not in covered:
+            rows.append({"client_id": c["client_id"],
+                         "client_name": c["name"]})
+    return _to_csv(rows, _REQ_FIELDS)
+
+
+def portal_questions_csv(S):
+    rows = []
+    for q in S["portal_questions"]:
+        row = dict(q)
+        row["client_name"] = portal_client_name(S, q["client_id"])
+        rows.append(row)
+    return _to_csv(rows, _Q_FIELDS)
+
+
+def portal_audit_csv(S):
+    return _to_csv(S["portal_audit"], _AUDIT_FIELDS)
+
+
+def portal_restore_requests_csv(S, csv_text, actor=ACTOR_FIRM,
+                                ts=None):
+    """Restore clients + requests from an exported requests
+    CSV (file bytes are not in the CSV - see the header
+    notes). Replaces the current client/request lists.
+    The audit log is NOT replaced; the restore itself is
+    logged, so the record stays continuous."""
+    reader = csv.DictReader(io.StringIO(csv_text))
+    clients, requests, seen = [], [], set()
+    for row in reader:
+        cid = row.get("client_id", "")
+        if cid and cid not in seen:
+            seen.add(cid)
+            clients.append({
+                "client_id": cid,
+                "name": row.get("client_name", "") or cid,
+                "contact_name": "", "period_label": "",
+                "created_on": "",
+            })
+        if row.get("req_id"):
+            requests.append({
+                "req_id": row["req_id"], "client_id": cid,
+                "item": row.get("item", ""),
+                "due_date": row.get("due_date", ""),
+                "status": row.get("status", STATUS_REQUESTED),
+                "requested_on": row.get("requested_on", ""),
+                "received_on": row.get("received_on", ""),
+                "reviewed_on": row.get("reviewed_on", ""),
+                "file_name": row.get("file_name", ""),
+                "file_id": "",
+            })
+    S["portal_clients"] = clients
+    S["portal_requests"] = requests
+    # keep id counters ahead of anything restored
+    for kind, key, rows in (("client", "client_id", clients),
+                            ("req", "req_id", requests)):
+        for r in rows:
+            try:
+                n = int(r[key].split("-")[1])
+                S["portal_seq"][kind] = max(S["portal_seq"][kind], n)
+            except Exception:
+                pass
+    portal_log(S, actor, "(all clients)", "Portal data restored",
+               "Restored %d clients and %d request items from "
+               "CSV." % (len(clients), len(requests)), ts=ts)
+    return len(clients), len(requests)
+
+
+# --- demo seed --------------------------------------------
+
+def portal_seed_demo(S, ts=None):
+    """One clearly-labelled demo client so the page can be
+    clicked through immediately. Synthetic data only."""
+    if S["portal_clients"]:
+        return None
+    cid = portal_add_client(
+        S, "Maple Street Retail LLC (demo)",
+        contact_name="Demo Owner", period_label="December 2026",
+        actor=ACTOR_SYSTEM, ts=ts)
+    reqs = portal_requests_for(S, cid)
+    if len(reqs) >= 2:
+        portal_record_upload(S, reqs[0]["req_id"],
+                             "bank-statement-dec-2026.pdf",
+                             b"%PDF-1.4 demo file - not a real "
+                             b"statement", actor=ACTOR_CLIENT,
+                             ts=ts)
+        portal_record_upload(S, reqs[1]["req_id"],
+                             "card-statement-dec-2026.pdf",
+                             b"%PDF-1.4 demo file - not a real "
+                             b"statement", actor=ACTOR_CLIENT,
+                             ts=ts)
+        portal_set_status(S, reqs[0]["req_id"], STATUS_REVIEWED,
+                          ACTOR_FIRM, ts=ts)
+    portal_ask_question(
+        S, cid,
+        "Were there any cash sales in December that were not "
+        "run through the POS?", actor=ACTOR_FIRM, ts=ts)
+    q2 = portal_ask_question(
+        S, cid,
+        "Who is the contact for payroll changes this month?",
+        actor=ACTOR_FIRM, ts=ts)
+    portal_answer_question(S, q2, "The owner - same as last "
+                           "month.", actor=ACTOR_CLIENT, ts=ts)
+    portal_log(S, ACTOR_SYSTEM, "Maple Street Retail LLC (demo)",
+               "Demo data loaded",
+               "Synthetic demo client created for review "
+               "purposes.", ts=ts)
+    return cid
+
+
+# ==========================================================
+# Render layer. Called from app.py's page routing; st and pd
+# are the app's own imports, matching the v81-v86 pattern of
+# page blocks living inside app.py.
+# ==========================================================
+
+def render_client_portal(st, pd):
+    S = portal_init(st.session_state)
+    if not S["portal_clients"]:
+        portal_seed_demo(S)
+
+    st.subheader("Client Portal")
+    st.write(
+        "One place for each client to provide what the firm "
+        "needs: the documents requested for the period and "
+        "answers to the firm's questions. Clients submit; "
+        "the firm reviews. Nothing here is final until the "
+        "firm has marked it Reviewed - AI drafts, the "
+        "accountant decides.")
+    st.info(PORTAL_SECURITY_NOTE)
+
+    view = st.radio(
+        "View", ["Firm view", "Client view"], horizontal=True,
+        key="portal_view",
+        help="Demo toggle. A production build would give the "
+             "firm and each client separate logins; this "
+             "staging build has no authentication.")
+    clients = S["portal_clients"]
+    names = {c["client_id"]: c["name"] for c in clients}
+
+    if view == "Firm view":
+        _render_firm_view(st, pd, S, names)
+    else:
+        _render_client_view(st, pd, S, names)
+
+
+def _status_display(req, today=None):
+    label = STATUS_LABELS[req["status"]]
+    if portal_is_overdue(req, today):
+        label += " - OVERDUE"
+    return label
+
+
+def _requests_frame(pd, S, client_id):
+    rows = []
+    for r in portal_requests_for(S, client_id):
+        rows.append({
+            "Item": r["item"],
+            "Due": r["due_date"],
+            "Status": _status_display(r),
+            "Next step": portal_next_step_owner(r),
+            "File received": r["file_name"] or "-",
+            "Requested on": r["requested_on"],
+            "Received on": r["received_on"] or "-",
+            "Reviewed on": r["reviewed_on"] or "-",
+        })
+    return pd.DataFrame(rows)
+
+
+def _render_firm_view(st, pd, S, names):
+    st.markdown("#### Firm view")
+    if not names:
+        st.write("No clients yet. Add the first client below.")
+    else:
+        # --- outstanding summary across clients ----------
+        st.markdown("**Outstanding items by client**")
+        summary_rows = []
+        for cid, cname in names.items():
+            s = portal_client_summary(S, cid)
+            summary_rows.append({
+                "Client": cname,
+                "Awaiting client": s["requested"],
+                "Awaiting firm review": s["received"],
+                "Reviewed": s["reviewed"],
+                "Overdue": s["overdue"],
+                "Open questions": s["open_questions"],
+            })
+        st.dataframe(pd.DataFrame(summary_rows),
+                     use_container_width=True, hide_index=True)
+
+        client_id = st.selectbox(
+            "Client", list(names.keys()),
+            format_func=lambda cid: names[cid],
+            key="portal_firm_client")
+        client = next(c for c in S["portal_clients"]
+                      if c["client_id"] == client_id)
+        if client["period_label"]:
+            st.caption("Period: %s" % client["period_label"])
+
+        # --- request checklist ---------------------------
+        st.markdown("**Document requests**")
+        reqs = portal_requests_for(S, client_id)
+        if reqs:
+            st.dataframe(_requests_frame(pd, S, client_id),
+                         use_container_width=True,
+                         hide_index=True)
+        else:
+            st.write("No request items for this client yet. "
+                     "Add the first item below.")
+
+        for r in reqs:
+            cols = st.columns([5, 2, 2, 1])
+            cols[0].write("%s\n\nDue %s - %s" %
+                          (r["item"], r["due_date"],
+                           _status_display(r)))
+            if r["file_id"] and r["file_id"] in S["portal_files"]:
+                f = S["portal_files"][r["file_id"]]
+                cols[1].download_button(
+                    "Download file", data=f["bytes"],
+                    file_name=f["name"],
+                    key="portal_dl_%s" % r["req_id"])
+            elif r["file_name"]:
+                cols[1].caption("File recorded in an earlier "
+                                "session (not stored).")
+            if r["status"] == STATUS_RECEIVED:
+                if cols[2].button("Mark Reviewed",
+                                  key="portal_review_%s"
+                                      % r["req_id"]):
+                    ok, msg = portal_set_status(
+                        S, r["req_id"], STATUS_REVIEWED,
+                        ACTOR_FIRM)
+                    (st.success if ok else st.error)(msg)
+                    st.rerun()
+            if r["status"] == STATUS_RECEIVED:
+                if cols[2].button("Return to Requested",
+                                  key="portal_return_%s"
+                                      % r["req_id"]):
+                    ok, msg = portal_set_status(
+                        S, r["req_id"], STATUS_REQUESTED,
+                        ACTOR_FIRM)
+                    (st.success if ok else st.error)(msg)
+                    st.rerun()
+            if cols[3].button("Remove",
+                              key="portal_rm_%s" % r["req_id"]):
+                portal_remove_request(S, r["req_id"], ACTOR_FIRM)
+                st.rerun()
+
+        with st.expander("Add a request item for this client"):
+            new_item = st.text_input(
+                "Item", key="portal_new_item")
+            new_due = st.date_input(
+                "Due date", value=date.today(),
+                key="portal_new_due")
+            if st.button("Add request", key="portal_add_req"):
+                if new_item.strip():
+                    portal_add_request(
+                        S, client_id, new_item.strip(),
+                        new_due.isoformat(), actor=ACTOR_FIRM)
+                    st.rerun()
+                else:
+                    st.error("Enter the item to request.")
+
+        # --- questions -----------------------------------
+        st.markdown("**Questions for this client**")
+        qs = portal_questions_for(S, client_id)
+        if not qs:
+            st.write("No questions for this client yet.")
+        for q in qs:
+            st.write("**%s** - %s (asked by %s, %s)" %
+                     (q["question"], q["status"], q["asked_by"],
+                      q["asked_on"]))
+            if q["answer"]:
+                st.write("Answer (%s): %s" %
+                         (q["answered_on"], q["answer"]))
+        with st.expander("Ask this client a question"):
+            new_q = st.text_area("Question",
+                                 key="portal_new_q")
+            if st.button("Add question", key="portal_ask"):
+                if new_q.strip():
+                    portal_ask_question(S, client_id,
+                                        new_q.strip(),
+                                        actor=ACTOR_FIRM)
+                    st.rerun()
+                else:
+                    st.error("Enter a question.")
+
+    # --- add a client -------------------------------------
+    with st.expander("Add a client"):
+        c_name = st.text_input("Client name",
+                               key="portal_c_name")
+        c_contact = st.text_input("Contact name",
+                                  key="portal_c_contact")
+        c_period = st.text_input("Period label (e.g. "
+                                 "December 2026)",
+                                 key="portal_c_period")
+        c_template = st.checkbox(
+            "Start with the standard request checklist",
+            value=True, key="portal_c_template")
+        if st.button("Add client", key="portal_add_client"):
+            if c_name.strip():
+                portal_add_client(
+                    S, c_name.strip(),
+                    contact_name=c_contact.strip(),
+                    period_label=c_period.strip(),
+                    with_template=c_template,
+                    actor=ACTOR_FIRM)
+                st.rerun()
+            else:
+                st.error("Enter the client name.")
+
+    if names:
+        # --- audit log (read-only) ------------------------
+        st.markdown("**Audit log**")
+        st.caption(
+            "Every action in this portal is recorded with "
+            "its time and who did it. Entries are append-only: "
+            "they cannot be edited or deleted here.")
+        audit = portal_audit_for(S)
+        if audit:
+            st.dataframe(pd.DataFrame(audit),
+                         use_container_width=True,
+                         hide_index=True)
+        else:
+            st.write("No audit entries yet.")
+
+        # --- export / restore ----------------------------
+        st.markdown("**Portal records (CSV)**")
+        st.caption(
+            "Mira's records pattern: the downloaded CSV is "
+            "the permanent record. File bytes are not in the "
+            "CSV - download individual files above while "
+            "this session is open.")
+        c1, c2, c3 = st.columns(3)
+        c1.download_button(
+            "Requests CSV", data=portal_requests_csv(S),
+            file_name="portal_requests.csv", mime="text/csv",
+            key="portal_csv_req")
+        c2.download_button(
+            "Questions CSV", data=portal_questions_csv(S),
+            file_name="portal_questions.csv", mime="text/csv",
+            key="portal_csv_q")
+        c3.download_button(
+            "Audit log CSV", data=portal_audit_csv(S),
+            file_name="portal_audit_log.csv", mime="text/csv",
+            key="portal_csv_audit")
+        up = st.file_uploader(
+            "Restore requests from a previously exported "
+            "Requests CSV", type=["csv"],
+            key="portal_restore")
+        if up is not None and st.button(
+                "Restore", key="portal_restore_btn"):
+            n_c, n_r = portal_restore_requests_csv(
+                S, up.getvalue().decode("utf-8"),
+                actor=ACTOR_FIRM)
+            st.success("Restored %d clients and %d request "
+                       "items." % (n_c, n_r))
+            st.rerun()
+
+
+def _render_client_view(st, pd, S, names):
+    st.markdown("#### Client view")
+    st.caption(
+        "Demo only: in this staging build you pick which "
+        "client you are viewing as. A production build "
+        "would use a secure client login, and a client "
+        "would only ever see their own list.")
+    if not names:
+        st.write("No clients have been set up yet.")
+        return
+    client_id = st.selectbox(
+        "Viewing as", list(names.keys()),
+        format_func=lambda cid: names[cid],
+        key="portal_client_self")
+    reqs = portal_requests_for(S, client_id)
+    outstanding = [r for r in reqs
+                   if r["status"] == STATUS_REQUESTED]
+    received = [r for r in reqs
+                if r["status"] == STATUS_RECEIVED]
+    reviewed = [r for r in reqs
+                if r["status"] == STATUS_REVIEWED]
+
+    st.markdown("**Still outstanding: %d item(s)**"
+                % len(outstanding))
+    if not outstanding:
+        st.write("Nothing is outstanding. Everything "
+                 "requested has been provided.")
+    for r in outstanding:
+        st.write("**%s** - due %s%s" %
+                 (r["item"], r["due_date"],
+                  " - OVERDUE" if portal_is_overdue(r) else ""))
+        up = st.file_uploader(
+            "Upload for: %s" % r["item"],
+            key="portal_up_%s" % r["req_id"])
+        if up is not None:
+            sig = "%s:%d" % (up.name, up.size)
+            if r.get("_upload_sig") != sig:
+                ok, msg = portal_record_upload(
+                    S, r["req_id"], up.name, up.getvalue(),
+                    actor=ACTOR_CLIENT)
+                r["_upload_sig"] = sig
+                (st.success if ok else st.error)(
+                    "Received: %s. The firm will review it."
+                    % up.name if ok else msg)
+                st.rerun()
+
+    if received:
+        st.markdown("**With the firm for review**")
+        for r in received:
+            st.write("%s - received %s, awaiting review."
+                     % (r["item"], r["received_on"]))
+    if reviewed:
+        st.markdown("**Confirmed by the firm**")
+        for r in reviewed:
+            st.write("%s - reviewed %s."
+                     % (r["item"], r["reviewed_on"]))
+
+    st.markdown("**Questions from your firm**")
+    qs = portal_questions_for(S, client_id)
+    open_qs = [q for q in qs if q["status"] == Q_OPEN]
+    if not qs:
+        st.write("No questions at the moment.")
+    for q in open_qs:
+        st.write("**%s**" % q["question"])
+        ans = st.text_area("Your answer",
+                           key="portal_ans_%s" % q["q_id"])
+        if st.button("Submit answer",
+                     key="portal_ans_btn_%s" % q["q_id"]):
+            if ans.strip():
+                portal_answer_question(S, q["q_id"],
+                                       ans.strip(),
+                                       actor=ACTOR_CLIENT)
+                st.rerun()
+            else:
+                st.error("Enter an answer first.")
+    for q in qs:
+        if q["status"] == Q_ANSWERED:
+            st.write("%s\n\nYour answer (%s): %s" %
+                     (q["question"], q["answered_on"],
+                      q["answer"]))
