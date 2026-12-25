@@ -1,6 +1,17 @@
-# --- v88: Client Portal -----------------------------------
+# --- v89: Client Portal -----------------------------------
 # STAGING BUILD - demo only. This module is NOT live.
-# (v87 is the live version; v88 is staged for review.)
+# (v88 is the live version; v89 is staged for review.)
+#
+# v89 change - DESIGN ONLY. The render layer is simplified:
+# a one-line security banner with the full note behind a
+# collapsed expander, a clean header (client, period, one
+# outstanding-count line), the request list as one tidy
+# table with a status label per item, questions grouped in
+# one block per view, and the audit log + CSV records moved
+# behind a collapsed "Records" expander in the firm view.
+# The data layer, CSV formats, fences, audit log and
+# maker-checker rules below are IDENTICAL to v88 - only
+# presentation changed.
 #
 # Purpose: one place where a client uploads the documents
 # the firm asked for and answers the firm's questions -
@@ -123,6 +134,15 @@ PORTAL_SECURITY_NOTE = (
     "has no client login yet and keeps uploads only for "
     "the length of this session, so please do not upload "
     "real sensitive documents to this demo."
+)
+
+# v89: the one-line banner shown at the top of the page.
+# The full note above stays available behind a collapsed
+# expander ("Full confidentiality and security note").
+PORTAL_SECURITY_BANNER = (
+    "Confidentiality and security: anything provided here "
+    "is used only for your accounting work, and nothing "
+    "is sent anywhere automatically."
 )
 
 
@@ -649,16 +669,13 @@ def render_client_portal(st, pd):
         portal_seed_demo(S)
 
     st.subheader("Client Portal")
-    st.write(
-        "One place for each client to provide what the firm "
-        "needs: the documents requested for the period and "
-        "answers to the firm's questions. The client can "
-        "also ask the firm questions here, and the firm "
-        "answers them in the same place. Clients submit; "
-        "the firm reviews. Nothing here is final until the "
-        "firm has marked it Reviewed - AI drafts, the "
-        "accountant decides.")
-    st.info(PORTAL_SECURITY_NOTE)
+    st.caption("Clients submit; the firm reviews. Nothing "
+               "is final until the firm has marked it "
+               "Reviewed - AI drafts, the accountant decides.")
+    st.info(PORTAL_SECURITY_BANNER)
+    with st.expander("Full confidentiality and security "
+                     "note"):
+        st.write(PORTAL_SECURITY_NOTE)
 
     view = st.radio(
         "View", ["Firm view", "Client view"], horizontal=True,
@@ -691,9 +708,6 @@ def _requests_frame(pd, S, client_id):
             "Status": _status_display(r),
             "Next step": portal_next_step_owner(r),
             "File received": r["file_name"] or "-",
-            "Requested on": r["requested_on"],
-            "Received on": r["received_on"] or "-",
-            "Reviewed on": r["reviewed_on"] or "-",
         })
     return pd.DataFrame(rows)
 
@@ -728,8 +742,15 @@ def _render_firm_view(st, pd, S, names):
             key="portal_firm_client")
         client = next(c for c in S["portal_clients"]
                       if c["client_id"] == client_id)
-        if client["period_label"]:
-            st.caption("Period: %s" % client["period_label"])
+        cs = portal_client_summary(S, client_id)
+        st.markdown("#### %s" % client["name"])
+        _period = ("Period: %s · " % client["period_label"]
+                   ) if client["period_label"] else ""
+        st.caption(
+            "%s%d awaiting the client, %d awaiting review, "
+            "%d reviewed, %d overdue." % (
+                _period, cs["requested"], cs["received"],
+                cs["reviewed"], cs["overdue"]))
 
         # --- request checklist ---------------------------
         st.markdown("**Document requests**")
@@ -744,7 +765,7 @@ def _render_firm_view(st, pd, S, names):
 
         for r in reqs:
             cols = st.columns([5, 2, 2, 1])
-            cols[0].write("%s\n\nDue %s - %s" %
+            cols[0].write("**%s** · due %s · %s" %
                           (r["item"], r["due_date"],
                            _status_display(r)))
             if r["file_id"] and r["file_id"] in S["portal_files"]:
@@ -874,52 +895,59 @@ def _render_firm_view(st, pd, S, names):
                 st.error("Enter the client name.")
 
     if names:
-        # --- audit log (read-only) ------------------------
-        st.markdown("**Audit log**")
-        st.caption(
-            "Every action in this portal is recorded with "
-            "its time and who did it. Entries are append-only: "
-            "they cannot be edited or deleted here.")
-        audit = portal_audit_for(S)
-        if audit:
-            st.dataframe(pd.DataFrame(audit),
-                         use_container_width=True,
-                         hide_index=True)
-        else:
-            st.write("No audit entries yet.")
+        # --- records: audit log + CSV (collapsed) ----
+        with st.expander("Records - audit log and CSV "
+                         "export / restore"):
+            _render_records(st, pd, S)
 
-        # --- export / restore ----------------------------
-        st.markdown("**Portal records (CSV)**")
-        st.caption(
-            "Mira's records pattern: the downloaded CSV is "
-            "the permanent record. File bytes are not in the "
-            "CSV - download individual files above while "
-            "this session is open.")
-        c1, c2, c3 = st.columns(3)
-        c1.download_button(
-            "Requests CSV", data=portal_requests_csv(S),
-            file_name="portal_requests.csv", mime="text/csv",
-            key="portal_csv_req")
-        c2.download_button(
-            "Questions CSV", data=portal_questions_csv(S),
-            file_name="portal_questions.csv", mime="text/csv",
-            key="portal_csv_q")
-        c3.download_button(
-            "Audit log CSV", data=portal_audit_csv(S),
-            file_name="portal_audit_log.csv", mime="text/csv",
-            key="portal_csv_audit")
-        up = st.file_uploader(
-            "Restore requests from a previously exported "
-            "Requests CSV", type=["csv"],
-            key="portal_restore")
-        if up is not None and st.button(
-                "Restore", key="portal_restore_btn"):
-            n_c, n_r = portal_restore_requests_csv(
-                S, up.getvalue().decode("utf-8"),
-                actor=ACTOR_FIRM)
-            st.success("Restored %d clients and %d request "
-                       "items." % (n_c, n_r))
-            st.rerun()
+
+def _render_records(st, pd, S):
+    # --- audit log (read-only) ------------------------
+    st.markdown("**Audit log**")
+    st.caption(
+        "Every action in this portal is recorded with "
+        "its time and who did it. Entries are append-only: "
+        "they cannot be edited or deleted here.")
+    audit = portal_audit_for(S)
+    if audit:
+        st.dataframe(pd.DataFrame(audit),
+                     use_container_width=True,
+                     hide_index=True)
+    else:
+        st.write("No audit entries yet.")
+
+    # --- export / restore ----------------------------
+    st.markdown("**Portal records (CSV)**")
+    st.caption(
+        "Mira's records pattern: the downloaded CSV is "
+        "the permanent record. File bytes are not in the "
+        "CSV - download individual files above while "
+        "this session is open.")
+    c1, c2, c3 = st.columns(3)
+    c1.download_button(
+        "Requests CSV", data=portal_requests_csv(S),
+        file_name="portal_requests.csv", mime="text/csv",
+        key="portal_csv_req")
+    c2.download_button(
+        "Questions CSV", data=portal_questions_csv(S),
+        file_name="portal_questions.csv", mime="text/csv",
+        key="portal_csv_q")
+    c3.download_button(
+        "Audit log CSV", data=portal_audit_csv(S),
+        file_name="portal_audit_log.csv", mime="text/csv",
+        key="portal_csv_audit")
+    up = st.file_uploader(
+        "Restore requests from a previously exported "
+        "Requests CSV", type=["csv"],
+        key="portal_restore")
+    if up is not None and st.button(
+            "Restore", key="portal_restore_btn"):
+        n_c, n_r = portal_restore_requests_csv(
+            S, up.getvalue().decode("utf-8"),
+            actor=ACTOR_FIRM)
+        st.success("Restored %d clients and %d request "
+                   "items." % (n_c, n_r))
+        st.rerun()
 
 
 def _render_client_view(st, pd, S, names):
@@ -968,16 +996,23 @@ def _render_client_view(st, pd, S, names):
                     % up.name if ok else msg)
                 st.rerun()
 
-    if received:
-        st.markdown("**With the firm for review**")
+    if received or reviewed:
+        st.markdown("**With the firm**")
+        rows = []
         for r in received:
-            st.write("%s - received %s, awaiting review."
-                     % (r["item"], r["received_on"]))
-    if reviewed:
-        st.markdown("**Confirmed by the firm**")
+            rows.append({
+                "Item": r["item"],
+                "Status": STATUS_LABELS[STATUS_RECEIVED],
+                "Date": r["received_on"] or "-",
+            })
         for r in reviewed:
-            st.write("%s - reviewed %s."
-                     % (r["item"], r["reviewed_on"]))
+            rows.append({
+                "Item": r["item"],
+                "Status": STATUS_LABELS[STATUS_REVIEWED],
+                "Date": r["reviewed_on"] or "-",
+            })
+        st.dataframe(pd.DataFrame(rows),
+                     use_container_width=True, hide_index=True)
 
     st.markdown("**Questions from your firm**")
     qs = portal_questions_for(S, client_id, asked_by=ACTOR_FIRM)
