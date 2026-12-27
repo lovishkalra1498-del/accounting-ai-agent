@@ -17,6 +17,15 @@ from src.reconcile import tie_out, aging
 
 st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="centered")
 
+# --- v93: optional social-login gate (Google / Microsoft via
+# Streamlit's built-in OIDC auth). Inert - a complete no-op - until
+# the [auth] block exists in Streamlit Secrets, so the app behaves
+# exactly as before until sign-in is switched on. See
+# src/auth_gate.py. ---
+from src.auth_gate import enforce_login as _enforce_login
+
+_enforce_login()
+
 # --- v3.2: the old hero banner is gone - the
 # mockup top banner below the sidebar nav is
 # the only header now. ---
