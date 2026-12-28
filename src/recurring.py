@@ -1,17 +1,5 @@
 import pandas as pd
 
-# --- v2.6 hardening: one bad recurring row must never crash ---
-# the app. LAST_SKIPPED collects the item name of every row
-# make_journals() skipped on its most recent run (missing or
-# blank debit/credit account, or an amount that is not a
-# number). app.py reads it right after calling make_journals()
-# and warns the user. It is mutated in place (never rebound),
-# so any imported reference stays current. make_journals()
-# still returns just a DataFrame, so src/report.py - the other
-# caller - is unaffected.
-LAST_SKIPPED = []
-
-
 def _usable_account(value):
     """True only for a present, non-blank account name."""
     if value is None:
@@ -25,8 +13,13 @@ def _usable_account(value):
 
 
 def make_journals(path="data/recurring.csv"):
-    df = pd.read_csv(path)
-    LAST_SKIPPED.clear()
+    """Draft journals from a recurring list (path or buffer).
+    None = no list, so no journals. Skipped item names travel on
+    the result as .attrs["skipped"], private to this call."""
+    columns = ["item", "debit_account", "credit_account",
+               "amount", "note"]
+    skipped = []
+    df = pd.DataFrame() if path is None else pd.read_csv(path)
     has_debit = "account_debit" in df.columns
     has_credit = "account_credit" in df.columns
     rows = []
@@ -34,12 +27,12 @@ def make_journals(path="data/recurring.csv"):
         debit = r["account_debit"] if has_debit else None
         credit = r["account_credit"] if has_credit else None
         if not _usable_account(debit) or not _usable_account(credit):
-            LAST_SKIPPED.append(str(r.get("item", "(unnamed row)")))
+            skipped.append(str(r.get("item", "(unnamed row)")))
             continue
         try:
             amount = round(float(r["monthly_amount"]), 2)
         except (KeyError, TypeError, ValueError):
-            LAST_SKIPPED.append(str(r.get("item", "(unnamed row)")))
+            skipped.append(str(r.get("item", "(unnamed row)")))
             continue
         rows.append({
             "item": r["item"],
@@ -48,7 +41,9 @@ def make_journals(path="data/recurring.csv"):
             "amount": amount,
             "note": "Draft - please review before posting",
         })
-    return pd.DataFrame(rows)
+    out = pd.DataFrame(rows, columns=columns)
+    out.attrs["skipped"] = skipped
+    return out
 
 if __name__ == "__main__":
     print(make_journals())

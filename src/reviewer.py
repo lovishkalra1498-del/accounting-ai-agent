@@ -333,61 +333,59 @@ def review_apar(detail_rows, unmatched_rows=None):
 # ------------------------------------------------------------------
 
 def review_tie_out(rows):
-    """Re-check the close pack's tie-out proof. Rows are
-    dicts with "item" / "amount" (the Tie-Out sheet). The
-    unexplained difference must be zero, and the proof's
-    own arithmetic is re-added from its parts."""
+    """Re-add the balance proof from its parts. Rows are dicts
+    with "item" / "amount" (the Tie-Out sheet)."""
     def _find(name):
         for row in rows or []:
             if str(row.get("item") or "").strip().lower() == name:
-                return _num(row.get("amount"))
+                value = _num(row.get("amount"))
+                return None if value is None or value != value \
+                    else value
         return None
 
-    findings = []
-    unexplained = _find("unexplained difference (must be 0)")
-    if unexplained is None:
-        findings.append({
+    names = ("statement ending balance",
+             "add: deposits in transit",
+             "less: outstanding checks and payments",
+             "adjusted bank balance", "gl ending balance",
+             "add: bank credits not in the books",
+             "less: bank charges and payments not in the books",
+             "adjusted book balance",
+             "unexplained difference (must be 0)")
+    (s_end, transit, outstanding, adj_bank, g_end, credits,
+     charges, adj_book, unexplained) = parts = [
+        _find(n) for n in names]
+    if any(p is None for p in parts):
+        return [{
             "level": "problem",
-            "message": ("The tie-out proof has no 'Unexplained "
-                        "difference' line, or its amount is "
-                        "unreadable - the tie-out cannot be "
-                        "verified."),
-        })
-        return findings
+            "message": ("The bank reconciliation is not verified "
+                        "- the statement or GL ending balance, or "
+                        "the statement date, is missing."),
+        }]
+    findings = []
     if abs(unexplained) > 0.005:
         findings.append({
             "level": "problem",
             "message": (
                 "Tie-out: the unexplained difference is %s, not "
-                "zero - the bank and GL totals do not tie out, "
-                "and the unmatched items do not explain %s of "
-                "the gap." % (_money(unexplained),
-                              _money(abs(unexplained)))),
+                "zero - the adjusted bank and book balances do "
+                "not agree." % _money(unexplained)),
         })
-    bank_total = _find("total per bank file")
-    gl_total = _find("total per gl file")
-    diff = _find("difference (bank - gl)")
-    ub = _find("unmatched bank items total")
-    ug = _find("unmatched gl items total")
-    explained = _find("difference explained by unmatched items")
-    parts = [bank_total, gl_total, diff, ub, ug, explained]
-    if all(p is not None for p in parts):
-        for label, shown, expect in (
-                ("Difference (bank - GL)", diff,
-                 round(bank_total - gl_total, 2)),
-                ("Difference explained by unmatched items",
-                 explained, round(ub - ug, 2)),
-                ("Unexplained difference", unexplained,
-                 round(diff - explained, 2))):
-            if abs(shown - expect) > 0.005:
-                findings.append({
-                    "level": "problem",
-                    "message": (
-                        "Tie-out proof: %s shows %s, but its own "
-                        "numbers re-add to %s - the proof itself "
-                        "does not add up."
-                        % (label, _money(shown), _money(expect))),
-                })
+    for label, shown, expect in (
+            ("Adjusted bank balance", adj_bank,
+             round(s_end + transit + outstanding, 2)),
+            ("Adjusted book balance", adj_book,
+             round(g_end + credits + charges, 2)),
+            ("Unexplained difference", unexplained,
+             round(adj_bank - adj_book, 2))):
+        if abs(shown - expect) > 0.005:
+            findings.append({
+                "level": "problem",
+                "message": (
+                    "Tie-out proof: %s shows %s, but its own "
+                    "numbers re-add to %s - the proof itself "
+                    "does not add up."
+                    % (label, _money(shown), _money(expect))),
+            })
     return findings
 
 

@@ -34,6 +34,7 @@ _PLAIN_KEYS = (
     "close_log", "close_review_findings",
     "close_radar_findings", "close_radar_reviewed",
     "pay_result", "pay_result_name", "radar_run_log",
+    "recurring_csv",
 )
 # Session keys holding a dict of DataFrames.
 _FRAME_DICT_KEYS = ("result", "demo_result")
@@ -272,6 +273,7 @@ _LABELS = {
     "pay_result": "last paycheck",
     "pay_result_name": "paycheck name",
     "radar_run_log": "radar run log",
+    "recurring_csv": "recurring list",
     "result": "bank rec / close pack results",
     "demo_result": "demo rec result",
     "pay_ledger": "payroll ledger",

@@ -7,8 +7,8 @@ A bank reconciliation and month-end close agent built with Python (pandas, Strea
 - Matches bank lines to GL lines, with each match labelled Exact or Likely, a confidence score, and a plain-English reason
 - Explains every unmatched item in plain English (bank fee, interest, outstanding check, deposit in transit) and flags near misses — transposed digits, same amount recorded on a different date, look-alike lines with different amounts
 - Drafts the recurring month-end journals (accruals, prepaids, depreciation) from a simple CSV list
-- Proves the reconciliation ties out: the bank-vs-GL difference is explained exactly by the unmatched items, with an unexplained difference of $0.00
-- Saves everything in one Excel close pack with 10 tabs: Summary, Matched, Unmatched, Draft Journals, Tie-Out, Aging, Why Unmatched, Near Misses, Review and Sign-Off, and Advisor Suggestions
+- Reconciles to real balances: you enter the statement and GL ending balances, Mira adjusts each for outstanding items, and any gap shows as an unexplained difference. If a balance is missing it says NOT VERIFIED, never $0.00
+- Saves everything in one Excel close pack with 12 tabs: Summary, Matched, Unmatched, Draft Journals, Tie-Out, Rec Status, Open Items, Aging, Why Unmatched, Near Misses, Review and Sign-Off, and Advisor Suggestions
 - Has a simple screen with upload boxes and one Run button — no coding needed to use it
 - Includes an AI assistant built into the screen (Claude API) — ask it about any error or unmatched item and it explains it in plain English with steps to fix it
 

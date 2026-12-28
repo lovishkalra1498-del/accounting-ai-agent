@@ -29,7 +29,10 @@ def record_run(session, kind, matched, unmatched_bank,
             "matched": int(matched),
             "unmatched_bank": int(unmatched_bank),
             "unmatched_gl": int(unmatched_gl),
-            "unexplained": round(float(unexplained), 2),
+            # None = not verified (no balances entered).
+            "unexplained": (
+                None if unexplained is None
+                else round(float(unexplained), 2)),
             "demo": bool(demo),
         })
     except Exception:

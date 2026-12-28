@@ -70,13 +70,8 @@ page or book state.
 
 THE FENCES (enforced here, in code - the spec's law):
   - Tools read ONLY data already in the app session:
-    page uploads, page runs, the panel attachment. The
-    one exception is read-only: when a Month-End Close
-    run happened in this session, the bank tool may read
-    the app's own working files (data/bank.csv,
-    data/gl_cash.csv) through the app's own loaders -
-    exactly the files that Close run wrote from the
-    user's uploads. Nothing else on disk is ever read.
+    page uploads, page runs, the panel attachment.
+    Nothing on disk is ever read.
   - No tool posts, pays, sends, files, deletes, or
     closes anything. There is no code path from any
     tool to a book-changing action: every tool only
@@ -128,8 +123,6 @@ from src.cashflow import fmt_money as _cf_money
 from src.cashflow import parse_amount_cents as _cf_parse_cents
 from src.cashflow import project as _cf_project
 from src.cashflow import review_projection as _cf_review
-from src.clean import load_bank as _load_bank
-from src.clean import load_gl as _load_gl
 from src.duplicates import find_duplicate_warnings as _dup_find
 from src.invoice_import import extract_invoice as _extract_invoice
 from src.receipt_import import extract_receipt as _extract_receipt
@@ -956,10 +949,7 @@ def _norm_gl_frame(frame):
 
 def _bank_sources(ctx):
     """(bank_df, gl_df, source_notes) from the
-    session only - plus, when a Month-End Close run
-    happened in this session, the app's own working
-    files that run wrote (read through the app's own
-    loaders, read-only)."""
+    session only."""
     notes = []
     bank = None
     gl = None
@@ -984,29 +974,31 @@ def _bank_sources(ctx):
                 "Month-End Close page (%d lines)" % len(gl))
         else:
             gl = None
-    if (bank is None or gl is None) \
-            and ctx.session.get("result"):
-        import os as _os
-
-        if bank is None and _os.path.exists("data/bank.csv"):
-            try:
-                bank = _load_bank("data/bank.csv")
-                notes.append(
-                    "bank: the bank file from this "
-                    "session's Month-End Close run "
-                    "(%d lines)" % len(bank))
-            except Exception:
-                bank = None
-        if gl is None and _os.path.exists("data/gl_cash.csv"):
-            try:
-                gl = _load_gl("data/gl_cash.csv")
-                notes.append(
-                    "GL: the GL file from this session's "
-                    "Month-End Close run (%d lines)"
-                    % len(gl))
-            except Exception:
-                gl = None
+    run = ctx.session.get("result") or {}
+    if bank is None and run.get("rec_bank") is not None:
+        bank = run["rec_bank"]
+        notes.append("bank: the bank file from this session's "
+                     "Month-End Close run (%d lines)" % len(bank))
+    if gl is None and run.get("rec_gl") is not None:
+        gl = run["rec_gl"]
+        notes.append("GL: the GL file from this session's "
+                     "Month-End Close run (%d lines)" % len(gl))
     return bank, gl, notes
+
+
+def _same_lines(run, bank, gl):
+    """True when a stored close run used exactly these lines."""
+    try:
+        for mine, theirs in ((bank, run["rec_bank"]),
+                             (gl, run["rec_gl"])):
+            cols = ["date", "description", "amount"]
+            a = mine[cols].sort_values(cols).values.tolist()
+            b = theirs[cols].sort_values(cols).values.tolist()
+            if a != b:
+                return False
+        return run["rec_book_only"] is not None
+    except Exception:
+        return False
 
 
 def _tool_bank(ctx, _inputs):
@@ -1033,15 +1025,25 @@ def _tool_bank(ctx, _inputs):
         bank, gl)
     proof = _bank_tie_out(bank, gl, unmatched_bank,
                           unmatched_gl)
+    # Only a close run on these same lines has balances. Without
+    # them this is a matching report, not a reconciliation.
+    from src.bank_rec import NOT_VERIFIED, saved_status
+
+    state = NOT_VERIFIED
+    why = ("Enter the statement and GL ending "
+           "balances on the Month-End Close page.")
+    run = ctx.session.get("result") or {}
+    if _same_lines(run, bank, gl):
+        state, why = saved_status(run)
+        proof = run["proof"]
+        matched = run["smart"]
+        unmatched_bank = run["rec_bank_only"]
+        unmatched_gl = run["rec_book_only"]
+    tie_text = state + ": " + why
     exact = likely = 0
     if len(matched):
         exact = int((matched["match_type"] == "Exact").sum())
         likely = int((matched["match_type"] == "Likely").sum())
-    unexplained = 0.0
-    try:
-        unexplained = float(proof["amount"].iloc[-1])
-    except Exception:
-        pass
     lines = [
         "TOOL RESULT: run_bank_reconciliation - the "
         "app's bank matcher (smart_match) and tie-out "
@@ -1054,12 +1056,7 @@ def _tool_bank(ctx, _inputs):
         % (len(matched), exact, likely),
         "- %d bank line(s) and %d GL line(s) matched "
         "nothing." % (len(unmatched_bank), len(unmatched_gl)),
-        "- Tie-out: bank total %s, GL total %s; the "
-        "unmatched items explain the whole difference "
-        "- unexplained difference %s (must be 0)."
-        % (_money(float(proof["amount"].iloc[0])),
-           _money(float(proof["amount"].iloc[1])),
-           _money(unexplained)),
+        "- Tie-out: " + tie_text,
     ]
     if len(unmatched_bank):
         lines.append("EVIDENCE - unmatched bank lines:")
@@ -1102,10 +1099,10 @@ def _tool_bank(ctx, _inputs):
         "Nothing was posted or changed - this is a "
         "report for the accountant to decide on.")
     summary = ("%d matched (%d Exact, %d Likely); %d + "
-               "%d unmatched; unexplained difference %s."
+               "%d unmatched; %s."
                % (len(matched), exact, likely,
                   len(unmatched_bank), len(unmatched_gl),
-                  _money(unexplained)))
+                  state))
     payload = {"kind": "bank_reconciliation",
                "proof": proof,
                "bank_records": bank.to_dict("records"),

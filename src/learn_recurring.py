@@ -134,53 +134,47 @@ def build_recurring_rows(selections):
     ])
 
 
-def append_to_recurring(new_rows, path):
-    """Append approved rows to the recurring list CSV.
+def merge_recurring(existing, new_rows):
+    """Add approved rows to a recurring list.
 
-    The new rows are matched to the columns of the existing
-    file; when the file has a "type" column it is filled with
-    "Learned". An item already in the list (same name,
-    ignoring case, digits and punctuation) is skipped, never
-    duplicated. Returns (added_df, skipped_items).
+    New rows follow the existing columns; a "type" column is
+    filled with "Learned". An item already in the list (same
+    name, ignoring case, digits and punctuation) is skipped.
+    Returns (combined_df, added_df, skipped_items).
     """
-    base_columns = [
-        "item", "monthly_amount", "account_debit",
-        "account_credit",
-    ]
+    columns = ["item", "monthly_amount", "account_debit",
+               "account_credit"]
+    if existing is None or "item" not in existing.columns:
+        existing = pd.DataFrame(columns=columns)
+    else:
+        columns = list(existing.columns)
+    have = {_normalise(name) for name in existing["item"]}
+    added, skipped = [], []
+    for _, row in new_rows.iterrows():
+        if _normalise(row["item"]) in have:
+            skipped.append(str(row["item"]))
+            continue
+        added.append({
+            col: "Learned" if col == "type" else row.get(col, "")
+            for col in columns})
+        have.add(_normalise(row["item"]))
+    added_df = pd.DataFrame(added, columns=columns)
+    combined = (added_df if not len(existing) else existing
+                if not len(added_df) else pd.concat(
+                    [existing, added_df], ignore_index=True))
+    return combined, added_df, skipped
+
+
+def append_to_recurring(new_rows, path):
+    """merge_recurring for a CSV file, for command-line use. The
+    web app keeps the list in the user's session instead."""
     existing = None
     if os.path.exists(path) and os.path.getsize(path) > 0:
         try:
             existing = pd.read_csv(path)
         except Exception:
             existing = None
-    if existing is None or "item" not in existing.columns:
-        existing = pd.DataFrame(columns=base_columns)
-        columns = base_columns
-    else:
-        columns = list(existing.columns)
-    have = set()
-    if len(existing):
-        have = {_normalise(name) for name in existing["item"]}
-    added = []
-    skipped = []
-    for _, row in new_rows.iterrows():
-        if _normalise(row["item"]) in have:
-            skipped.append(str(row["item"]))
-            continue
-        record = {}
-        for col in columns:
-            if col == "type":
-                record[col] = "Learned"
-            elif col in row:
-                record[col] = row[col]
-            else:
-                record[col] = ""
-        added.append(record)
-        have.add(_normalise(row["item"]))
-    added_df = pd.DataFrame(added, columns=columns)
-    if len(added_df):
-        combined = pd.concat(
-            [existing, added_df], ignore_index=True
-        )
+    combined, added, skipped = merge_recurring(existing, new_rows)
+    if len(added):
         combined.to_csv(path, index=False)
-    return added_df, skipped
+    return added, skipped

@@ -244,6 +244,8 @@ class _Doc:
 
 def _money(v):
     try:
+        if v is None or float(v) != float(v):
+            return "not verified"
         return "$" + format(float(v), ",.2f")
     except Exception:
         return str(v)
@@ -343,6 +345,10 @@ def build_evidence_pack(session, steps,
                      else len(matched)
                      if matched is not None else 0)
         doc.line("Matched lines: %d" % n_matched, 10)
+        from src.bank_rec import saved_status
+        rec_state, rec_why = saved_status(rec)
+        doc.line("Result: " + rec_state, 11, True)
+        doc.wrap(rec_why, 10, indent="    ")
         try:
             for row in proof.to_dict("records"):
                 doc.wrap("%s: %s" % (
