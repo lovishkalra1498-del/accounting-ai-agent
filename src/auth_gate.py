@@ -1,4 +1,4 @@
-"""v94 - Social login for Mira (Google / Microsoft), visible front door.
+"""v95 - Social login for Mira (Google / Microsoft), visible front door.
 
 Uses Streamlit's built-in OIDC auth (st.login / st.user / st.logout,
 Streamlit >= 1.42; the app pins streamlit==1.67.0).
@@ -7,8 +7,9 @@ Behaviour contract
 ------------------
 - Auth counts as CONFIGURED only when Streamlit Secrets hold a
   complete [auth] block: redirect_uri, cookie_secret, and at least
-  one provider ([auth.google] / [auth.microsoft]) carrying both a
-  client_id and a client_secret. The exact secrets format lives in
+  one provider ([auth.google] / [auth.microsoft]) carrying a
+  client_id, a client_secret and a server_metadata_url (v95). A
+  value still starting with PASTE counts as missing. The exact secrets format lives in
   the v93 staging README (kept out of the app on purpose).
 - Configured + not signed in: a themed login screen renders and the
   rest of the app does not run (st.stop()). Configured providers get
@@ -26,10 +27,15 @@ Behaviour contract
   button. Clicking it sets st.session_state["mira_demo_entry"] and
   reruns; the gate then lets that session into the app exactly as
   before v93. Nobody is ever locked out by a missing setup.
-- The demo-entry flag is honoured ONLY in the not-configured case.
-  The moment any provider is configured the flag is ignored, so a
-  signed-out visitor must use the real login - the demo door can
-  never bypass a configured gate.
+- v95: the demo door stays open after sign-in is switched on, so a
+  recruiter or a new firm can look around without an account. A demo
+  visitor is NOT signed in: anything saved per user must check
+  st.user.is_logged_in, never this flag. To close the door, set
+  demo_enabled = false under [mira] in Secrets.
+- v95: Authlib must be installed for st.login to work. If it is
+  missing, sign-in counts as not configured instead of crashing.
+- v95: src/microsoft_login.py lets every kind of Microsoft account
+  sign in.
 - Detecting the configuration must never raise - every secrets
   access below is wrapped, because touching st.secrets with no
   secrets file raises StreamlitSecretNotFoundError.
@@ -44,13 +50,15 @@ import os
 
 import streamlit as st
 
+from src import microsoft_login as _microsoft_login
+
 _PROVIDERS = (
     ("google", "Continue with Google"),
     ("microsoft", "Continue with Microsoft"),
 )
 
 _DEMO_ENTRY_KEY = "mira_demo_entry"
-_DEMO_ENTRY_LABEL = "Enter Mira — demo, no sign-in yet"
+_DEMO_ENTRY_LABEL = "Try the demo without signing in"
 _SETUP_NOTE = (
     "Sign-in is being set up — the owner is connecting "
     "Google and Microsoft."
@@ -102,6 +110,20 @@ def _auth_section():
         return None
 
 
+def _filled(value):
+    """A real setting: text that is not blank or a placeholder."""
+    text = str(value or "").strip()
+    return bool(text) and not text.upper().startswith("PASTE")
+
+
+def _demo_allowed():
+    """The demo door is open unless Secrets say otherwise."""
+    try:
+        return bool(st.secrets["mira"].get("demo_enabled", True))
+    except Exception:
+        return True
+
+
 def _configured_providers():
     """Names of the providers that are fully configured, in display
     order. Empty list = auth not set up. A partial secrets block
@@ -111,7 +133,11 @@ def _configured_providers():
     auth = _auth_section()
     if not auth:
         return []
-    if not auth.get("redirect_uri") or not auth.get("cookie_secret"):
+    if not (_filled(auth.get("redirect_uri"))
+            and _filled(auth.get("cookie_secret"))):
+        return []
+    if not _microsoft_login.install():
+        # Authlib is missing, so st.login would raise.
         return []
     ready = []
     for name, _label in _PROVIDERS:
@@ -121,7 +147,11 @@ def _configured_providers():
                 block = dict(block) if block else None
             except Exception:
                 block = None
-        if block and block.get("client_id") and block.get("client_secret"):
+        if block and all(_filled(block.get(key)) for key in (
+                "client_id", "client_secret", "server_metadata_url")):
+            if (name == "microsoft"
+                    and not _microsoft_login.settings_ok(block)):
+                continue
             ready.append(name)
     return ready
 
@@ -155,9 +185,7 @@ def _login_screen(providers):
     buttons wired to st.login(); every other provider renders as a
     disabled button (st.login is never called for it - it would
     raise). When at least one provider is missing, the setup note
-    shows. When NO provider is configured, a demo-entry button lets
-    the visitor into the app for this session instead of locking
-    them out.
+    shows. The demo button lets a visitor in for this session only.
     """
     st.markdown(_LOGIN_CSS, unsafe_allow_html=True)
     _left, mid, _right = st.columns([1, 2, 1])
@@ -197,7 +225,7 @@ def _login_screen(providers):
                     "</div>",
                     unsafe_allow_html=True,
                 )
-            if not providers:
+            if not providers or _demo_allowed():
                 if st.button(
                     _DEMO_ENTRY_LABEL, key="mira_demo_entry_btn",
                     width="stretch",
@@ -226,20 +254,28 @@ def _sidebar_identity():
             st.logout()
 
 
+def _sidebar_demo():
+    with st.sidebar:
+        st.markdown("**Demo**")
+        st.caption("You are not signed in, so nothing is saved.")
+        if st.button("Sign in", key="mira_demo_sign_in",
+                     width="stretch"):
+            st.session_state.pop(_DEMO_ENTRY_KEY, None)
+            st.rerun()
+
+
 def enforce_login():
     """Call once, immediately after st.set_page_config in app.py."""
     providers = _configured_providers()
     if providers:
-        # Real mode (v93 behaviour). The demo-entry flag is ignored
-        # here on purpose: once a real login exists, a signed-out
-        # visitor must use it.
-        if not _is_logged_in():
-            _login_screen(providers)
-        _sidebar_identity()
-        return
-    # Nothing configured yet: show the visible front door, but never
-    # lock anyone out - the demo-entry button (or the session flag
-    # it sets) lets the app run exactly as it did before v93.
+        if _is_logged_in():
+            _sidebar_identity()
+            return
+        if _demo_entered() and _demo_allowed():
+            _sidebar_demo()
+            return
+        _login_screen(providers)
+    # Nothing configured yet: never lock anyone out.
     if _demo_entered():
         return
     _login_screen(providers)
