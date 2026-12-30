@@ -241,27 +241,13 @@ def _login_screen(providers):
     st.stop()
 
 
-def _sidebar_identity():
-    with st.sidebar:
-        name = _user_field("name")
-        email = _user_field("email")
-        who = name or email or "Signed in"
-        st.markdown(f"**{who}**")
-        if email and name:
-            st.caption(email)
-        if st.button("Log out", key="mira_logout",
-                     width="stretch"):
-            st.logout()
+def leave_demo():
+    """Send a demo visitor back to the sign-in screen (v96)."""
+    st.session_state.pop(_DEMO_ENTRY_KEY, None)
 
 
-def _sidebar_demo():
-    with st.sidebar:
-        st.markdown("**Demo**")
-        st.caption("You are not signed in, so nothing is saved.")
-        if st.button("Sign in", key="mira_demo_sign_in",
-                     width="stretch"):
-            st.session_state.pop(_DEMO_ENTRY_KEY, None)
-            st.rerun()
+def sign_in_ready():
+    return bool(_configured_providers())
 
 
 def enforce_login():
@@ -269,10 +255,8 @@ def enforce_login():
     providers = _configured_providers()
     if providers:
         if _is_logged_in():
-            _sidebar_identity()
             return
         if _demo_entered() and _demo_allowed():
-            _sidebar_demo()
             return
         _login_screen(providers)
     # Nothing configured yet: never lock anyone out.

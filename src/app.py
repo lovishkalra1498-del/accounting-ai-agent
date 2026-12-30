@@ -22,6 +22,7 @@ st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="c
 # the [auth] block exists in Streamlit Secrets, so the app behaves
 # exactly as before until sign-in is switched on. See
 # src/auth_gate.py. ---
+from src import chat_sidebar as _chats
 from src.auth_gate import enforce_login as _enforce_login
 
 _enforce_login()
@@ -549,6 +550,12 @@ _NAV_PAGES = [
     ("▣ Client Portal", "Client Portal"),
     ("⚙ Settings", "Settings"),
 ]
+# v96: a small heading above the first page of each group.
+_NAV_GROUPS = {
+    "Dashboard": "Home",
+    "Month-End Close": "Skills",
+    "Teach Mira": "More",
+}
 _NAV_KEYS = {
     "Dashboard": "nav_btn_dashboard",
     "Month-End Close": "nav_btn_close",
@@ -1009,7 +1016,12 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
     st.caption("AI drafts — you review and decide.")
+    # v96: new chat and saved chats first, like Claude,
+    # then the pages in three short groups.
+    _chats.menu_chats()
     for _nav_label, _nav_dest in _NAV_PAGES:
+        if _nav_dest in _NAV_GROUPS:
+            st.caption(_NAV_GROUPS[_nav_dest])
         st.button(
             _nav_label,
             key=_NAV_KEYS[_nav_dest],
@@ -1077,25 +1089,8 @@ with st.sidebar:
               on_click=_nav_go_settings)
     st.button("✎ Feedback", key="nav_feedback",
               on_click=_nav_go_settings)
-    st.markdown(
-        """
-        <div style="display: flex; align-items: center; gap: 10px;
-            margin-top: 14px; padding-top: 12px;
-            border-top: 1px solid rgba(255, 255, 255, 0.25);">
-          <div style="background: #4D7CFE; color: #ffffff;
-              border-radius: 999px; width: 38px; height: 38px;
-              flex: 0 0 38px; display: flex; align-items: center;
-              justify-content: center; font-weight: 700;">LK</div>
-          <div>
-            <div style="color: #ffffff; font-weight: 600;">
-              Lovish Kalra</div>
-            <div style="color: #C9D7FC; font-size: 0.8rem;">
-              Accountant</div>
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    # v96: the real person, not a fixed name.
+    _chats.account_card()
 
 _page = st.session_state["_page"]
 
@@ -1128,7 +1123,7 @@ st.markdown(
           <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
           <path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg></span>
         <span class="mk-icon" style="font-weight: 700;">?</span>
-        <span class="mk-avatar">LK</span>
+        <span class="mk-avatar">""" + _chats.initials() + """</span>
       </div>
     </div>
     """,
@@ -3740,6 +3735,7 @@ else:
                              key="mira_att_remove"):
                     st.session_state["mira_attachment"] = None
                     st.rerun()
+        _chats.panel_tools()
         if not st.session_state["panel_msgs"]:
             with st.chat_message("assistant", avatar=_MIRA_AVATAR):
                 st.write("Hi! \U0001F44B I'm Mira, your AI assistant. "
@@ -3803,18 +3799,20 @@ else:
             if _v86_cmd is not None:
                 _cmd_apply(_v86_cmd, _question,
                            "Chat command")
-                st.session_state["panel_msgs"].append(
-                    {"role": "user", "text": _shown})
-                st.session_state["panel_msgs"].append(
-                    {"role": "assistant",
-                     "text": _v86_cmd["message"]})
+                _chats.add("user", _shown)
+                _chats.add("assistant", _v86_cmd["message"])
                 if st.session_state.get(
                         "mira_voice_on", True):
                     st.session_state["mira_say"] = (
                         _v86_cmd["message"])
                 st.rerun()
-            st.session_state["panel_msgs"].append(
-                {"role": "user", "text": _shown})
+            _chats.add("user", _shown)
+            # v96: every question costs money, so it is
+            # counted first. Commands above are free.
+            _limit_note = _chats.blocked()
+            if _limit_note:
+                _chats.add("assistant", _limit_note)
+                st.rerun()
             with st.spinner("Thinking..."):
                 # v72: the tool-use ask, imported
                 # here so Part 10's top-level import
@@ -3828,8 +3826,7 @@ else:
                             "panel_msgs"][:-1]),
                     session=st.session_state,
                     attachment=_mira_att_now)
-            st.session_state["panel_msgs"].append(
-                {"role": "assistant", "text": _reply})
+            _chats.add("assistant", _reply)
             if st.session_state.get("mira_voice_on", True):
                 st.session_state["mira_say"] = _reply
             st.rerun()
@@ -3849,8 +3846,7 @@ else:
                 if _voice_err:
                     st.error(_voice_err)
                 elif _heard:
-                    st.session_state["panel_msgs"].append(
-                        {"role": "user", "text": _heard})
+                    _chats.add("user", _heard)
                     with st.spinner("Thinking..."):
                         # v86: a spoken message that
                         # is exactly a command is
@@ -3868,6 +3864,8 @@ else:
                                 "Chat command")
                             _voice_reply = (
                                 _v86_cmd["message"])
+                        elif (_limit_note := _chats.blocked()):
+                            _voice_reply = _limit_note
                         elif st.session_state.get(
                                 "mira_attachment"):
                             _voice_reply = _panel_ask_attach(
@@ -3883,9 +3881,7 @@ else:
                                 _panel_history_text(
                                     st.session_state[
                                         "panel_msgs"][:-1]))
-                    st.session_state["panel_msgs"].append(
-                        {"role": "assistant",
-                         "text": _voice_reply})
+                    _chats.add("assistant", _voice_reply)
                     if st.session_state.get(
                             "mira_voice_on", True):
                         st.session_state["mira_say"] = (
