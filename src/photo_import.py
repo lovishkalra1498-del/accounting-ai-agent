@@ -50,6 +50,10 @@ Then one line per transaction:
   clearly, or the word unsure if any digit or letter was blurry,
   cut off, or you had to guess it
 
+If the dates are printed without a year, take the year from the
+statement period. If the image has no transactions, reply with only
+the first line.
+
 Skip opening balance and closing balance lines, totals, and any line
 that is not a real transaction. If a row has separate Withdrawals and
 Deposits columns, combine them into one signed amount."""
@@ -96,6 +100,10 @@ def _read_source(source):
     raise ValueError("That file is not a photo I can read - please use a PNG or JPG image.")
 
 
+class NoTransactions(ValueError):
+    """The page was read, and it has no transactions on it."""
+
+
 def _parse_reply(text):
     """Turn Claude's CSV reply into the standard transactions DataFrame."""
     text = text.strip()
@@ -111,6 +119,9 @@ def _parse_reply(text):
     if start is None:
         raise ValueError("I could not find any transactions in that photo. "
                          "Please try a clearer, straight-on photo of the statement.")
+    if not any(ln.strip() for ln in text.splitlines()[start + 1:]):
+        raise NoTransactions("I could not find any transactions in that photo. "
+                             "Please try a clearer, straight-on photo of the statement.")
     csv_text = "\n".join(text.splitlines()[start:])
     df = pd.read_csv(io.StringIO(csv_text))
     df.columns = [str(c).strip().lower() for c in df.columns]
@@ -144,7 +155,31 @@ def _parse_reply(text):
     return df
 
 
-def extract_bank_photo(source):
+def extract_bank_pages(pages):
+    """Read a scanned statement, one image (bytes) per page. A page
+    with no transactions is passed over; a page that cannot be read
+    stops the import, so no lines go missing without a word."""
+    frames, hint = [], ""
+    for number, page in enumerate(pages, start=1):
+        try:
+            frame = extract_bank_photo(page, hint)
+        except NoTransactions:
+            continue
+        except ValueError as e:
+            raise ValueError("Page " + str(number) + " of the scan: " + str(e)) from e
+        frames.append(frame)
+        dates = pd.concat(frames)["date"]
+        # Later pages often print neither the year nor the period.
+        hint = ("\n\nThis is a later page of a statement. The pages before it "
+                "have dates from " + dates.min() + " to " + dates.max() + ".")
+    if not frames:
+        raise ValueError("I could not find any transactions in that scan. Please try "
+                         "a clearer scan, or the PDF you download from the bank.")
+    return (pd.concat(frames).sort_values("date", kind="stable")
+            .reset_index(drop=True))
+
+
+def extract_bank_photo(source, hint=""):
     """Read a statement photo with Claude vision; return the transactions."""
     key = _api_key()
     if not key:
@@ -162,7 +197,7 @@ def extract_bank_photo(source):
                 {"type": "image",
                  "source": {"type": "base64", "media_type": media_type,
                             "data": base64.b64encode(data).decode("ascii")}},
-                {"type": "text", "text": PROMPT},
+                {"type": "text", "text": PROMPT + hint},
             ],
         }],
     )

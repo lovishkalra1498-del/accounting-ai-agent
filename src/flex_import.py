@@ -275,8 +275,9 @@ def extract_gl_photo(source):
 _GL_HEAD = {
     "date": ("date", "txn date", "transaction date", "voucher date"),
     "description": ("description", "narration", "particulars", "details", "memo"),
-    "debit": ("debit", "debit amount", "dr", "withdrawal", "money out"),
-    "credit": ("credit", "credit amount", "cr", "deposit", "money in"),
+    # In the books, money in is a debit to the bank account.
+    "debit": ("debit", "debit amount", "dr", "deposit", "money in"),
+    "credit": ("credit", "credit amount", "cr", "withdrawal", "payment", "money out"),
     "account": ("account", "account name", "ledger"),
 }
 

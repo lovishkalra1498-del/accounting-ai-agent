@@ -84,7 +84,8 @@ _TOP_COLUMNS = {
 
 def _top_kind(uploaded):
     ext = uploaded.name.rsplit(".", 1)[-1].lower() if "." in uploaded.name else ""
-    if ext == "csv":
+    if ext in ("csv", "xlsx", "xls"):
+        # read as a table by importer.py
         return "csv"
     if ext == "pdf":
         return "pdf"
@@ -5192,11 +5193,11 @@ elif _page == "Month-End Close":
             key="v79_ep_download")
     st.divider()
 
-    bank_file = st.file_uploader("1. Bank file (bank.csv, PDF or photo)",
-                                 type=["csv", "pdf", "png", "jpg", "jpeg"])
+    bank_file = st.file_uploader("1. Bank file (CSV, Excel, PDF, scan or photo)",
+                                 type=["csv", "xlsx", "xls", "pdf", "png", "jpg", "jpeg"])
     _top_preview(bank_file, "bank", "bank file")
-    gl_file = st.file_uploader("2. GL cash file (gl_cash.csv, PDF or photo)",
-                               type=["csv", "pdf", "png", "jpg", "jpeg"])
+    gl_file = st.file_uploader("2. GL cash file (QuickBooks CSV or Excel, PDF or photo)",
+                               type=["csv", "xlsx", "xls", "pdf", "png", "jpg", "jpeg"])
     _top_preview(gl_file, "gl", "GL file")
     recurring_file = st.file_uploader(
         "3. Recurring tasks file (recurring.csv, PDF or photo) - optional",

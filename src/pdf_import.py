@@ -9,6 +9,8 @@
 #      Debit, Deposits/Credit, or a single Amount column.
 #   2. If no table is found, fall back to reading the page text
 #      line by line (date at the start, amount at the end).
+#   3. Pages that are only a picture (a scanned paper statement)
+#      are read with Claude vision, as src/photo_import.py does.
 # Opening/closing balance and total rows are skipped.
 # It only READS the statement — nothing is posted or changed.
 # Proof test: PYTHONPATH=. python tests/pdf_proof.py
@@ -281,17 +283,50 @@ def _rows_from_lines(pdf):
              "amount": round(float(r["amount"]), 2)} for r in rows]
 
 
+MAX_SCAN_PAGES = 20
+SCAN_LONG_SIDE = 1568  # pixels; the most Claude's vision uses
+
+
+def _page_image(page):
+    """One PDF page as a JPEG, the way a photo of it would look."""
+    scale = SCAN_LONG_SIDE / max(page.width, page.height)
+    picture = page.to_image(resolution=72 * scale).original.convert("RGB")
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=88)
+    return out.getvalue()
+
+
+def _read_scan(pages):
+    from src.photo_import import _api_key, extract_bank_pages
+
+    if len(pages) > MAX_SCAN_PAGES:
+        raise ValueError("This scan has " + str(len(pages)) + " pages. Please split it "
+                         "into files of " + str(MAX_SCAN_PAGES) + " pages or fewer.")
+    if not _api_key():
+        raise ValueError("This PDF is a scan, or its lines could not be read as text. "
+                         "Reading it as a picture needs the Anthropic API key, and "
+                         "none was found.")
+    return extract_bank_pages(_page_image(page) for page in pages)
+
+
 def extract_bank_pdf(source):
     """source: a file path or a binary file-like object (e.g. a
     Streamlit upload). Returns a DataFrame with columns
-    date, description, amount sorted by date."""
+    date, description, amount sorted by date. Pages that are only a
+    picture (a scanned paper statement) are read by photo_import and
+    add a confidence column, "sure" or "unsure"."""
     if isinstance(source, (bytes, bytearray)):
         source = io.BytesIO(source)
     with pdfplumber.open(source) as pdf:
         records = _rows_from_tables(pdf)
         if not records:
             records = _rows_from_lines(pdf)
-    frame = pd.DataFrame(records, columns=["date", "description", "amount"])
-    if len(frame) > 0:
-        frame = frame.sort_values("date").reset_index(drop=True)
-    return frame
+        frame = pd.DataFrame(records, columns=["date", "description", "amount"])
+        # No lines as text: read every page as a picture. Some lines
+        # as text: read only the pages that are nothing but a picture.
+        scans = [p for p in pdf.pages if not records or (p.images and not p.chars)]
+        if scans:
+            scanned = _read_scan(scans)
+            frame = pd.concat([frame.assign(confidence="sure"), scanned]
+                              if records else [scanned])
+    return frame.sort_values("date", kind="stable").reset_index(drop=True)
