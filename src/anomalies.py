@@ -178,14 +178,16 @@ def _num(value):
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     text = str(value).strip().replace("$", "").replace(",", "")
-    if not text:
-        return None
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1].strip()
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def _pick_num(row, names):
@@ -212,7 +214,7 @@ def _parse_date(value):
     """Best-effort date; None when unusable. Accepts date /
     datetime objects (pandas Timestamps included) and the
     common text formats in _DATE_FORMATS."""
-    if value is None:
+    if value is None or value != value:  # NaN / NaT
         return None
     if isinstance(value, datetime):
         return value.date()

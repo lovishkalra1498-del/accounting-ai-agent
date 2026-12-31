@@ -92,7 +92,7 @@ def parse_day(value):
     strings in the formats the app's files use.
     Returns None when the value cannot be read.
     """
-    if value is None:
+    if value is None or value != value:  # NaN / NaT
         return None
     if isinstance(value, datetime):
         return value.date()

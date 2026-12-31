@@ -2776,6 +2776,25 @@ def _v68_call_settings():
         return _settings
 
 
+def _local_call_allowed():
+    """Local call mode is for the app on your own computer
+    only. It is offered when the app was started with
+    MIRA_LOCAL_CALL=1 - start.command and start.bat do that;
+    a public or shared site must not set it."""
+    return os.getenv("MIRA_LOCAL_CALL", "").strip() == "1"
+
+
+def _json_for_script(value):
+    """JSON that is safe inside a <script> tag: a "</script>"
+    in an uploaded vendor name cannot end the script early."""
+    import json as _json_s
+
+    return (_json_s.dumps(value)
+            .replace("<", "\\u003c")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029"))
+
+
 def _mira_start_call():
     st.session_state["mira_call"] = True
     # A new call always builds a fresh card (below);
@@ -3263,7 +3282,8 @@ def _mira_open_panel():
     path, exactly as before."""
     st.session_state["panel_open"] = True
     try:
-        if st.session_state.get("mira_local_call"):
+        if _local_call_allowed() and st.session_state.get(
+                "mira_local_call"):
             return
         import time as _time71
 
@@ -3559,8 +3579,9 @@ else:
             # (a Default-role key cannot mint one) and
             # connects with the raw key instead. Local
             # mode OFF = the v47 token flow, unchanged.
-            _local_call = bool(st.session_state.get(
-                "mira_local_call"))
+            _local_call = bool(
+                _local_call_allowed()
+                and st.session_state.get("mira_local_call"))
             _tok = None
             if _local_call:
                 _tok = _raw_key()
@@ -3637,7 +3658,7 @@ else:
                         ).replace(
                         "__AVATAR__", _avatar64).replace(
                         "__SETTINGS__",
-                        _json.dumps(
+                        _json_for_script(
                             _v68_call_settings()))
                     st.session_state["mira_call_html"] = (
                         _call_html)
@@ -3655,15 +3676,17 @@ else:
                        on_click=_mira_start_call,
                        help="Talk to Mira out loud, hands-free"):
             pass  # v63: _mira_start_call (on_click) starts it
-        st.checkbox("\U0001F4BB Local call mode"
-                    " - this computer only",
-                    key="mira_local_call", value=False,
-                    help="Only for the app running on your "
-                         "own computer: the call connects "
-                         "with your Deepgram key directly, "
-                         "because a standard key cannot "
-                         "mint call tokens.")
-        if st.session_state.get("mira_local_call"):
+        if _local_call_allowed():
+            st.checkbox("\U0001F4BB Local call mode"
+                        " - this computer only",
+                        key="mira_local_call", value=False,
+                        help="Only for the app running on your "
+                             "own computer: the call connects "
+                             "with your Deepgram key directly, "
+                             "because a standard key cannot "
+                             "mint call tokens.")
+        if (_local_call_allowed()
+                and st.session_state.get("mira_local_call")):
             st.caption("Local mode uses your API key "
                        "directly in this browser, on this "
                        "computer only. Do not use it on "
@@ -5932,6 +5955,8 @@ elif _page == "Bank Reconciliation":
     import streamlit as _stmt_st
 
     from src.pdf_import import extract_bank_pdf as _stmt_pdf_extract
+    from src.importer import clean_number as _stmt_number
+    from src.importer import parse_dates as _stmt_dates
     from src.photo_import import extract_bank_photo as _stmt_photo_extract
 
 
@@ -5948,12 +5973,12 @@ elif _page == "Bank Reconciliation":
                 "Other bank CSV layouts can be uploaded in the Bank file "
                 "box at the top instead.")
         _df = _df[["date", "description", "amount"]].copy()
-        _amt = _df["amount"].astype(str).str.strip()
-        _neg = _amt.str.startswith("(") & _amt.str.endswith(")")
-        _amt = _amt.str.replace(r"[$,()]", "", regex=True)
-        _df["amount"] = _stmt_pd.to_numeric(_amt, errors="coerce")
-        _df.loc[_neg, "amount"] = -_df.loc[_neg, "amount"].abs()
-        _df["date"] = _stmt_pd.to_datetime(_df["date"], errors="coerce")
+        # The same reading rules as the Bank file box (DD/MM dates,
+        # 500.00-, 500.00 Dr).
+        _df["amount"] = _stmt_pd.to_numeric(
+            _df["amount"].apply(_stmt_number, signed=True),
+            errors="coerce")
+        _df["date"] = _stmt_dates(_df["date"])
         _df = _df.dropna(subset=["date", "amount"])
         _df["date"] = _df["date"].dt.strftime("%Y-%m-%d")
         _df["description"] = _df["description"].astype(str).str.strip()

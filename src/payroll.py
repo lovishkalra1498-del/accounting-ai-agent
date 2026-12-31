@@ -83,6 +83,14 @@ def annual_tax(taxable, filing_status):
     return tax
 
 
+def step2_annual_tax(taxable, filing_status):
+    """Tax for a W-4 with the Step 2 box checked. Pub 15-T's
+    "Step 2, Checkbox" schedules halve every bracket, not only
+    the standard deduction - the same as taxing twice the
+    amount on the normal brackets and halving the result."""
+    return annual_tax(2.0 * float(taxable), filing_status) / 2.0
+
+
 def federal_withholding(gross_period, periods_per_year,
                         filing_status, step2_checked=False,
                         dependents_amount=0.0, other_income=0.0,
@@ -95,7 +103,8 @@ def federal_withholding(gross_period, periods_per_year,
                             - deductions (4b)
       3. subtract the standard deduction amount for the
          filing status and the Step 2 checkbox
-      4. tentative tax    = annual_tax on the result
+      4. tentative tax    = annual_tax on the result (with
+         the half-width brackets when Step 2 is checked)
       5. subtract the dependents amount (Step 3)
       6. divide by periods_per_year
       7. add extra_per_period (Step 4c); floor at 0
@@ -118,7 +127,8 @@ def federal_withholding(gross_period, periods_per_year,
     deduction = STANDARD_DEDUCTION[
         "checked" if step2_checked else "not_checked"][status]
     taxable = max(0.0, adjusted - deduction)
-    tentative = annual_tax(taxable, status)
+    tentative = (step2_annual_tax(taxable, status) if step2_checked
+                 else annual_tax(taxable, status))
     after_dependents = max(0.0, tentative - dependents_amount)
     per_period = after_dependents / periods
     withholding = _money(max(0.0, per_period + extra_per_period))
@@ -134,7 +144,8 @@ def federal_withholding(gross_period, periods_per_year,
          "Step 2 %s)" % (_STATUS_LABELS[status], step2_text),
          _fmt(deduction)),
         ("Taxable wage", _fmt(taxable)),
-        ("Tentative annual tax (%d brackets)" % TAX_YEAR,
+        ("Tentative annual tax (%d brackets%s)"
+         % (TAX_YEAR, ", Step 2 half-width" if step2_checked else ""),
          _fmt(tentative)),
         ("Less dependents amount (W-4 Step 3)",
          _fmt(dependents_amount)),

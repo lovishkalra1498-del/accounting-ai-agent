@@ -32,6 +32,8 @@ import os
 import pandas as pd
 from dotenv import load_dotenv
 
+from src.ai_reply import READER_MAX_TOKENS, reply_text, sniff_media_type
+
 load_dotenv()
 
 
@@ -87,6 +89,7 @@ _MEDIA_TYPES = {
 def _read_source(source):
     """Accept bytes, a path, or an uploaded file; return (bytes, media_type)."""
     name = ""
+    mime = ""
     data = None
     if isinstance(source, (bytes, bytearray)):
         data = bytes(source)
@@ -97,26 +100,19 @@ def _read_source(source):
     else:
         name = getattr(source, "name", "") or ""
         mime = getattr(source, "type", "") or ""
-        if mime in _MEDIA_TYPES.values():
-            if hasattr(source, "getvalue"):
-                return source.getvalue(), mime
-            return source.read(), mime
         if hasattr(source, "getvalue"):
             data = source.getvalue()
         elif hasattr(source, "read"):
             data = source.read()
     if data is None:
         raise ValueError("Could not read the uploaded invoice.")
-    if data[:4] == b"%PDF":
-        return data, "application/pdf"
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return data, "image/png"
-    if data[:3] == b"\xff\xd8\xff":
-        return data, "image/jpeg"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return data, "image/gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return data, "image/webp"
+    # The bytes decide; the reported type and the file name are
+    # only fallbacks for formats with no signature.
+    sniffed = sniff_media_type(data)
+    if sniffed in _MEDIA_TYPES.values():
+        return data, sniffed
+    if mime in _MEDIA_TYPES.values():
+        return data, mime
     ext = os.path.splitext(name)[1].lower()
     if ext in _MEDIA_TYPES:
         return data, _MEDIA_TYPES[ext]
@@ -227,18 +223,13 @@ def _ask_claude(data, media_type):
                             "data": base64.b64encode(data).decode("ascii")}}
     resp = client.messages.create(
         model="claude-sonnet-5-5",
-        max_tokens=1000,
+        max_tokens=READER_MAX_TOKENS,
         messages=[{
             "role": "user",
             "content": [block, {"type": "text", "text": PROMPT}],
         }],
     )
-    text = ""
-    for part in resp.content:
-        if hasattr(part, "text"):
-            text = part.text
-            break
-    return text
+    return reply_text(resp)
 
 
 def extract_invoice(source):

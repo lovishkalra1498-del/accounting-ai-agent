@@ -22,7 +22,7 @@ load_dotenv()
 
 
 def _api_key():
-    key = _api_key()
+    key = os.getenv("ANTHROPIC_API_KEY")
     if key:
         return key
     try:
@@ -61,7 +61,7 @@ RULES = (
 
 
 def ask_chat(question, context=""):
-    key = os.getenv("ANTHROPIC_API_KEY")
+    key = _api_key()
     if not key:
         return "No API key found. Check the .env file (Step 21)."
     from anthropic import Anthropic

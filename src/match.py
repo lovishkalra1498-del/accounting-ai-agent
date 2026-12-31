@@ -1,7 +1,14 @@
 import pandas as pd
 
 def match_exact(bank, gl):
-    merged = bank.merge(gl, on=["date", "amount"], suffixes=("_bank", "_gl"), how="outer", indicator=True)
+    # Pair one bank line with one GL line. Two lines with the same date
+    # and amount are numbered 1, 2, ... on each side, so two bank lines
+    # against one GL line give one match and one open item.
+    keys = ["date", "amount"]
+    bank = bank.assign(_nth=bank.groupby(keys).cumcount())
+    gl = gl.assign(_nth=gl.groupby(keys).cumcount())
+    merged = bank.merge(gl, on=keys + ["_nth"], suffixes=("_bank", "_gl"), how="outer", indicator=True)
+    merged = merged.drop(columns="_nth")
     matched = merged[merged["_merge"] == "both"]
     unmatched = merged[merged["_merge"] != "both"]
     return matched, unmatched

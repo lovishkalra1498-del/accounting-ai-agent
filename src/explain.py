@@ -37,7 +37,8 @@ def explain_unmatched(unmatched_bank, unmatched_gl):
     return pd.DataFrame(rows, columns=["source", "date", "description", "amount", "what_this_means", "what_to_do"])
 
 def digits_of(n):
-    return sorted(str(int(abs(round(n)))))
+    # Work in cents: 45.10 and 45.30 are not the same digits.
+    return sorted(str(int(round(abs(n) * 100))))
 
 def find_near_misses(unmatched_bank, unmatched_gl):
     rows = []
@@ -52,6 +53,11 @@ def find_near_misses(unmatched_bank, unmatched_gl):
                 reason = ("Same amount but the dates are " + str(days) + " days apart. "
                           "This may be the same item recorded on a different date - "
                           "check for a clearing delay or a wrong date in the books.")
+            elif b_amt != 0 and round(b_amt + g_amt, 2) == 0:
+                reason = ("Same amount but the opposite sign (" +
+                          format(b_amt, ",.2f") + " vs " + format(g_amt, ",.2f") +
+                          "). Check if the books have the debit and credit "
+                          "the wrong way round.")
             elif b_amt != g_amt and digits_of(b_amt) == digits_of(g_amt):
                 reason = ("Amounts differ by " + format(abs(b_amt - g_amt), ",.2f") +
                           " and use the same digits in a different order (" +

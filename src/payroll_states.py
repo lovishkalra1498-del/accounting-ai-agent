@@ -17,8 +17,8 @@ Batch 1 (this build):
   - No wage income tax: AK, FL, NV, NH, SD, TN, TX, WA,
     WY (status "no_tax").
   - PA: flat 3.07% of gross compensation.
-  - NC: annualized percentage method, 2025 flat rate
-    4.25% over the NC standard deduction.
+  - NC: annualized percentage method, 2025 withholding
+    rate 4.35% over the NC-30 standard deduction.
 
 v3.5 addition - two further paycheck deductions that
 sit alongside state withholding, both validated against
@@ -117,13 +117,12 @@ NO_TAX_STATES = ("AK", "FL", "NV", "NH", "SD", "TN",
 #   allowances for withholding purposes).
 # kind "annualized_std": annualized percentage method -
 #   tax = max(0, gross x periods - standard deduction
-#   for the filing status) x rate / periods (NC: flat
-#   4.25% for 2025 - N.C. Gen. Stat. 105-163.2 and the
-#   NC-30 / withholding tables published by the NC
-#   Department of Revenue; 2025 standard deductions per
-#   N.C. Gen. Stat. 105-153.5 as updated for 2025:
-#   Single 12,750, MFJ 25,500, Head of Household
-#   19,125).
+#   for the filing status) x rate / periods. NC: the
+#   NC-30 employer tables, which are NOT the tax-return
+#   figures: the withholding rate is the 4.25% income tax
+#   rate plus 0.1% = 4.35% for 2025, and a married
+#   employee gets the Single 12,750 deduction, not the
+#   25,500 joint one. Head of Household is 19,125.
 STATE_SPECS = {
     "PA": {
         "kind": "flat_rate",
@@ -131,10 +130,10 @@ STATE_SPECS = {
     },
     "NC": {
         "kind": "annualized_std",
-        "rate": 0.0425,
+        "rate": 0.0435,
         "standard_deduction": {
             "single": 12750.0,
-            "mfj": 25500.0,
+            "mfj": 12750.0,
             "hoh": 19125.0,
         },
     },

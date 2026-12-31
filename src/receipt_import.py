@@ -24,6 +24,8 @@ import os
 import pandas as pd
 from dotenv import load_dotenv
 
+from src.ai_reply import READER_MAX_TOKENS, reply_text
+
 load_dotenv()
 
 
@@ -151,7 +153,8 @@ def _parse_reply(text):
         raise ValueError("I could not find the receipt details in that file. "
                          "Please try a clearer, straight-on photo of the receipt.")
     csv_text = "\n".join(text.splitlines()[start:])
-    df = pd.read_csv(io.StringIO(csv_text))
+    df = pd.read_csv(io.StringIO(csv_text), dtype=str,
+                     keep_default_na=False)
     df.columns = [str(c).strip().lower() for c in df.columns]
     if not {"vendor", "date", "total"}.issubset(df.columns):
         raise ValueError("I could not read the receipt cleanly from that file. "
@@ -196,18 +199,13 @@ def _ask_claude(data, media_type):
                             "data": base64.b64encode(data).decode("ascii")}}
     resp = client.messages.create(
         model="claude-sonnet-5-5",
-        max_tokens=1000,
+        max_tokens=READER_MAX_TOKENS,
         messages=[{
             "role": "user",
             "content": [block, {"type": "text", "text": PROMPT}],
         }],
     )
-    text = ""
-    for part in resp.content:
-        if hasattr(part, "text"):
-            text = part.text
-            break
-    return text
+    return reply_text(resp)
 
 
 def extract_receipt(source):

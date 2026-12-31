@@ -41,7 +41,7 @@ The Tie-Out tab of the Excel close pack:
 - Optional, for the extra tools: an invoices CSV and a payments CSV (AP/AR), a bank statement PDF (PDF import), or a bank history CSV covering several months (recurring-task learning).
 
 **How to run it**
-1. Install Python 3.11+ and the libraries: `pip install pandas openpyxl streamlit python-dotenv rapidfuzz pdfplumber anthropic`
+1. Install Python 3.11+ and the libraries: `pip install -r requirements.txt`
 2. Easiest start — double-click `start.command` (Mac) or `start.bat` (Windows), then open `http://localhost:8501`
 3. Upload your bank, GL, and recurring files on the screen, click **Run reconciliation**, and download the Excel close pack from the same page — the AP/AR, PDF import, and recurring-task learning tools are on the same page, below the main run
 

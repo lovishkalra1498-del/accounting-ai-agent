@@ -559,6 +559,16 @@ def portal_audit_csv(S):
     return _to_csv(S["portal_audit"], _AUDIT_FIELDS)
 
 
+def portal_csv_text(data):
+    """Bytes of a restored CSV as text. Excel saves CSV files with a
+    byte-order mark (which would hide the first column's name) or in
+    the Windows encoding, so both are accepted."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
 def portal_restore_requests_csv(S, csv_text, actor=ACTOR_FIRM,
                                 ts=None):
     """Restore clients + requests from an exported requests
@@ -579,17 +589,28 @@ def portal_restore_requests_csv(S, csv_text, actor=ACTOR_FIRM,
                 "created_on": "",
             })
         if row.get("req_id"):
+            # A blank or unknown status becomes Requested: nothing
+            # is ever counted as received or reviewed by accident.
+            status = (row.get("status") or "").strip()
+            if status not in STATUSES:
+                status = STATUS_REQUESTED
             requests.append({
                 "req_id": row["req_id"], "client_id": cid,
                 "item": row.get("item", ""),
                 "due_date": row.get("due_date", ""),
-                "status": row.get("status", STATUS_REQUESTED),
+                "status": status,
                 "requested_on": row.get("requested_on", ""),
                 "received_on": row.get("received_on", ""),
                 "reviewed_on": row.get("reviewed_on", ""),
                 "file_name": row.get("file_name", ""),
                 "file_id": "",
             })
+    # Restoring replaces the lists, so a file with nothing in it
+    # (the wrong CSV, for example) must not wipe them.
+    if not clients:
+        raise ValueError("I could not find any clients in that file. "
+                         "Please use a Requests CSV exported from this page. "
+                         "Nothing was changed.")
     S["portal_clients"] = clients
     S["portal_requests"] = requests
     # keep id counters ahead of anything restored
@@ -734,7 +755,7 @@ def _render_firm_view(st, pd, S, names):
                     s["open_questions_for_firm"],
             })
         st.dataframe(pd.DataFrame(summary_rows),
-                     use_container_width=True, hide_index=True)
+                     width="stretch", hide_index=True)
 
         client_id = st.selectbox(
             "Client", list(names.keys()),
@@ -757,7 +778,7 @@ def _render_firm_view(st, pd, S, names):
         reqs = portal_requests_for(S, client_id)
         if reqs:
             st.dataframe(_requests_frame(pd, S, client_id),
-                         use_container_width=True,
+                         width="stretch",
                          hide_index=True)
         else:
             st.write("No request items for this client yet. "
@@ -911,7 +932,7 @@ def _render_records(st, pd, S):
     audit = portal_audit_for(S)
     if audit:
         st.dataframe(pd.DataFrame(audit),
-                     use_container_width=True,
+                     width="stretch",
                      hide_index=True)
     else:
         st.write("No audit entries yet.")
@@ -942,12 +963,16 @@ def _render_records(st, pd, S):
         key="portal_restore")
     if up is not None and st.button(
             "Restore", key="portal_restore_btn"):
-        n_c, n_r = portal_restore_requests_csv(
-            S, up.getvalue().decode("utf-8"),
-            actor=ACTOR_FIRM)
-        st.success("Restored %d clients and %d request "
-                   "items." % (n_c, n_r))
-        st.rerun()
+        try:
+            n_c, n_r = portal_restore_requests_csv(
+                S, portal_csv_text(up.getvalue()),
+                actor=ACTOR_FIRM)
+        except ValueError as exc:
+            st.error(str(exc))
+        else:
+            st.success("Restored %d clients and %d request "
+                       "items." % (n_c, n_r))
+            st.rerun()
 
 
 def _render_client_view(st, pd, S, names):
@@ -1012,7 +1037,7 @@ def _render_client_view(st, pd, S, names):
                 "Date": r["reviewed_on"] or "-",
             })
         st.dataframe(pd.DataFrame(rows),
-                     use_container_width=True, hide_index=True)
+                     width="stretch", hide_index=True)
 
     st.markdown("**Questions from your firm**")
     qs = portal_questions_for(S, client_id, asked_by=ACTOR_FIRM)

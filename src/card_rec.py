@@ -50,6 +50,7 @@ unavailable - it never guesses a balance.
 """
 
 import difflib
+import math
 import re
 from datetime import datetime
 
@@ -73,7 +74,8 @@ def _num(value):
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     text = str(value).strip()
     if not text:
         return None
@@ -85,6 +87,8 @@ def _num(value):
     try:
         number = float(text)
     except ValueError:
+        return None
+    if not math.isfinite(number):
         return None
     return -abs(number) if negative else number
 

@@ -29,13 +29,18 @@ _SKIP_WORDS = (
     "balance carried", "balance forward", "statement balance",
 )
 
-_MONEY_RE = re.compile(r"\(?\$?\s*\d[\d,]*\.\d{2}\)?\s*(?:DR|CR)?", re.I)
 _LINE_RE = re.compile(
     r"^\s*(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|"
     r"\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})"
-    r"\s+(.+?)\s+\(?\$?\s*([\d,]+\.\d{2})\)?\s*(DR|CR)?\s*$",
+    r"\s+(.+?)\s*$",
     re.I,
 )
+# One money value at the end of a line: 50.00, -50.00, $-50.00,
+# 50.00-, (50.00), 50.00 DR.
+_MONEY_TAIL_RE = re.compile(
+    r"(?<!\S)[-+\u2212]?\$?\s*\(?\s*[-+\u2212]?\$?\s*\d[\d,]*\.\d{2}\s*\)?-?"
+    r"\s*(?:DR|CR)?\s*$", re.I)
+_SIGN_RE = re.compile(r"[-+\u2212(]|DR|CR", re.I)
 
 
 def _parse_date(text):
@@ -75,7 +80,8 @@ def _parse_money(text):
     if cleaned.strip().endswith("-"):
         negative = True
         cleaned = cleaned.strip()[:-1]
-    cleaned = cleaned.replace("$", "").replace(",", "").strip()
+    cleaned = (cleaned.replace("$", "").replace(",", "")
+               .replace("\u2212", "-").replace(" ", ""))
     try:
         value = float(cleaned)
     except ValueError:
@@ -169,33 +175,110 @@ def _rows_from_tables(pdf):
     return records
 
 
+def split_money_tail(text):
+    """Split a text line into (description, [money texts]) by
+    peeling the money values off its end."""
+    monies = []
+    rest = text.rstrip()
+    while True:
+        tail = _MONEY_TAIL_RE.search(rest)
+        if not tail:
+            return rest.strip(), monies
+        monies.insert(0, tail.group(0).strip())
+        rest = rest[:tail.start()].rstrip(" |")
+
+
+def _printed_sign(money):
+    return "printed" if _SIGN_RE.search(money) else ""
+
+
+def line_amount(monies, has_balance):
+    """(amount, sign, balance) from a line's money values. sign says
+    where the amount's sign came from: "printed", "columns" (separate
+    debit and credit columns) or "" when it is not known yet.
+
+    has_balance: the page has a Balance heading. Two values are an
+    amount and the running balance after it - unless there is no
+    Balance heading and one of them is 0.00, which is a debit and a
+    credit column. Three values with a 0.00 are debit, credit,
+    balance."""
+    values = [_parse_money(m) for m in monies]
+    if len(values) >= 3 and (values[-3] == 0) != (values[-2] == 0):
+        return abs(values[-2]) - abs(values[-3]), "columns", values[-1]
+    if len(values) >= 2:
+        if not has_balance and (values[-2] == 0) != (values[-1] == 0):
+            return abs(values[-1]) - abs(values[-2]), "columns", None
+        return values[-2], _printed_sign(monies[-2]), values[-1]
+    return values[-1], _printed_sign(monies[-1]), None
+
+
+def sign_from_balances(rows, opening=None):
+    """Give unsigned amounts their sign from the running balance.
+
+    rows: dicts with amount, sign, balance, in page order. If
+    the balance went down by the amount, it is money out. Works for
+    oldest-first and newest-first statements; an amount the balance
+    does not explain is left as printed."""
+    balances = [r["balance"] for r in rows]
+
+    def moves(before_of):
+        found = {}
+        for i, row in enumerate(rows):
+            before = before_of(i)
+            if before is None or row["balance"] is None:
+                continue
+            change = round(row["balance"] - before, 2)
+            if abs(abs(change) - abs(row["amount"])) < 0.005:
+                found[i] = change
+        return found
+
+    oldest_first = moves(lambda i: balances[i - 1] if i else opening)
+    newest_first = moves(lambda i: balances[i + 1]
+                         if i + 1 < len(rows) else opening)
+    best = (oldest_first if len(oldest_first) >= len(newest_first)
+            else newest_first)
+    for i, change in best.items():
+        if not rows[i]["sign"]:
+            rows[i]["amount"] = change
+
+
+def page_lines(pdf):
+    return [line for page in pdf.pages
+            for line in (page.extract_text() or "").splitlines()]
+
+
+def has_balance_heading(lines):
+    return any("balance" in line.lower() and "date" in line.lower()
+               and not split_money_tail(line)[1] for line in lines)
+
+
 def _rows_from_lines(pdf):
-    records = []
-    for page in pdf.pages:
-        text = page.extract_text() or ""
-        for line in text.splitlines():
-            match = _LINE_RE.match(line)
-            if not match:
-                continue
-            date = _parse_date(match.group(1))
-            if date is None:
-                continue
-            description = " ".join(match.group(2).split())
-            if _skip_row(description):
-                continue
-            # Drop a trailing running-balance figure if one is there:
-            # the regex takes the LAST money value as the amount, so a
-            # line with amount + balance keeps the balance — guard by
-            # preferring the first money value when two are present.
-            monies = _MONEY_RE.findall(line)
-            amount = _parse_money(match.group(3))
-            if amount is None:
-                continue
-            if match.group(4) and match.group(4).upper() == "DR":
-                amount = -abs(amount)
-            records.append({"date": date, "description": description,
-                            "amount": round(float(amount), 2)})
-    return records
+    lines = page_lines(pdf)
+    has_balance = has_balance_heading(lines)
+    rows, opening = [], None
+    for line in lines:
+        text, monies = split_money_tail(line)
+        low = " ".join(text.lower().split())
+        if monies and opening is None and any(w in low for w in (
+                "opening balance", "beginning balance",
+                "balance brought", "balance forward")):
+            opening = _parse_money(monies[-1])
+        match = _LINE_RE.match(text)
+        if not match or not monies:
+            continue
+        date = _parse_date(match.group(1))
+        description = " ".join(match.group(2).split())
+        if date is None or _skip_row(description):
+            continue
+        amount, sign, balance = line_amount(monies, has_balance)
+        if not amount:
+            continue
+        rows.append({"date": date, "description": description,
+                     "amount": amount, "sign": sign,
+                     "balance": balance})
+    sign_from_balances(rows, opening)
+    return [{"date": r["date"], "description": r["description"],
+             "amount": round(float(r["amount"]), 2)} for r in rows]
 
 
 def extract_bank_pdf(source):

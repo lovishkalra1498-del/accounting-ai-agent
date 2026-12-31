@@ -22,11 +22,25 @@ from rapidfuzz import fuzz
 
 
 def _norm_text(value):
-    return " ".join(str(value or "").strip().upper().split())
+    """Upper-case text; a blank cell (NaN) is "", never "NAN"."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return ""
+    text = " ".join(str(value).strip().upper().split())
+    return "" if text == "NAN" else text
 
 
 def _norm_no(value):
-    return _norm_text(value).replace(" ", "").replace("-", "")
+    text = _norm_text(value)
+    # A number column with a blank in it is read as decimals:
+    # 1001.0 is invoice 1001.
+    if text.endswith(".0") and text[:-2].isdigit():
+        text = text[:-2]
+    return text.replace(" ", "").replace("-", "")
+
+
+def _party_score(a, b):
+    a, b = _norm_text(a), _norm_text(b)
+    return fuzz.token_set_ratio(a, b) if a and b else 0
 
 
 def _bucket(days):
@@ -61,38 +75,51 @@ def reconcile_ap_ar(invoices, payments):
     pairs = []  # (invoice index, payment index, how)
     used_pay = set()
 
-    # Pass 1: exact invoice number.
+    paid_by_inv = {}
+
+    def _pair(iidx, pidx, how):
+        pairs.append((iidx, pidx, how))
+        used_pay.add(pidx)
+        paid_by_inv[iidx] = (paid_by_inv.get(iidx, 0.0)
+                             + float(pay.at[pidx, "amount"]))
+
+    def _is_open(iidx):
+        return (float(inv.at[iidx, "amount"])
+                - paid_by_inv.get(iidx, 0.0)) > 0.005
+
+    # Pass 1: exact invoice number. Two vendors can use the same
+    # number, so when it appears more than once the party name
+    # decides, then the invoice that still has money owed.
     inv_by_no = {}
     for iidx, irow in inv.iterrows():
         if irow["no_n"]:
-            inv_by_no[irow["no_n"]] = iidx
+            inv_by_no.setdefault(irow["no_n"], []).append(iidx)
     for pidx, prow in pay.iterrows():
         ref = prow["ref_n"]
         if ref and ref in inv_by_no:
-            pairs.append((inv_by_no[ref], pidx, "Invoice number"))
-            used_pay.add(pidx)
+            found = max(inv_by_no[ref], key=lambda i: (
+                _party_score(inv.at[i, "party"], prow["party"]),
+                _is_open(i)))
+            _pair(found, pidx, "Invoice number")
 
     # Pass 2: party + amount, within 10 days.
     for pidx, prow in pay.iterrows():
         if pidx in used_pay:
             continue
-        best_idx, best_score = None, 0
+        best_idx, best_rank = None, None
         for iidx, irow in inv.iterrows():
             if abs(float(irow["amount"]) - float(prow["amount"])) > 0.005:
                 continue
             if abs((irow["date"] - prow["date"]).days) > 10:
                 continue
-            score = fuzz.token_set_ratio(_norm_text(irow["party"]),
-                                         _norm_text(prow["party"]))
-            if score >= 85 and score > best_score:
-                best_idx, best_score = iidx, score
+            score = _party_score(irow["party"], prow["party"])
+            # An invoice that still has money owed comes first, so
+            # two equal payments clear two equal invoices.
+            rank = (_is_open(iidx), score)
+            if score >= 85 and (best_rank is None or rank > best_rank):
+                best_idx, best_rank = iidx, rank
         if best_idx is not None:
-            pairs.append((best_idx, pidx, "Party + amount"))
-            used_pay.add(pidx)
-
-    paid_by_inv = {}
-    for iidx, pidx, _how in pairs:
-        paid_by_inv[iidx] = paid_by_inv.get(iidx, 0.0) + float(pay.at[pidx, "amount"])
+            _pair(best_idx, pidx, "Party + amount")
 
     rows = []
     for iidx, irow in inv.iterrows():
@@ -112,7 +139,9 @@ def reconcile_ap_ar(invoices, payments):
             "invoice_no": irow["invoice_no"], "invoice_amount": amount,
             "paid_amount": paid, "remaining": remaining, "status": status,
         })
-    detail = pd.DataFrame(rows)
+    detail = pd.DataFrame(rows, columns=[
+        "date", "party", "invoice_no", "invoice_amount",
+        "paid_amount", "remaining", "status"])
 
     asof = max(inv["date"].max(), pay["date"].max())
     open_items = detail[detail["remaining"] > 0.005].copy()
