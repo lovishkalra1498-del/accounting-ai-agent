@@ -401,6 +401,16 @@ def test_table_setup_is_tried_again_after_it_fails(db, monkeypatch):
 
 
 @needs_db
+def test_tables_are_made_again_in_a_reset_database(db, visit):
+    visit(ANN)
+    talk("Before")
+    db._run("DROP TABLE mira_messages, mira_chats, mira_users, mira_usage")
+    visit(ANN)
+    talk("After")
+    assert visit(ANN).said() == ["After", "An answer"]
+
+
+@needs_db
 def test_odd_text_comes_back_whole(db, visit):
     visit(ANN)
     text = "50% off'; DROP TABLE mira_chats; -- ₹ नमस्ते\n$1 %s"

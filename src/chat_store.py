@@ -213,6 +213,12 @@ class ChatStore:
                     if attempt == 2:
                         raise StoreError(_reason(err)) from None
                 except psycopg.Error as err:
+                    if err.sqlstate == "42P01" and attempt == 1:
+                        # The tables are gone (a reset database):
+                        # connecting again makes new ones.
+                        self._drop()
+                        self._ready = False
+                        continue
                     raise StoreError(_reason(err)) from None
 
     # --- people -----------------------------------------------------

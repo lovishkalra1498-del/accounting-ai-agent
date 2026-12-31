@@ -45,5 +45,5 @@ The tests need an empty Postgres that may be wiped, never the live one:
 
 ```
 MIRA_TEST_DATABASE_URL=postgresql://postgres@localhost/mira_test \
-    python -m pytest tests/test_chat_history.py
+    python -m pytest tests/test_chat_history.py tests/test_chat_history_app.py
 ```
