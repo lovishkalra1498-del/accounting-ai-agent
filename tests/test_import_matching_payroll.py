@@ -277,26 +277,28 @@ def test_blank_dates_do_not_crash():
     ("hoh", 43675, 3721.00), ("hoh", 62925, 7956.00),
 ])
 def test_step2_checkbox_uses_the_checkbox_table(status, annual, tax):
-    got = federal_withholding(annual, 1, status, step2_checked=True)
+    got = federal_withholding(annual, 1, status, step2_checked=True,
+                              tax_year=2025)
     assert got["withholding"] == pytest.approx(tax, abs=0.15)
 
 
 def test_step2_not_checked_is_unchanged():
-    got = federal_withholding(54875 + 8600, 1, "single")
+    got = federal_withholding(54875 + 8600, 1, "single", tax_year=2025)
     assert got["withholding"] == pytest.approx(5578.50, abs=0.01)
 
 
 def test_north_carolina_uses_the_withholding_tables():
     # NC-30 (2025): 4.35%, and 12,750 for single AND married.
     for status, deduction in (("single", 12750), ("mfj", 12750), ("hoh", 19125)):
-        amount, _steps, state = state_withholding("NC", 5000, 12, status)
+        amount, _steps, state = state_withholding("NC", 5000, 12, status,
+                                                   tax_year=2025)
         assert state == "ok"
         assert amount == round((60000 - deduction) * 0.0435 / 12, 2)
 
 
 def _ledger_row(day, gross, **extra):
     pay = compute_paycheck("salary", annual_salary=gross * 12,
-                           periods_per_year=12)
+                           periods_per_year=12, tax_year=2025)
     state = round(gross * 0.0307, 2)
     row = {"pay_date": day, "employee": "Pat Lee", "state": "PA",
            "gross": pay["gross"], "federal": pay["federal"],
@@ -318,8 +320,8 @@ def test_year_to_date_restarts_each_year_and_follows_pay_dates():
     def row(day, gross, ss, medicare):
         return {"pay_date": day, "employee": "Pat Lee", "gross": gross,
                 "social_security": ss, "medicare": medicare}
-    december = row("2024-12-31", 170000, 10540.00, 2465.00)
-    january = row("2025-01-31", 10000, 620.00, 145.00)
+    december = row("2025-12-31", 170000, 10540.00, 2465.00)
+    january = row("2026-01-31", 10000, 620.00, 145.00)
     assert reviewer.review_payroll_ledger([december, january]) == []
     # Saved out of order: the later check is the one that hits the cap.
     second = row("2025-06-30", 10000, 378.20, 145.00)

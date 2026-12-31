@@ -12,7 +12,7 @@ never hallucinates a number.
 Checks in this module:
 - Payroll ledger rows: gross - every deduction = net, to
   the cent; Social Security recomputed at 6.2% up to the
-  $176,100 wage base (tracked per employee, year to date);
+  year's wage base (tracked per employee, year to date);
   Medicare recomputed at 1.45% plus the 0.9% additional
   tax on year-to-date wages above $200,000.
 - Journal entries: debits = credits, exactly; no line with
@@ -49,8 +49,9 @@ An empty list means the reviewer found nothing to flag.
 import math
 from datetime import datetime
 
+from src.payroll_tables import SOCIAL_SECURITY_WAGE_BASES
+
 SS_RATE = 0.062
-SS_WAGE_BASE = 176100.0
 MEDICARE_RATE = 0.0145
 MEDICARE_ADDL_RATE = 0.009
 MEDICARE_ADDL_THRESHOLD = 200000.0
@@ -165,12 +166,16 @@ def review_payroll_ledger(rows):
         year = days[pos].year if days[pos] else None
         before = ytd_gross.get((label, year), 0.0)
         if ss is not None:
-            taxable = max(0.0, min(gross, SS_WAGE_BASE - before))
+            # An undated check is held to the newest base we know.
+            wage_base = SOCIAL_SECURITY_WAGE_BASES.get(
+                year, max(SOCIAL_SECURITY_WAGE_BASES.values()))
+            taxable = max(0.0, min(gross, wage_base - before))
             expected_ss = round(SS_RATE * taxable, 2)
             if abs(ss - expected_ss) > _CENT:
-                if before + gross > SS_WAGE_BASE and taxable < gross:
-                    why = ("the $176,100 Social Security wage base is "
-                           "reached during this check")
+                if before + gross > wage_base and taxable < gross:
+                    why = ("the $%s Social Security wage base is "
+                           "reached during this check"
+                           % format(wage_base, ",.0f"))
                 else:
                     why = "6.2% of the taxable wages"
                 findings.append({

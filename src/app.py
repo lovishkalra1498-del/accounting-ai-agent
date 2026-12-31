@@ -7824,6 +7824,8 @@ elif _page == "Payroll":
     import streamlit as _pay_st
 
     from src.payroll import compute_paycheck as _pay_compute
+    from src.payroll_tables import (
+        SUPPORTED_YEARS as _pay_years)
     from src.payroll_states import STATES as _pay_STATES
     from src.payroll_states import (
         state_withholding as _pay_state_wh)
@@ -7999,12 +8001,29 @@ elif _page == "Payroll":
             "W-4 Step 4c - extra withholding ($ per paycheck)",
             min_value=0.0, value=0.0, step=5.0, format="%.2f",
             key="pay_extra")
+        # The pay date picks the tax year: wages are taxed by
+        # the tables of the year they are paid in.
+        _pay_date = _pay_st.date_input(
+            "Pay date", key="pay_save_date")
+        _pay_year_ok = _pay_date.year in _pay_years
+        if _pay_year_ok:
+            _pay_st.caption(
+                "The pay date decides the tax year - this "
+                "paycheck uses the "
+                + str(_pay_date.year) + " tables.")
+        else:
+            _pay_st.error(
+                "The calculator has no tax tables for "
+                + str(_pay_date.year) + " - it covers "
+                + ", ".join(str(_y) for _y in _pay_years)
+                + ".")
         _pay_ytd = _pay_st.number_input(
             "Wages already paid to this employee this year, "
             "before this paycheck ($)", min_value=0.0, value=0.0,
             step=1000.0, format="%.2f", key="pay_ytd")
 
-        if _pay_st.button("Calculate paycheck", key="pay_calc"):
+        if _pay_st.button("Calculate paycheck", key="pay_calc",
+                          disabled=not _pay_year_ok):
             _pay_result = _pay_compute(
                 pay_type="hourly" if _pay_type == "Hourly" else "salary",
                 hours=_pay_hours,
@@ -8018,12 +8037,15 @@ elif _page == "Payroll":
                 deductions=_pay_deductions,
                 extra_per_period=_pay_extra,
                 ytd_wages_before=_pay_ytd,
+                tax_year=_pay_date.year,
             )
+            _pay_result["pay_date"] = _pay_date.isoformat()
             (_pay_state_amount, _pay_state_steps,
              _pay_state_status) = _pay_state_wh(
                 _pay_state_code, _pay_result["gross"],
                 _pay_freqs[_pay_freq_label],
-                _pay_status_map[_pay_status_label])
+                _pay_status_map[_pay_status_label],
+                tax_year=_pay_date.year)
             (_pay_local_amount,
              _pay_local_steps) = _pay_local_tax(
                 _pay_result["gross"], _pay_local_rate)
@@ -8033,7 +8055,7 @@ elif _page == "Payroll":
             (_pay_emp_lines, _pay_emp_total,
              _pay_emp_steps) = _pay_emp_taxes(
                 _pay_state_code, _pay_result["gross"],
-                _pay_ytd)
+                _pay_ytd, tax_year=_pay_date.year)
             _pay_result["employee_taxes"] = _pay_emp_total
             _pay_result["employee_tax_lines"] = (
                 _pay_emp_lines)
@@ -8187,8 +8209,19 @@ elif _page == "Payroll":
 
             # --- Save this paycheck to the payroll ledger ---
             _pay_st.subheader("Save this paycheck")
-            _pay_save_date = _pay_st.date_input(
-                "Pay date", key="pay_save_date")
+            # A paycheck restored from an older workspace file
+            # has no pay date, so its tax year is not known.
+            _pay_done_date = _pay_done.get("pay_date") or ""
+            if _pay_done_date:
+                _pay_st.caption(
+                    "Pay date " + _pay_done_date + ", "
+                    + str(_pay_done["tax_year"])
+                    + " tax tables. To change the date, set "
+                    "it above and calculate again.")
+            else:
+                _pay_st.caption(
+                    "This paycheck has no pay date - calculate "
+                    "it again before saving it.")
             if not _pay_done_name.strip():
                 _pay_st.caption(
                     "Type the employee's name at the top of "
@@ -8198,10 +8231,11 @@ elif _page == "Payroll":
             if _pay_st.button(
                     "Save this paycheck to the ledger",
                     key="pay_save",
-                    disabled=not _pay_done_name.strip()):
+                    disabled=not (_pay_done_name.strip()
+                                  and _pay_done_date)):
                 _pay_entry = {
                     "employee": _pay_done_name.strip(),
-                    "pay_date": _pay_save_date.isoformat(),
+                    "pay_date": _pay_done_date,
                     "state": _pay_done["state_code"],
                     "gross": _pay_done["gross"],
                     "federal": _pay_done["federal"],
@@ -10410,7 +10444,8 @@ elif _page == "Settings":
         "saved.")
     st.subheader("Payroll coverage")
     st.write(
-        "Payroll tax tables are the 2025 tables, refreshed "
+        "Payroll tax tables cover 2025, 2026 and 2027 - the "
+        "pay date picks the year - and a new year is added "
         "each January. Pennsylvania, North Carolina and the "
         "no-income-tax states are calculated today; every "
         "other state shows a warning instead of a made-up "

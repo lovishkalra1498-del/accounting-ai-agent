@@ -33,17 +33,12 @@ Design rules:
     come out of the paycheck. The app says so in a
     caption next to the calculator.
 
-Rates are tax year 2025, researched and verified
-against official state sources in December 2026 (see
-state-local-tax-research.md in the v3.5 build folder).
-EVERY rate and cap below resets each January - refresh
-this table in the same January pass as
-payroll_tables.py and payroll_states.py. 2026 figures
-already gathered (for that refresh): CA SDI 1.3%;
-NJ UI+Workforce 0.425% on a $44,800 base, TDI 0.19%,
-FLI 0.23%; WA Paid Leave employee share ~0.807%;
-CO FAMLI employee 0.44%; AK UI 0.50% on a $54,200
-base.
+Rates are kept per tax year (the year of the pay date),
+from the state agencies' own pages, checked on December
+31, 2026. EVERY rate and cap resets each January - add
+the new year here in the same January pass as
+payroll_tables.py and payroll_states.py. A year missing
+from a line means the program did not collect that year.
 
 Wage caps: a line's taxable wages for this paycheck
 are min(gross, max(0, cap - wages already paid this
@@ -59,105 +54,124 @@ the sum of the rounded lines.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
-TAX_YEAR = 2025
+from src.payroll_tables import SOCIAL_SECURITY_WAGE_BASES, check_year
 
-# 2025 Social Security wage base - the same value as
-# SOCIAL_SECURITY_WAGE_BASE in src/payroll_tables.py
-# (and DEFAULT_WAGE_BASE in src/payroll_ledger.py),
-# repeated here so this module has no import-time
-# dependency on the tables. Several PFML programs cap
-# contributions at this base.
-SS_WAGE_BASE = 176100.0
+# Several programs stop at the Social Security wage base.
+_SS = SOCIAL_SECURITY_WAGE_BASES
 
-# The table: (state, breakdown label, step-by-step
-# name, rate, annual wage cap or None).
-#
-# January-refresh notes per line are in the comments;
-# sources are the official state pages gathered in
-# state-local-tax-research.md (v3.5 build folder).
+# The table: (state, breakdown label, step-by-step name,
+# {tax year: (rate, annual wage cap or None)}). "{max}" in a
+# label is the most the line can come to in that year.
 EMPLOYEE_TAXES = [
-    # Alaska: one of only three states charging
-    # employees unemployment contributions (AK Dept.
-    # of Labor). 2026: same 0.50%, base $54,200.
-    ("AK", "Unemployment (AK)", "AK unemployment",
-     0.005, 51700.0),
-    # California: SDI is 100% employee-funded and
-    # covers disability + paid family leave together
-    # (CA EDD). No wage cap since 2024. 2026: 1.3%.
-    ("CA", "California SDI", "CA SDI",
-     0.012, None),
-    # Colorado FAMLI: total 0.9% split 50/50, so the
-    # employee share is 0.45% (CO Dept. of Labor).
-    # 2026: employee 0.44%.
-    ("CO", "Colorado FAMLI", "CO FAMLI",
-     0.0045, SS_WAGE_BASE),
-    # Connecticut Paid Leave: 100% employee-funded.
-    ("CT", "Connecticut Paid Leave", "CT Paid Leave",
-     0.005, SS_WAGE_BASE),
-    # Delaware Paid Leave: total 0.8%; the employer
-    # may deduct UP TO half, so 0.4% is the employee
-    # maximum.
-    ("DE", "Delaware Paid Leave (up to)",
-     "DE Paid Leave", 0.004, SS_WAGE_BASE),
-    # Maine PFML: total 1.0% at employers with 15+
-    # staff (employee up to half); employers under 15
-    # owe 0.5% total, all of which may come from the
-    # employee - so 0.5% is the employee maximum
-    # either way. Rate fixed 2025-2027.
-    ("ME", "Maine PFML (up to)", "ME PFML",
-     0.005, SS_WAGE_BASE),
-    # Massachusetts PFML: the employee maximum is
-    # 0.46% (medical 0.28% + family 0.18%); larger
-    # employers must cover part of the medical share
-    # themselves (MA DFML).
+    # Alaska Dept. of Labor, "Unemployment Insurance Tax Rates".
+    ("AK", "Unemployment (AK)", "AK unemployment", {
+        2025: (0.005, 51700.0),
+        2026: (0.005, 54200.0),
+        2027: (0.005, 56900.0)}),
+    # California EDD: SDI, disability + paid family leave
+    # together, all wages (no cap since 2024).
+    ("CA", "California SDI", "CA SDI", {
+        2025: (0.012, None),
+        2026: (0.013, None),
+        2027: (0.014, None)}),
+    # Colorado FAMLI: total 0.9% / 0.88% / 0.86%, split 50/50.
+    ("CO", "Colorado FAMLI", "CO FAMLI", {
+        2025: (0.0045, _SS[2025]),
+        2026: (0.0044, _SS[2026]),
+        2027: (0.0043, _SS[2027])}),
+    # Connecticut Paid Leave: all employee-funded. The board
+    # kept 0.5% for 2027.
+    ("CT", "Connecticut Paid Leave", "CT Paid Leave", {
+        2025: (0.005, _SS[2025]),
+        2026: (0.005, _SS[2026]),
+        2027: (0.005, _SS[2027])}),
+    # Delaware Paid Leave: total 0.8%, the employer may deduct
+    # up to half. The law sets 2025 and 2026; no other rate is
+    # published for 2027, and the regulations (6.6) renew the
+    # current one. RECHECK in January 2027.
+    ("DE", "Delaware Paid Leave (up to)", "DE Paid Leave", {
+        2025: (0.004, _SS[2025]),
+        2026: (0.004, _SS[2026]),
+        2027: (0.004, _SS[2027])}),
+    # Maine PFML: total 1.0% with 15+ staff (employee up to
+    # half), 0.5% under 15 (all of it may be deducted) - so 0.5%
+    # is the employee maximum either way, 2025 through 2027.
+    ("ME", "Maine PFML (up to)", "ME PFML", {
+        2025: (0.005, _SS[2025]),
+        2026: (0.005, _SS[2026]),
+        2027: (0.005, _SS[2027])}),
+    # Maryland paid leave (FAMLI): collection starts with wages
+    # paid on January 1, 2027. Total 0.9%, employee up to half.
+    ("MD", "Maryland Paid Leave (up to)", "MD Paid Leave", {
+        2027: (0.0045, _SS[2027])}),
+    # Massachusetts PFML: the employee maximum is 0.46% in all
+    # three years, at small and large employers. In 2027 it is
+    # made up differently (medical 0.18% + family 0.28%).
     ("MA", "Massachusetts PFML (employee maximum)",
-     "MA PFML", 0.0046, SS_WAGE_BASE),
-    # New Jersey is a bundle with TWO different wage
-    # caps, so it stays three separate lines, the way
-    # NJ pay stubs show them (NJ Division of Employer
-    # Accounts). 2026: UI+Workforce 0.425% on $44,800,
-    # TDI 0.19%, FLI 0.23%.
+     "MA PFML", {
+        2025: (0.0046, _SS[2025]),
+        2026: (0.0046, _SS[2026]),
+        2027: (0.0046, _SS[2027])}),
+    # Minnesota Paid Leave: collection started January 1, 2026.
+    # Total 0.88%, employee up to half. The state rounds the
+    # Social Security base to the nearest $1,000.
+    ("MN", "Minnesota Paid Leave (up to)", "MN Paid Leave", {
+        2026: (0.0044, 185000.0),
+        2027: (0.0044, 192000.0)}),
+    # New Jersey has TWO different wage caps, so it stays three
+    # lines, the way NJ pay stubs show them (NJ Division of
+    # Employer Accounts, "Rate Information"). The first is
+    # UI 0.3825% + workforce 0.0425%.
     ("NJ", "Unemployment + Workforce (NJ)",
-     "NJ Unemployment + Workforce", 0.00425, 43300.0),
-    ("NJ", "Disability (TDI) (NJ)", "NJ Disability (TDI)",
-     0.0023, 165400.0),
+     "NJ Unemployment + Workforce", {
+        2025: (0.00425, 43300.0),
+        2026: (0.00425, 44800.0),
+        2027: (0.00425, 46400.0)}),
+    ("NJ", "Disability (TDI) (NJ)", "NJ Disability (TDI)", {
+        2025: (0.0023, 165400.0),
+        2026: (0.0019, 171100.0),
+        2027: (0.0024, 177100.0)}),
     ("NJ", "Family Leave (FLI) (NJ)",
-     "NJ Family Leave (FLI)", 0.0033, 165400.0),
-    # New York Paid Family Leave: 100% employee-funded,
-    # 0.388% of wages up to an annual maximum of
-    # $354.53 - expressed here as the equivalent wage
-    # cap ($354.53 / 0.388% = $91,374 of wages).
-    ("NY", "New York Paid Family Leave "
-     "(annual max $354.53)", "NY Paid Family Leave",
-     0.00388, 91374.0),
-    # Oregon: Paid Leave Oregon takes a 0.6% employee
-    # share of a 1.0% total; PLUS the statewide transit
-    # tax, 0.1% of wages with no cap, withheld from
-    # every Oregon paycheck (OR Dept. of Revenue).
-    ("OR", "Oregon Paid Leave", "OR Paid Leave",
-     0.006, SS_WAGE_BASE),
+     "NJ Family Leave (FLI)", {
+        2025: (0.0033, 165400.0),
+        2026: (0.0023, 171100.0),
+        2027: (0.0024, 177100.0)}),
+    # New York Paid Family Leave: the state (DFS) publishes a
+    # rate and a yearly maximum - $354.53, $411.91 and $451.81 -
+    # kept here as the wages that reach that maximum.
+    ("NY", "New York Paid Family Leave (annual max {max})",
+     "NY Paid Family Leave", {
+        2025: (0.00388, 91374.0),
+        2026: (0.00432, 95350.0),
+        2027: (0.00452, 99958.0)}),
+    # Oregon: Paid Leave Oregon, 60% of a 1.0% total; PLUS the
+    # statewide transit tax on all wages. Voters rejected the
+    # increase to 0.2% (Measure 120, May 2026), so it is 0.1%.
+    ("OR", "Oregon Paid Leave", "OR Paid Leave", {
+        2025: (0.006, _SS[2025]),
+        2026: (0.006, _SS[2026]),
+        2027: (0.006, _SS[2027])}),
     ("OR", "Oregon statewide transit tax",
-     "OR statewide transit tax", 0.001, None),
-    # Rhode Island TDI/TCI: 100% employee-paid
-    # (RI Dept. of Labor and Training).
-    ("RI", "Rhode Island TDI", "RI TDI",
-     0.013, 89200.0),
-    # Washington: Paid Leave's employee share is
-    # 71.52% of the 0.92% total premium = ~0.658%
-    # (WA Employment Security Dept.); WA Cares, the
-    # long-term-care program, is a separate 0.58% with
-    # NO wage cap. 2026: Paid Leave employee ~0.807%.
-    ("WA", "Washington Paid Leave", "WA Paid Leave",
-     0.00658, SS_WAGE_BASE),
-    ("WA", "WA Cares (long-term care)", "WA Cares",
-     0.0058, None),
-    # Minnesota Paid Leave - DO NOT ACTIVATE for the
-    # 2025 tables: contributions start January 1,
-    # 2026. Uncomment in the January 2026 refresh
-    # (total 0.88%, employer pays at least half, so
-    # the employee maximum is 0.44%, cap = SS base):
-    # ("MN", "Minnesota Paid Leave (up to)",
-    #  "MN Paid Leave", 0.0044, SS_WAGE_BASE),
+     "OR statewide transit tax", {
+        2025: (0.001, None),
+        2026: (0.001, None),
+        2027: (0.001, None)}),
+    # Rhode Island TDI/TCI: all employee-paid (RI DLT).
+    ("RI", "Rhode Island TDI", "RI TDI", {
+        2025: (0.013, 89200.0),
+        2026: (0.011, 100000.0),
+        2027: (0.012, 100000.0)}),
+    # Washington Paid Leave: the employee pays 71.52% of 0.92%,
+    # 71.43% of 1.13% and 70.70% of 1.20%. WA Cares, long-term
+    # care, is a separate 0.58% with NO wage cap.
+    ("WA", "Washington Paid Leave", "WA Paid Leave", {
+        2025: (0.00658, _SS[2025]),
+        2026: (0.0113 * 0.7143, _SS[2026]),
+        2027: (0.0120 * 0.7070, _SS[2027])}),
+    ("WA", "WA Cares (long-term care)", "WA Cares", {
+        2025: (0.0058, None),
+        2026: (0.0058, None),
+        2027: (0.0058, None)}),
 ]
 
 
@@ -175,12 +189,12 @@ def _fmt(value):
 def _pct(rate):
     """A rate as a percent string with no trailing
     zeros: 0.00658 -> '0.658', 0.012 -> '1.2'."""
-    text = format(rate * 100, ".3f")
+    text = format(rate * 100, ".4f")
     return text.rstrip("0").rstrip(".")
 
 
 def employee_taxes(state_code, gross_period,
-                   ytd_wages_before=0.0):
+                   ytd_wages_before=0.0, *, tax_year):
     """Employee-paid state taxes for one paycheck -
     the disability / paid-leave / unemployment lines
     that are NOT income tax.
@@ -207,9 +221,13 @@ def employee_taxes(state_code, gross_period,
     lines = []
     steps = []
     total = 0.0
-    for st, label, step_name, rate, cap in EMPLOYEE_TAXES:
-        if st != code:
+    year = check_year(tax_year)
+    for st, label, step_name, by_year in EMPLOYEE_TAXES:
+        if st != code or year not in by_year:
             continue
+        rate, cap = by_year[year]
+        if cap is not None:
+            label = label.replace("{max}", _fmt(cap * rate))
         if cap is None:
             taxable = gross
         else:

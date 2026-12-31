@@ -62,6 +62,8 @@ from decimal import Decimal, ROUND_HALF_UP
 
 import pandas as pd
 
+from src.payroll_tables import SOCIAL_SECURITY_WAGE_BASES
+
 COLUMNS = [
     "employee", "pay_date", "state",
     "gross", "federal", "ss_tax", "medicare_tax",
@@ -74,12 +76,6 @@ MONEY_COLUMNS = [
     "additional_medicare", "state_tax",
     "local_tax", "pa_uc", "employee_taxes", "net",
 ]
-
-# 2025 Social Security wage base - the same value as
-# SOCIAL_SECURITY_WAGE_BASE in src/payroll_tables.py,
-# repeated here as the w2_totals() default so this
-# module has no import-time dependency on the tables.
-DEFAULT_WAGE_BASE = 176100.0
 
 
 def _money(value):
@@ -176,7 +172,7 @@ def undo_last(frame, employee):
 
 
 def w2_totals(frame, employee, year,
-              wage_base=DEFAULT_WAGE_BASE):
+              wage_base=None):
     """Year-to-date totals for one employee, shaped as
     the boxes of a W-2 DRAFT:
 
@@ -186,7 +182,9 @@ def w2_totals(frame, employee, year,
       box3  Social Security wages - derived by walking
             the year's entries in pay-date order; each
             entry contributes
-            min(gross, max(0, wage_base - running total))
+            min(gross, max(0, wage_base - running total)).
+            wage_base defaults to that YEAR's Social
+            Security wage base
       box4  Social Security tax withheld
       box5  Medicare wages and tips = sum of gross
             (Medicare has no wage base)
@@ -204,7 +202,8 @@ def w2_totals(frame, employee, year,
     flagged for a human to review). All money rounded
     half up to cents."""
     year = int(year)
-    wage_base = float(wage_base)
+    if wage_base is None:
+        wage_base = SOCIAL_SECURITY_WAGE_BASES.get(year)
     rows = entries_for(frame, employee)
     if len(rows) > 0:
         years = pd.to_datetime(
@@ -230,6 +229,13 @@ def w2_totals(frame, employee, year,
     rows = rows.sort_values(
         "_date", kind="stable").reset_index(drop=True)
 
+    if wage_base is None:
+        wage_base = float("inf")
+        notes.append(
+            "The Social Security wage base for %d is not in "
+            "the calculator, so Box 3 is not capped - check "
+            "it against the SSA limit." % year)
+    wage_base = float(wage_base)
     box3 = 0.0
     running = 0.0
     for gross in rows["gross"]:

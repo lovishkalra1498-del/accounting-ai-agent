@@ -6,7 +6,7 @@ tax withholding by the IRS Pub 15-T Percentage Method
 (Worksheet 1A, Form W-4 from 2020 or later), plus FICA -
 Social Security, Medicare and Additional Medicare. State
 withholding is a later step. All table values live in
-src/payroll_tables.py (tax year 2025) so the January
+src/payroll_tables.py, one entry per tax year, so the January
 refresh touches one data file only.
 
 Rounding rule (used consistently everywhere below): every
@@ -22,12 +22,11 @@ from decimal import Decimal, ROUND_HALF_UP
 from src.payroll_tables import (
     ADDITIONAL_MEDICARE_RATE,
     ADDITIONAL_MEDICARE_THRESHOLD,
-    BRACKETS,
     MEDICARE_RATE,
     SOCIAL_SECURITY_RATE,
-    SOCIAL_SECURITY_WAGE_BASE,
-    STANDARD_DEDUCTION,
-    TAX_YEAR,
+    SOCIAL_SECURITY_WAGE_BASES,
+    TABLES,
+    check_year,
 )
 
 _STATUS_ALIASES = {
@@ -66,16 +65,17 @@ def _status_key(filing_status):
     return key
 
 
-def annual_tax(taxable, filing_status):
+def annual_tax(taxable, filing_status, tax_year):
     """Federal income tax on an annual taxable amount, using
-    the TAX_YEAR brackets for the filing status. Returns the
+    the tax_year brackets for the filing status. Returns the
     unrounded tax (0.0 for a taxable amount of 0 or less)."""
     taxable = float(taxable)
     if taxable <= 0:
         return 0.0
     tax = 0.0
     lower = 0.0
-    for rate, upper in BRACKETS[_status_key(filing_status)]:
+    for rate, upper in TABLES[check_year(tax_year)]["brackets"][
+            _status_key(filing_status)]:
         if taxable <= lower:
             break
         tax += (min(taxable, upper) - lower) * rate
@@ -83,18 +83,20 @@ def annual_tax(taxable, filing_status):
     return tax
 
 
-def step2_annual_tax(taxable, filing_status):
+def step2_annual_tax(taxable, filing_status, tax_year):
     """Tax for a W-4 with the Step 2 box checked. Pub 15-T's
     "Step 2, Checkbox" schedules halve every bracket, not only
     the standard deduction - the same as taxing twice the
     amount on the normal brackets and halving the result."""
-    return annual_tax(2.0 * float(taxable), filing_status) / 2.0
+    return annual_tax(
+        2.0 * float(taxable), filing_status, tax_year) / 2.0
 
 
 def federal_withholding(gross_period, periods_per_year,
                         filing_status, step2_checked=False,
                         dependents_amount=0.0, other_income=0.0,
-                        deductions=0.0, extra_per_period=0.0):
+                        deductions=0.0, extra_per_period=0.0, *,
+                        tax_year):
     """Federal income tax withholding for one paycheck, by
     the Pub 15-T Percentage Method, Worksheet 1A exactly:
 
@@ -114,6 +116,7 @@ def federal_withholding(gross_period, periods_per_year,
     pairs, values pre-formatted as strings, so the UI can
     show the math line by line.
     """
+    year = check_year(tax_year)
     status = _status_key(filing_status)
     periods = int(periods_per_year)
     gross_period = float(gross_period)
@@ -124,11 +127,12 @@ def federal_withholding(gross_period, periods_per_year,
 
     annualized = gross_period * periods
     adjusted = annualized + other_income - deductions
-    deduction = STANDARD_DEDUCTION[
-        "checked" if step2_checked else "not_checked"][status]
+    deduction = TABLES[year]["standard_deduction"][status]
+    if step2_checked:  # half, like the brackets below
+        deduction /= 2.0
     taxable = max(0.0, adjusted - deduction)
-    tentative = (step2_annual_tax(taxable, status) if step2_checked
-                 else annual_tax(taxable, status))
+    tentative = (step2_annual_tax(taxable, status, year) if step2_checked
+                 else annual_tax(taxable, status, year))
     after_dependents = max(0.0, tentative - dependents_amount)
     per_period = after_dependents / periods
     withholding = _money(max(0.0, per_period + extra_per_period))
@@ -145,7 +149,7 @@ def federal_withholding(gross_period, periods_per_year,
          _fmt(deduction)),
         ("Taxable wage", _fmt(taxable)),
         ("Tentative annual tax (%d brackets%s)"
-         % (TAX_YEAR, ", Step 2 half-width" if step2_checked else ""),
+         % (year, ", Step 2 half-width" if step2_checked else ""),
          _fmt(tentative)),
         ("Less dependents amount (W-4 Step 3)",
          _fmt(dependents_amount)),
@@ -167,15 +171,16 @@ def federal_withholding(gross_period, periods_per_year,
     }
 
 
-def _fica_parts(gross_period, ytd_wages_before):
+def _fica_parts(gross_period, ytd_wages_before, tax_year):
     """The taxable slices behind fica(), for the step text."""
     gross = float(gross_period)
     ytd = float(ytd_wages_before)
-    ss_taxable = max(
-        0.0, min(gross, SOCIAL_SECURITY_WAGE_BASE - ytd))
+    wage_base = SOCIAL_SECURITY_WAGE_BASES[check_year(tax_year)]
+    ss_taxable = max(0.0, min(gross, wage_base - ytd))
     addl_taxable = min(
         gross, max(0.0, ytd + gross - ADDITIONAL_MEDICARE_THRESHOLD))
     return {
+        "wage_base": wage_base,
         "ss_taxable": ss_taxable,
         "ss": _money(ss_taxable * SOCIAL_SECURITY_RATE),
         "medicare": _money(gross * MEDICARE_RATE),
@@ -184,7 +189,7 @@ def _fica_parts(gross_period, ytd_wages_before):
     }
 
 
-def fica(gross_period, ytd_wages_before):
+def fica(gross_period, ytd_wages_before, tax_year):
     """FICA for one paycheck -> (social_security, medicare,
     additional_medicare), each rounded half up to cents.
 
@@ -196,7 +201,7 @@ def fica(gross_period, ytd_wages_before):
     the $200,000 withholding threshold (the IRS rule is
     based on wages paid in the year, so it is the slice of
     THIS check above the threshold, given the YTD)."""
-    parts = _fica_parts(gross_period, ytd_wages_before)
+    parts = _fica_parts(gross_period, ytd_wages_before, tax_year)
     return parts["ss"], parts["medicare"], parts["additional"]
 
 
@@ -205,9 +210,9 @@ def compute_paycheck(pay_type="hourly", hours=0.0, rate=0.0,
                      filing_status="single", step2_checked=False,
                      dependents_amount=0.0, other_income=0.0,
                      deductions=0.0, extra_per_period=0.0,
-                     ytd_wages_before=0.0):
+                     ytd_wages_before=0.0, *, tax_year):
     """One full paycheck: gross, federal withholding, FICA,
-    net. Returns a dict with every component plus "steps" -
+    net, by the tables of tax_year (the year of the pay date). Returns a dict with every component plus "steps" -
     the full line-by-line math (gross, Worksheet 1A, FICA,
     net) as (label, value) pairs with string values.
 
@@ -259,11 +264,12 @@ def compute_paycheck(pay_type="hourly", hours=0.0, rate=0.0,
 
     fed = federal_withholding(
         gross, periods, status, step2_checked, dependents_amount,
-        other_income, deductions, extra_per_period)
+        other_income, deductions, extra_per_period,
+        tax_year=tax_year)
     steps.append(("Gross pay for withholding", _fmt(gross)))
     steps.extend(fed["steps"])
 
-    parts = _fica_parts(gross, ytd_wages_before)
+    parts = _fica_parts(gross, ytd_wages_before, tax_year)
     ss = parts["ss"]
     medicare = parts["medicare"]
     additional = parts["additional"]
@@ -271,7 +277,7 @@ def compute_paycheck(pay_type="hourly", hours=0.0, rate=0.0,
                   _fmt(ytd_wages_before)))
     steps.append(
         ("Social Security wages this check (wage base %s)"
-         % _fmt(SOCIAL_SECURITY_WAGE_BASE), _fmt(parts["ss_taxable"])))
+         % _fmt(parts["wage_base"]), _fmt(parts["ss_taxable"])))
     steps.append(("Social Security (6.2%)", _fmt(ss)))
     steps.append(("Medicare (1.45% of gross)", _fmt(medicare)))
     steps.append(
@@ -287,6 +293,7 @@ def compute_paycheck(pay_type="hourly", hours=0.0, rate=0.0,
     steps.append(("Net pay (gross - total withheld)", _fmt(net)))
 
     return {
+        "tax_year": check_year(tax_year),
         "gross": gross,
         "federal": fed["withholding"],
         "social_security": ss,
