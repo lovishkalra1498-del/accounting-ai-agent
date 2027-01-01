@@ -58,13 +58,21 @@ def _store_for(url):
 
 
 def _store():
-    try:
-        url = str(st.secrets["database"]["url"]).strip()
-    except Exception:
-        return None
-    if not url.startswith(("postgresql://", "postgres://")):
-        return None
-    return _store_for(url)
+    # v99: [database] url stays the first choice, but
+    # when it is absent (or unusable) fall back to the
+    # Client Portal's [neon] database_url - the one
+    # connection string the app is actually configured
+    # with - so chat saving works wherever the portal's
+    # storage works, instead of silently never saving.
+    for block, key in (("database", "url"),
+                       ("neon", "database_url")):
+        try:
+            url = str(st.secrets[block][key]).strip()
+        except Exception:
+            continue
+        if url.startswith(("postgresql://", "postgres://")):
+            return _store_for(url)
+    return None
 
 
 def _failed():
@@ -148,6 +156,30 @@ def blocked():
 def _clear():
     for key in ("mira_chat_id", "mira_chat_partial", "mira_attachment",
                 "mira_say", "mira_save_failed", "mira_delete_ask"):
+        st.session_state.pop(key, None)
+    st.session_state["panel_msgs"] = []
+
+
+def begin_new_chat():
+    """Forget the chat another surface left open, so the
+    next add() starts a NEW chat: its id, its on-screen
+    messages and its transient flags go. Two things
+    survive on purpose: the attachment (the greeting
+    box's + flow attaches a file BEFORE the question is
+    asked, so the file belongs to the new chat, not the
+    old one) and mira_chat_partial (add() still needs it
+    to delete a half-saved chat on its next full save).
+
+    The greeting home's send paths call this first:
+    typing in the home box always starts a new
+    conversation (Claude's model), even when a chat was
+    opened from RECENTS into the panel earlier and the
+    panel was then closed without pressing New -
+    _clear() runs only on New / open / delete, so
+    without this the home box silently continued the
+    old chat and saved the new question into it."""
+    for key in ("mira_chat_id", "mira_say",
+                "mira_save_failed", "mira_delete_ask"):
         st.session_state.pop(key, None)
     st.session_state["panel_msgs"] = []
 

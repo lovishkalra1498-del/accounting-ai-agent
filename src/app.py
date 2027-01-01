@@ -4801,6 +4801,11 @@ if _page == "Dashboard":
                 not st.session_state.get(
                     "home_voice_open"))
         if _hero_sent and _hero_q and _hero_q.strip():
+            # v99: a send from the greeting home ALWAYS
+            # starts a new chat - forget any chat the
+            # panel / RECENTS left open (see
+            # chat_sidebar.begin_new_chat).
+            _chats.begin_new_chat()
             st.session_state["home_chat"] = True
             _home_send(_hero_q.strip())
             st.rerun()
@@ -4882,6 +4887,10 @@ if _page == "Dashboard":
                     if _voice_err:
                         st.error(_voice_err)
                     elif _heard:
+                        # v99: same rule as the typed
+                        # send - the greeting home starts
+                        # a new chat (begin_new_chat).
+                        _chats.begin_new_chat()
                         st.session_state[
                             "home_chat"] = True
                         _home_send(_heard)
@@ -4911,6 +4920,10 @@ if _page == "Dashboard":
                              key="home_chip_match"):
                     _chip_q = "Run the 3-way match"
             if _chip_q:
+                # v99: chips live on the greeting home
+                # too - a chip starts a new chat like any
+                # home-box send (begin_new_chat).
+                _chats.begin_new_chat()
                 st.session_state["home_chat"] = True
                 _home_send(_chip_q)
                 st.rerun()
