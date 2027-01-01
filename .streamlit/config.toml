@@ -1,9 +1,15 @@
-# Accounting AI Agent - Streamlit theme (v80 Design 6, Dec 20 2026)
-# Clean light isometric: page #F5F8FC, navy #0F234B, teal #14B8A6.
+# Accounting AI Agent - Streamlit theme (v98, Jan 1 2027)
+# Claude-measured palette: page #FAF9F5, sidebar #F0EEE6,
+# ink #1F1E1C, terracotta accent #D97757 (the wordmark
+# asterisk / primary controls only - the sidebar itself
+# carries no coloured fills). secondaryBackgroundColor
+# is what Streamlit paints the sidebar with before the
+# shell CSS lands, so it must be the sidebar colour,
+# not the old v80 teal/navy scheme.
 [theme]
 base = "light"
-primaryColor = "#14B8A6"
-backgroundColor = "#F5F8FC"
-secondaryBackgroundColor = "#E8EFF6"
-textColor = "#0F234B"
+primaryColor = "#D97757"
+backgroundColor = "#FAF9F5"
+secondaryBackgroundColor = "#F0EEE6"
+textColor = "#1F1E1C"
 font = "sans serif"

@@ -57,13 +57,14 @@ _DEMO_ENTRY_KEY = "mira_demo_entry"
 _DEMO_ENTRY_LABEL = "Enter Mira — demo, no sign-in yet"
 _LOGIN_CSS = """
 <style>
-/* v97 login screen - the shell's warm cream palette
-   (src/layout_shell.py); config.toml still holds the old v80
-   palette, so the login screen carries its own colours. */
-.stApp { background-color: #F7F4EC; }
+/* v98 login screen - the shell's warm cream palette
+   (src/layout_shell.py). v98 also updates config.toml to the
+   same palette; the login screen keeps its own colours so it
+   is right regardless of theme resolution order. */
+.stApp { background-color: #FAF9F5; }
 div[data-testid="stVerticalBlockBorderWrapper"] {
     background: #FFFFFF;
-    border: 1px solid #E5DFCF;
+    border: 1px solid #E3E0D5;
     border-radius: 18px;
     box-shadow: 0 10px 30px rgba(80, 55, 20, 0.08);
     padding: 0.6rem 0.4rem;
@@ -72,12 +73,12 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 .mira-login-card h1 {
     color: #1F1E1C; font-size: 1.7rem; margin: 0.4rem 0 0.2rem 0;
 }
-.mira-login-card p.tagline { color: #8D887B; margin: 0 0 0.4rem 0; }
+.mira-login-card p.tagline { color: #7C786D; margin: 0 0 0.4rem 0; }
 .mira-login-card p.setup-note {
-    color: #8D887B; font-size: 0.9rem; margin-top: 0.9rem;
+    color: #7C786D; font-size: 0.9rem; margin-top: 0.9rem;
 }
 .mira-login-card p.apple-note {
-    color: #8D887B; font-size: 0.85rem; margin-top: 1.1rem;
+    color: #7C786D; font-size: 0.85rem; margin-top: 1.1rem;
 }
 div[data-testid="stButton"] > button {
     border-radius: 999px; font-weight: 600;

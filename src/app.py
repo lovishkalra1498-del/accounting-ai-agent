@@ -798,6 +798,11 @@ def _cmd_apply(_parsed, _raw, _source):
     audit entry, stamped with its surface."""
     if _parsed.get("page"):
         st.session_state["_page"] = _parsed["page"]
+        if _parsed["page"] == "Dashboard":
+            # v98: "open dashboard" means the board face
+            # (tools / demo / overview), not the greeting
+            # home - see the Dashboard branch.
+            st.session_state["dash_view"] = "board"
     if _parsed.get("action") == "demo":
         st.session_state["cmd_run_demo"] = True
     if _parsed.get("action") == "ap_run":
@@ -3331,9 +3336,16 @@ if not os.path.exists(_MIRA_AVATAR):
     _MIRA_AVATAR = None
 
 if not st.session_state["panel_open"]:
-    st.button("\U0001F4AC Ask Mira", key="panel_open_btn",
-              on_click=_mira_open_panel,
-              help="Chat with Mira, your AI assistant")
+    # v98: no floating Ask Mira pill on the Dashboard
+    # page. The home face IS the conversation surface
+    # there (nothing may float over it), and on the
+    # board face the sidebar's "Mira." entry opens the
+    # panel. The pill still floats on module pages,
+    # exactly as before.
+    if _page != "Dashboard":
+        st.button("\U0001F4AC Ask Mira", key="panel_open_btn",
+                  on_click=_mira_open_panel,
+                  help="Chat with Mira, your AI assistant")
 else:
     with st.container(key="assistant_panel"):
         _head_l, _head_r = st.columns([5, 1])
@@ -3911,72 +3923,21 @@ else:
                 "v86_voice_nav", False):
             st.rerun()
 
-if _page == "Dashboard":
-    # --- v80 Design 6 hero (Lovish approved Dec 20):
-    # clean light isometric look - navy/teal, proof-first.
-    # Pure presentation; every tool below is unchanged.
-        # --- v97: Claude-style home hero - the serif
-    # greeting and one big ask box replace the v80
-    # d6 hero. The ask box runs the exact panel
-    # pipeline: a strict command is executed through
-    # _cmd_apply, anything else is answered by the
-    # tool-use brain, and the conversation continues
-    # in the Mira panel, which opens with the
-    # exchange in it. Everything the Dashboard showed
-    # below the hero is unchanged. ---
-    _shell.render_greeting()
-    with st.container(key="home_hero"):
-        with st.form("home_hero_form", clear_on_submit=True,
-                     border=False):
-            _hero_q = st.text_area(
-                "How can I help you today?",
-                label_visibility="collapsed",
-                placeholder="How can I help you today?",
-                height=104, key="home_hero_input")
-            _hero_sent = st.form_submit_button("Ask Mira")
-    if _hero_sent and _hero_q and _hero_q.strip():
-        _hero_question = _hero_q.strip()
-        _hero_cmd = None
-        if not st.session_state.get("mira_attachment"):
-            _hero_cmd = _cmd_parse_strict(_hero_question)
-        if _hero_cmd is not None:
-            _cmd_apply(_hero_cmd, _hero_question,
-                       "Chat command")
-            st.session_state["panel_msgs"].append(
-                {"role": "user", "text": _hero_question})
-            st.session_state["panel_msgs"].append(
-                {"role": "assistant",
-                 "text": _hero_cmd["message"]})
-            if st.session_state.get("mira_voice_on", True):
-                st.session_state["mira_say"] = (
-                    _hero_cmd["message"])
-        else:
-            st.session_state["panel_msgs"].append(
-                {"role": "user", "text": _hero_question})
-            with st.spinner("Thinking..."):
-                # Same lazy import the panel uses.
-                from src.chat import (
-                    ask_chat_with_tools as _hero_ask_tools)
-                _hero_reply = _hero_ask_tools(
-                    _hero_question,
-                    _panel_history_text(
-                        st.session_state["panel_msgs"][:-1]),
-                    session=st.session_state,
-                    attachment=st.session_state.get(
-                        "mira_attachment"))
-            st.session_state["panel_msgs"].append(
-                {"role": "assistant", "text": _hero_reply})
-            if st.session_state.get("mira_voice_on", True):
-                st.session_state["mira_say"] = _hero_reply
-        st.session_state["panel_open"] = True
-        st.rerun()
-    _dash_cmd_notice = st.session_state.get("cmd_notice")
-    if _dash_cmd_notice:
-        if st.session_state.get(
-                "cmd_notice_kind") == "success":
-            st.success(_dash_cmd_notice)
-        else:
-            st.info(_dash_cmd_notice)
+def _render_dashboard_board():
+    """v98: the Dashboard BOARD face - everything the
+    Dashboard page showed before v98 (session counts,
+    the Your tools card, the proof strip and 60-second
+    demo, the duo cards, Close Overview, the review
+    queue, the workspace save/restore and the This
+    session block), extracted verbatim from the old
+    Dashboard branch so the HOME face (greeting /
+    conversation, in the branch below) never pays to
+    render it. Called only when
+    session_state["dash_view"] == "board" - the
+    sidebar's Dashboard entry, "Your library", and any
+    "open dashboard" command land there. Pure
+    presentation and page logic, unchanged."""
+
     _mk_stmt = (st.session_state.get("stmt_result")
                 or {}).get("frame")
     _mk_stmt_n = len(_mk_stmt) if _mk_stmt is not None else 0
@@ -4676,6 +4637,283 @@ if _page == "Dashboard":
             "\u2705 A month-end close run is done \u2014 its results "
             "are on the Month-End Close page.")
 
+
+if _page == "Dashboard":
+    # --- v98: the Dashboard page has two faces. The
+    # HOME face (the default landing) is the
+    # Claude-style front door: the serif greeting and
+    # one big ask box - or, once a conversation has
+    # started from that box, the conversation itself,
+    # in the main area, with the input docked at the
+    # bottom (st.chat_input). The BOARD face is
+    # everything the Dashboard showed before v98 and
+    # lives in _render_dashboard_board() above; the
+    # sidebar's Dashboard entry and any "open
+    # dashboard" command land there
+    # (dash_view = "board"), while "New" returns here
+    # (dash_view = "home"). The board is NOT rendered
+    # under the home face - deliberate for smoothness
+    # (the home run stays light) and for the approved
+    # uncluttered look. ---
+    import html as _home_html
+
+    _dash_view = st.session_state.get("dash_view", "home")
+
+    def _home_send(_question):
+        """One home-surface message through the
+        panel's exact pipeline: strict-command gate
+        -> _cmd_apply (executed; the acknowledgement
+        becomes the conversation's assistant turn and
+        is never sent to the brain), else the
+        question is counted (chat_sidebar.blocked)
+        and answered by ask_chat_with_tools with the
+        conversation history. The exchange is stored
+        through chat_sidebar.add, so a home
+        conversation saves to Neon and lists in
+        RECENTS exactly like a panel chat. It NEVER
+        opens the panel: the conversation lives in
+        the main area, and the panel is the sidebar
+        "Mira." entry's surface only."""
+        _att = st.session_state.get("mira_attachment")
+        _cmd = None
+        if not _att:
+            _cmd = _cmd_parse_strict(_question)
+        if _cmd is not None:
+            _cmd_apply(_cmd, _question, "Chat command")
+            # The command bar's banner would only
+            # repeat the acknowledgement that is now
+            # the conversation's assistant turn.
+            st.session_state.pop("cmd_notice", None)
+            st.session_state.pop("cmd_notice_kind", None)
+            _chats.add("user", _question)
+            _chats.add("assistant", _cmd["message"])
+            if st.session_state.get("mira_voice_on", True):
+                st.session_state["mira_say"] = (
+                    _cmd["message"])
+            return
+        _shown = _question
+        if _att:
+            _shown = ("\U0001F4CE "
+                      + str(_att.get("name", "file"))
+                      + " - " + _question)
+        _chats.add("user", _shown)
+        _limit_note = _chats.blocked()
+        if _limit_note:
+            _chats.add("assistant", _limit_note)
+            return
+        with st.spinner("Thinking..."):
+            # Same lazy import the panel uses.
+            from src.chat import (
+                ask_chat_with_tools as _home_ask_tools)
+            _reply = _home_ask_tools(
+                _question,
+                _panel_history_text(
+                    st.session_state["panel_msgs"][:-1]),
+                session=st.session_state,
+                attachment=_att)
+        _chats.add("assistant", _reply)
+        if st.session_state.get("mira_voice_on", True):
+            st.session_state["mira_say"] = _reply
+
+    # A command from the sidebar Search bar (or a
+    # call) may have left a notice for this page; the
+    # pre-v98 branch showed it above the Dashboard
+    # content, and both faces keep that slot. (The
+    # sidebar pops the notice when its own notice
+    # area renders, so this is usually consumed
+    # already.)
+    _dash_cmd_notice = st.session_state.get("cmd_notice")
+    if _dash_cmd_notice:
+        if st.session_state.get(
+                "cmd_notice_kind") == "success":
+            st.success(_dash_cmd_notice)
+        else:
+            st.info(_dash_cmd_notice)
+
+    if _dash_view == "board":
+        _render_dashboard_board()
+    elif st.session_state.get("home_chat") \
+            and st.session_state.get("panel_msgs"):
+        # --- the conversation, in the main area:
+        # user turns as right-aligned grey bubbles,
+        # Mira's replies as plain text, in one
+        # centred column; the input is st.chat_input,
+        # which docks at the bottom of the screen.
+        # The panel is not involved. ---
+        with st.container(key="home_convo"):
+            for _msg in st.session_state["panel_msgs"]:
+                _text = str(_msg.get("text") or "")
+                if _msg.get("role") == "user":
+                    st.markdown(
+                        '<div class="mira-urow">'
+                        '<div class="mira-ububble">'
+                        + _home_html.escape(_text)
+                        + "</div></div>",
+                        unsafe_allow_html=True)
+                elif _text:
+                    st.markdown(_text)
+        _follow_up = st.chat_input(
+            "How can I help you today?",
+            key="home_chat_input")
+        if _follow_up and _follow_up.strip():
+            _home_send(_follow_up.strip())
+            st.rerun()
+    else:
+        # --- the greeting home: serif greeting, the
+        # big ask box, the + / mic / Ask Mira row
+        # inside the box's card, the quiet label row
+        # under the box, and the suggestion chips. ---
+        _shell.render_greeting()
+        with st.container(key="home_hero"):
+            with st.form("home_hero_form",
+                         clear_on_submit=True,
+                         border=False):
+                _hero_q = st.text_area(
+                    "How can I help you today?",
+                    label_visibility="collapsed",
+                    placeholder=(
+                        "How can I help you today?"),
+                    height=92, key="home_hero_input")
+                (_plus_c, _mic_c, _gap_c,
+                 _send_c) = st.columns(
+                    [0.7, 0.7, 5.2, 1.9])
+                with _plus_c:
+                    _hero_plus = st.form_submit_button(
+                        "＋", key="hero_plus",
+                        help="Attach a file to your "
+                             "question")
+                with _mic_c:
+                    _hero_mic = st.form_submit_button(
+                        "🎤", key="hero_mic",
+                        help="Ask with your voice")
+                with _send_c:
+                    _hero_sent = st.form_submit_button(
+                        "Ask Mira", key="hero_send")
+        # The + / mic presses only toggle their
+        # picker (rendered under the box below);
+        # Ask Mira sends the question.
+        if _hero_plus:
+            st.session_state["home_attach_open"] = (
+                not st.session_state.get(
+                    "home_attach_open"))
+        if _hero_mic:
+            st.session_state["home_voice_open"] = (
+                not st.session_state.get(
+                    "home_voice_open"))
+        if _hero_sent and _hero_q and _hero_q.strip():
+            st.session_state["home_chat"] = True
+            _home_send(_hero_q.strip())
+            st.rerun()
+        st.markdown(
+            '<div class="mira-boxrow">'
+            "<span>▤ Project</span>"
+            "<span>Mira · Auto</span></div>",
+            unsafe_allow_html=True)
+        # Attach picker (the + row): the chosen file
+        # becomes the session attachment - the same
+        # shape the panel's attach flow builds - and
+        # the next question from the box is about it.
+        if st.session_state.get("home_attach_open"):
+            _home_up = st.file_uploader(
+                "Attach a file to your next question",
+                key="home_attach_up")
+            if _home_up is not None:
+                try:
+                    _home_raw = _home_up.getvalue()
+                except Exception:
+                    _home_raw = None
+                if _home_raw:
+                    import hashlib as _home_hl
+                    _home_sig = _home_hl.md5(
+                        _home_raw).hexdigest()
+                    if st.session_state.get(
+                            "home_att_seen") != _home_sig:
+                        st.session_state[
+                            "home_att_seen"] = _home_sig
+                        try:
+                            st.session_state[
+                                "mira_attachment"] = (
+                                _panel_make_attachment(
+                                    getattr(
+                                        _home_up, "name", "")
+                                    or "attachment",
+                                    _home_raw))
+                        except Exception as _home_err:
+                            st.warning(
+                                "\U0001F4CE I could not "
+                                "read that file: "
+                                + str(_home_err))
+            _home_att = st.session_state.get(
+                "mira_attachment")
+            if _home_att:
+                _att_l, _att_r = st.columns([5, 1])
+                with _att_l:
+                    st.caption(
+                        "\U0001F4CE Attached: "
+                        + str(_home_att.get("name", "file"))
+                        + " - your next question is "
+                          "about it")
+                with _att_r:
+                    if st.button("✖ Remove",
+                                 key="home_att_remove"):
+                        st.session_state[
+                            "mira_attachment"] = None
+                        st.rerun()
+        # Voice picker (the mic row): record,
+        # transcribe, and the words go through the
+        # same pipeline as a typed question.
+        if st.session_state.get("home_voice_open"):
+            _home_voice = st.audio_input(
+                "Ask with your voice",
+                label_visibility="collapsed",
+                key="home_voice_in")
+            if _home_voice is not None:
+                import hashlib as _home_hl2
+                _home_vsig = _home_hl2.md5(
+                    _home_voice.getvalue()).hexdigest()
+                if st.session_state.get(
+                        "home_voice_sig") != _home_vsig:
+                    st.session_state[
+                        "home_voice_sig"] = _home_vsig
+                    with st.spinner("Listening..."):
+                        _heard, _voice_err = (
+                            _transcribe_voice(
+                                _home_voice.getvalue()))
+                    if _voice_err:
+                        st.error(_voice_err)
+                    elif _heard:
+                        st.session_state[
+                            "home_chat"] = True
+                        _home_send(_heard)
+                        st.rerun()
+                    else:
+                        st.caption(
+                            "I could not hear any speech "
+                            "in that recording - please "
+                            "try again.")
+        # Suggestion chips: real actions through the
+        # same pipeline - the question is answered in
+        # the conversation; the two commands execute.
+        with st.container(key="home_chips"):
+            _chip_l, _chip_m, _chip_r = st.columns(3)
+            _chip_q = None
+            with _chip_l:
+                if st.button(
+                        "What can you help me with?",
+                        key="home_chip_help"):
+                    _chip_q = "What can you help me with?"
+            with _chip_m:
+                if st.button("Open Payroll",
+                             key="home_chip_payroll"):
+                    _chip_q = "Open Payroll"
+            with _chip_r:
+                if st.button("Run the 3-way match",
+                             key="home_chip_match"):
+                    _chip_q = "Run the 3-way match"
+            if _chip_q:
+                st.session_state["home_chat"] = True
+                _home_send(_chip_q)
+                st.rerun()
 elif _page == "Month-End Close":
     st.write("Upload your bank file and GL cash file, then click Run. "
              "The agent matches the lines, proves the tie-out, and drafts your recurring journals. "
@@ -10452,16 +10690,11 @@ st.markdown(
     <style>
     .stApp, [data-testid="stAppViewContainer"] {
         background: #f7faf9; }
-    [data-testid="stSidebar"] {
-        background: #101014; }
-    [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2,
-    [data-testid="stSidebar"] h3, [data-testid="stSidebar"] p,
-    [data-testid="stSidebar"] label,
-    [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
-    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
-        color: #ffffff !important; }
-    [data-testid="stSidebar"] hr {
-        border-color: rgba(255, 255, 255, 0.25); }
+    /* v98: this block's sidebar rules (near-black
+       background, white text) are GONE - they painted
+       the sidebar's inner wrapper dark under every
+       later theme. The sidebar is owned end to end by
+       src/layout_shell.py (SHELL_CSS). */
     .stButton > button, .stDownloadButton > button,
     .stFormSubmitButton > button,
     [data-testid="stFormSubmitButton"] > button {
@@ -10504,27 +10737,9 @@ st.markdown(
     <style>
     .stApp, [data-testid="stAppViewContainer"] {
         background: #f2f4f3; }
-    section[data-testid="stSidebar"]:has(
-        [data-testid="stSidebarContent"]) {
-        background: #f2f4f3; }
-    [data-testid="stSidebar"] [data-testid="stSidebarContent"] {
-        background: #101014;
-        border-radius: 18px; margin: 12px;
-        height: calc(100vh - 24px); overflow: hidden;
-        box-shadow: 0 12px 32px rgba(16, 16, 20, 0.35); }
-    [data-testid="stSidebar"]
-        [data-testid="stSidebarUserContent"] {
-        background: transparent; }
-    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
-        opacity: 0.88; }
-    [data-testid="stSidebar"] .stButton > button {
-        background: transparent; color: #ffffff;
-        box-shadow: none; border: none; border-radius: 12px;
-        font-weight: 500; padding: 0.5rem 0.85rem;
-        width: 100%; justify-content: flex-start; }
-    [data-testid="stSidebar"] .stButton > button:hover {
-        background: rgba(255, 255, 255, 0.13);
-        color: #ffffff; box-shadow: none; }
+    /* v98: this block's sidebar rules (the floating
+       #101014 stSidebarContent panel, white sidebar
+       buttons) are GONE - see the v3.1 note above. */
     .mk-banner { display: flex; align-items: center;
         gap: 22px; flex-wrap: wrap;
         background: linear-gradient(90deg, #101014 0%,
@@ -10623,37 +10838,15 @@ st.markdown(
 st.markdown(
     """
     <style>
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button {
-        background: transparent; border: none;
-        box-shadow: none; border-radius: 10px;
-        color: rgba(255, 255, 255, 0.92);
-        font-weight: 500; text-align: left;
-        justify-content: flex-start;
-        padding: 0.5rem 0.85rem; margin: 0 0 2px 0;
-        width: 100%; }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button:hover {
-        background: rgba(255, 255, 255, 0.10);
-        color: #ffffff; box-shadow: none; }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button[kind="primary"],
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        [data-testid="stBaseButton-primary"] {
-        background: #4D7CFE !important;
-        color: #ffffff !important; font-weight: 700;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button[kind="primary"]:hover,
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        [data-testid="stBaseButton-primary"]:hover {
-        background: #4D7CFE !important;
-        color: #ffffff !important; }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button[kind="primary"] p,
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        [data-testid="stBaseButton-primary"] p {
-        color: #ffffff !important; font-weight: 700; }
+    /* v98: every rule that was here is GONE. This
+       block painted the sidebar nav buttons white
+       on transparent with a blue #4D7CFE primary
+       pill - one of the five legacy sidebar paints
+       that fought the v97 shell (see the v3.1 note
+       above). The sidebar is owned end to end by
+       src/layout_shell.py (SHELL_CSS). The empty
+       style element is kept so this emission - and
+       the run's element count - is unchanged. */
     </style>
     """,
     unsafe_allow_html=True,
@@ -10765,26 +10958,9 @@ st.markdown(
     <style>
     .stApp, [data-testid="stAppViewContainer"] {
         background: #F5F8FC; }
-    section[data-testid="stSidebar"]:has(
-        [data-testid="stSidebarContent"]) {
-        background: #F5F8FC; }
-    [data-testid="stSidebar"] [data-testid="stSidebarContent"] {
-        background: linear-gradient(170deg, #0F234B 0%,
-            #12305F 70%, #0E4A44 130%);
-        border-radius: 18px; margin: 12px;
-        box-shadow: 0 14px 36px rgba(15, 35, 75, 0.28); }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button[kind="primary"],
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        [data-testid="stBaseButton-primary"] {
-        background: #14B8A6 !important;
-        color: #ffffff !important;
-        box-shadow: 0 4px 14px rgba(20, 184, 166, 0.45); }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button[kind="primary"]:hover,
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        [data-testid="stBaseButton-primary"]:hover {
-        background: #0F9D8C !important; }
+    /* v98: this block's sidebar rules (the navy
+       stSidebarContent gradient, teal nav pill) are
+       GONE - see the v3.1 note above. */
     .mk-banner {
         background: linear-gradient(90deg, #0F234B 0%,
             #16407A 75%, #0E6B5E 130%);
@@ -10798,8 +10974,6 @@ st.markdown(
     [data-testid="stFormSubmitButton"] > button {
         background: linear-gradient(145deg, #14B8A6, #0F9D8C);
         box-shadow: 0 4px 14px rgba(20, 184, 166, 0.35); }
-    [data-testid="stSidebar"] .stButton > button {
-        background: transparent; box-shadow: none; }
     .stApp h1, .stApp h2, .stApp h3 {
         color: #0F234B; letter-spacing: -0.015em; }
     .mk-metric { background: #ffffff; border-radius: 18px;
@@ -10887,24 +11061,12 @@ st.markdown(
     <style>
     .stApp, [data-testid="stAppViewContainer"] {
         background: #F5F1E8; }
-    section[data-testid="stSidebar"]:has(
-        [data-testid="stSidebarContent"]) {
-        background: #F5F1E8; }
-    [data-testid="stSidebar"] [data-testid="stSidebarContent"] {
-        background: linear-gradient(170deg, #2B2320 0%,
-            #3A2C24 70%, #4A2413 130%);
-        box-shadow: 0 14px 36px rgba(26, 29, 33, 0.28); }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button[kind="primary"],
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        [data-testid="stBaseButton-primary"] {
-        background: #C2521E !important;
-        box-shadow: 0 4px 14px rgba(194, 82, 30, 0.45); }
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        button[kind="primary"]:hover,
-    [data-testid="stSidebar"] [class*="st-key-nav_btn_"]
-        [data-testid="stBaseButton-primary"]:hover {
-        background: #A03F13 !important; }
+    /* v98: this block's sidebar rules are GONE - its
+       dark-brown stSidebarContent gradient (#2B2320 ->
+       #4A2413) is the exact paint that survived under
+       the v97 shell and made the live sidebar dark
+       brown with black text. See the v3.1 note above
+       and the v98 NOTES. */
     .mk-banner {
         background: linear-gradient(90deg, #2B2320 0%,
             #59331D 75%, #A03F13 130%);
@@ -10917,8 +11079,6 @@ st.markdown(
     [data-testid="stFormSubmitButton"] > button {
         background: linear-gradient(145deg, #C2521E, #A03F13);
         box-shadow: 0 4px 14px rgba(194, 82, 30, 0.35); }
-    [data-testid="stSidebar"] .stButton > button {
-        background: transparent; box-shadow: none; }
     @keyframes assistant-pulse {
         0% { box-shadow: 0 0 0 0 rgba(194, 82, 30, 0.45),
             8px 8px 16px #d9cfbc, -8px -8px 16px #ffffff; }

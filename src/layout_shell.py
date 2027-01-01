@@ -1,61 +1,92 @@
-"""v97 - Claude-style shell for Mira (layout, theme, sidebar).
+"""v98 - Claude-style shell for Mira (layout, theme, sidebar).
 
 What this module is
 -------------------
-The v97 redesign Lovish approved on Jan 1, 2027 from his own
-claude.ai screenshot (mockup: mira-layout-mockup-v2): a warm
-cream shell, a left sidebar that reads like Claude's (wordmark,
-New / Mira. / Search / Projects / Your library / More, then
-MODULES, PINNED, RECENTS, and a user chip with the app's one
-Log out button), and a home view whose top is a big serif
-greeting plus one large ask box.
+The layout shell Lovish approved from his own claude.ai
+screenshot, corrected after the v97 round failed his live
+review on Jan 1, 2027. It paints the shell (warm off-white
+theme, left sidebar, home greeting) and renders the
+sidebar; page routing still runs through app.py's
+session_state["_page"] and the _nav_go callback, exactly
+as since v3.3. Every page, the login gate
+(src/auth_gate.py), the Neon stores and the Mira panel /
+Call Mira machinery in app.py are untouched by this
+module.
 
-What it is NOT: a rewrite. Every page, the login gate
-(src/auth_gate.py), the Neon store (src/db_store.py) and the
-Mira panel / Call Mira machinery in app.py are untouched. This
-module only paints the shell and renders the sidebar; page
-routing still runs through app.py's session_state["_page"]
-and the _nav_go callback, exactly as since v3.3.
+Why v97 failed, and what v98 does differently
+---------------------------------------------
+The live v97 sidebar rendered DARK BROWN with black text.
+Root cause (full diagnosis in the v98 NOTES): the visible
+sidebar surface is the INNER wrapper
+[data-testid="stSidebarContent"], and five legacy CSS
+blocks at the end of app.py painted it - v3.2 #101014,
+v80's navy gradient, v89's dark-brown gradient
+(#2B2320 -> #4A2413), plus white-text / coloured-pill
+rules for the nav buttons (v3.1, v3.3). v97's SHELL_CSS
+only recoloured the OUTER section element and never
+targeted stSidebarContent, so the dark paint survived
+while the shell's near-black text rules won - black on
+dark brown. v98 attacks the root cause from both sides:
+the legacy blocks in app.py have had their sidebar rules
+REMOVED (they keep their main-area styling), and this
+SHELL_CSS now paints every layer of the sidebar
+(section, stSidebarContent, stSidebarUserContent) with
+the pale palette, at winning specificity, with
+!important where the cascade needs it.
 
-Option A (Jan 1, 2027): the shell sidebar does not replace
-the v96 saved-chats system, it hosts it. The "New" button
-is chat_sidebar's own _new_chat (same key the v96 menu
-used, nav_btn_newchat - it clears mira_chat_id and the
-panel state, so a new chat really is new), the RECENTS
-section renders chat_sidebar.recent_chat_buttons() (the
-Neon-backed saved-chats list, same keys and open
-behaviour as the old menu), and the user area ends with
-chat_sidebar.saved_data_controls() (the "My saved data"
-expander). The v96 group captions (_NAV_GROUPS in app.py:
-Home / Skills / More) map onto the shell's structure -
-MODULES is the Skills group, the "More" toggle holds the
-More group - with identical destinations and nav keys.
+The measured target (Lovish's signed-in claude.ai,
+Jan 1, 2027, viewport 1588x1080)
+----------------------------------------------------------------
+- Main background #FAF9F5; sidebar #F0EEE6 - only
+  slightly darker, hairline divider; sidebar 288px.
+- Sidebar rows LEFT-aligned, ~14-15px, 40-44px tall,
+  monochrome glyph icons in the text colour. No
+  coloured fills anywhere in the sidebar; the active
+  row is a flat #E7E4DA tint, hover the same family.
+  Section headings in sentence case at ~12px, medium
+  grey. The only orange in the sidebar is the wordmark
+  asterisk and the user avatar - the same two accents
+  Claude itself has.
+- Home: serif greeting (~38px) centred around 38% of
+  the viewport height; the ask box ~870px wide, white,
+  radius 18px, soft shadow, with the + / mic / Ask Mira
+  row inside its card; suggestion chips ~110px below.
+- Conversation (started from the home box): messages
+  in a ~740px centred column (user = right-aligned
+  grey bubble, Mira = plain text), input docked at the
+  bottom via st.chat_input (~1000px). The Ask Mira
+  panel NEVER opens from the home box or the docked
+  input; it opens only from the sidebar "Mira." entry.
+- "New" returns to the greeting home and clears the
+  conversation; the sidebar Dashboard entry (and
+  "Your library") land on the Dashboard BOARD face
+  (session_state["dash_view"] = "board") where the
+  tools / demo / overview live.
+
+Option A (from v97, kept): the shell sidebar hosts the
+v96 saved-chats system - RECENTS renders
+chat_sidebar.recent_chat_buttons() (the Neon-backed
+saved-chats list, same keys and open behaviour as the
+old menu), and the user area ends with
+chat_sidebar.saved_data_controls() (the "My saved
+data" expander). One change from v97: "New" is no
+longer chat_sidebar._new_chat (which opened the
+panel); it is the shell's own _on_new - the same
+_clear() (mira_chat_id, partial-save and attachment
+state, panel messages) plus panel closed, home_chat
+cleared, dash_view "home", page Dashboard.
 
 Hard rules honoured here
 ------------------------
-- Exactly ONE button with key="mira_logout" exists in the
-  whole app, and it lives in the user chip below. (A second
-  one, in the old auth gate, crashed the app on Jan 1, 2027
-  with StreamlitDuplicateElementKey; the v96 fix removed the
-  gate's copy. The ported chat_sidebar.py has likewise had
-  its account_card() copy removed - account_card() is no
-  longer rendered at all; the shell calls its saved-data
-  helpers instead.)
-- Nothing in this module emits elements into the main area
-  before Part 10 of app.py (the v69 element-count rule that
-  keeps the Call Mira card mounted). The greeting/hero are
-  rendered by app.py's Dashboard branch, after Part 10.
-- The theme CSS (SHELL_CSS) is emitted by app.py as the very
-  last element of the run, the same "emitted last so it wins"
-  pattern the v3.1 palette block already uses.
-
-Design tokens (from the approved mockup)
------------------------------------------
-main bg #F7F4EC - sidebar #F2EEE4 - card #FFFDF8 -
-border #E5DFCF - accent #D97757 - ink #1F1E1C - muted #8D887B.
-Serif stack (wordmark, greeting, page titles):
-Georgia, 'Times New Roman', Times, serif. UI text keeps
-Streamlit's system sans.
+- Exactly ONE button with key="mira_logout" exists in
+  the whole app, and it lives in the user chip below.
+- Nothing in this module emits elements into the main
+  area before Part 10 of app.py (the v69 element-count
+  rule that keeps the Call Mira card mounted). The
+  greeting/hero are rendered by app.py's Dashboard
+  branch, after Part 10.
+- The theme CSS (SHELL_CSS) is emitted by app.py as
+  the very last element of the run.
 """
 
 import datetime as _datetime
@@ -65,26 +96,31 @@ import streamlit as st
 
 from src import chat_sidebar as _chats
 
-# --- design tokens -------------------------------------------------
-BG = "#F7F4EC"
-SIDEBAR_BG = "#F2EEE4"
-CARD = "#FFFDF8"
-BORDER = "#E5DFCF"
+# --- design tokens (measured from claude.ai) ------------
+BG = "#FAF9F5"
+SIDEBAR_BG = "#F0EEE6"
+CARD = "#FFFFFF"
+BORDER = "#E3E0D5"
 ACCENT = "#D97757"
 INK = "#1F1E1C"
-MUTED = "#8D887B"
+MUTED = "#7C786D"
 SERIF = "Georgia, 'Times New Roman', Times, serif"
 
-# The seven module entries of the MODULES section:
-# (sidebar label, existing page name in session_state["_page"],
-#  the nav key that page has used since v3.3).
-# "Fraud Review" is the label Lovish approved; the page itself
-# is still called "Fraud Arena" inside the app - only the
-# sidebar label changes.
+# The seven module entries of the Modules section:
+# (sidebar label, existing page name in
+# session_state["_page"], the nav key that page has
+# used since v3.3). "Fraud Review" is the label Lovish
+# approved; the page itself is still called
+# "Fraud Arena" inside the app - only the sidebar
+# label changes. The leading glyphs are plain text
+# characters, so they inherit the row's text colour -
+# monochrome, like Claude's line icons (Streamlit
+# buttons cannot embed separate icon elements).
 MODULES = [
     ("⌂ Dashboard", "Dashboard", "nav_btn_dashboard"),
     ("▦ Month-End Close", "Month-End Close", "nav_btn_close"),
-    ("⚖ Bank Reconciliation", "Bank Reconciliation", "nav_btn_bank"),
+    ("≣ Bank Reconciliation", "Bank Reconciliation",
+     "nav_btn_bank"),
     ("▭ Credit Card Reconciliation", "Credit Card Reconciliation",
      "nav_btn_card"),
     ("✓ AP Review", "AP Review", "nav_btn_apreview"),
@@ -92,8 +128,9 @@ MODULES = [
     ("▣ Client Portal", "Client Portal", "nav_btn_portal"),
 ]
 
-# Everything else the old sidebar listed, under "More" - same
-# labels, same page names, same keys as _NAV_PAGES in app.py.
+# Everything else the old sidebar listed, under
+# "More" - same labels, same page names, same keys as
+# _NAV_PAGES in app.py.
 MORE_PAGES = [
     ("▤ Receipt Reader", "Receipt Reader", "nav_btn_receipts"),
     ("▥ Invoice Reader", "Invoice Reader", "nav_btn_invoices"),
@@ -107,7 +144,7 @@ MORE_PAGES = [
     ("⚙ Settings", "Settings", "nav_btn_settings"),
 ]
 
-# Page name -> sidebar label, for PINNED / RECENTS rows.
+# Page name -> sidebar label, for Pinned / Recents rows.
 _PAGE_LABELS = {dest: label for label, dest, _k in
                 MODULES + MORE_PAGES}
 _PAGE_LABELS.update({
@@ -115,8 +152,8 @@ _PAGE_LABELS.update({
     "Dashboard": "⌂ Dashboard",
 })
 
-# The "Commands Mira understands" text, unchanged from the
-# pre-v97 sidebar expander.
+# The "Commands Mira understands" text, unchanged from
+# the pre-v97 sidebar expander.
 _COMMANDS_HELP = (
     "- **open payroll** / **open month-end "
     "close** / **open bank reconciliation** / "
@@ -152,13 +189,14 @@ def _asterisk(size_px):
     return _ASTERISK_SVG.format(s=size_px)
 
 
-# --- identity + greeting --------------------------------------------
+# --- identity + greeting --------------------------------
 
 def _now_local():
-    """The app's home timezone is Lovish's (US Eastern);
-    Streamlit Cloud servers run on UTC, which would put
-    the greeting hours off. Falls back to naive local
-    time if zoneinfo is unavailable."""
+    """The app's home timezone is Lovish's (US
+    Eastern); Streamlit Cloud servers run on UTC,
+    which would put the greeting hours off. Falls
+    back to naive local time if zoneinfo is
+    unavailable."""
     try:
         from zoneinfo import ZoneInfo
 
@@ -169,11 +207,11 @@ def _now_local():
 
 def user_identity():
     """(display name, first name, signed-in?) for the
-    greeting and the user chip. Reads st.user the same
-    guarded way src/auth_gate.py does; never raises.
-    Fallbacks keep the demo door (no auth configured,
-    Lovish testing) personal: name -> email prefix ->
-    "Lovish Kalra"."""
+    greeting and the user chip. Reads st.user the
+    same guarded way src/auth_gate.py does; never
+    raises. Fallbacks keep the demo door (no auth
+    configured, Lovish testing) personal: name ->
+    email prefix -> "Lovish Kalra"."""
     name = None
     email = None
     signed_in = False
@@ -217,9 +255,9 @@ def greeting_text(first_name, now=None):
 
 
 def render_greeting():
-    """The big serif greeting at the top of the home
-    (Dashboard) view. Pure presentation - one markdown
-    element, emitted by app.py's Dashboard branch."""
+    """The big serif greeting of the home view. Pure
+    presentation - one markdown element, emitted by
+    app.py's Dashboard branch."""
     _display, first, _signed_in = user_identity()
     st.markdown(
         '<div class="mira-greeting">'
@@ -230,13 +268,22 @@ def render_greeting():
     )
 
 
-# --- sidebar ----------------------------------------------------------
+# --- sidebar ----------------------------------------------
 
 def _open_mira():
-    """The "Mira." entry: open the assistant panel - the
-    app's existing talk-to-Mira surface (chat + Call
-    Mira), rendered by Part 10 of app.py."""
+    """The "Mira." entry: open the assistant panel -
+    the app's existing talk-to-Mira surface (chat +
+    Call Mira), rendered by Part 10 of app.py. This
+    is the ONLY sidebar route to the panel in v98;
+    the home box and the conversation input never
+    open it."""
     st.session_state["panel_open"] = True
+
+
+def _to_board():
+    """Land on the Dashboard BOARD face (tools, demo,
+    overview) rather than the greeting home."""
+    st.session_state["dash_view"] = "board"
 
 
 def _toggle(key):
@@ -246,13 +293,17 @@ def _toggle(key):
     return _cb
 
 
-def _tracked_go(go, page):
-    """Wrap app.py's _nav_go so PINNED / RECENTS can be
-    built from real navigation: the destination is
-    recorded most-recent-first (max 4) in
-    session_state["shell_recents"]."""
+def _tracked_go(go, page, hook=None):
+    """Wrap app.py's _nav_go so Pinned / Recents can
+    be built from real navigation: the destination
+    is recorded most-recent-first (max 4) in
+    session_state["shell_recents"]. The optional
+    hook runs first (the Dashboard board-face
+    switch)."""
 
     def _cb():
+        if hook is not None:
+            hook()
         go(page)
         recents = list(st.session_state.get("shell_recents") or [])
         if page in recents:
@@ -287,34 +338,54 @@ def _section(label):
 
 
 def _nav_button(label, dest, key, current_page, go,
-                primary_never=False):
+                primary_never=False, hook=None):
     st.button(
         label,
         key=key,
         type=("primary"
               if (not primary_never and current_page == dest)
               else "secondary"),
-        on_click=_tracked_go(go, dest),
+        on_click=_tracked_go(go, dest, hook),
         width="stretch",
     )
 
 
 def render_sidebar(*, current_page, go, cmd_handle):
-    """Render the whole v97 sidebar. Call inside
+    """Render the whole v98 sidebar. Call inside
     `with st.sidebar:` from app.py, in the same slot
-    the pre-v97 sidebar block occupied (above Part 10).
+    the pre-v97 sidebar block occupied (above
+    Part 10).
 
-    - go: app.py's _nav_go (sets session_state["_page"]).
-    - cmd_handle: app.py's _cmd_handle, the on_change of
-      the Command Mira input, so Search keeps the exact
-      v83/v86 command behaviour.
-    - The saved-chats system stays chat_sidebar's: New,
-      the RECENTS chat list and the saved-data controls
-      are its callbacks and renderers (Option A).
+    - go: app.py's _nav_go (sets
+      session_state["_page"]).
+    - cmd_handle: app.py's _cmd_handle, the on_change
+      of the Command Mira input, so Search keeps the
+      exact v83/v86 command behaviour.
+    - The saved-chats system stays chat_sidebar's:
+      the Recents chat list and the saved-data
+      controls are its renderers (Option A). "New"
+      uses its _clear() - see _on_new below.
     """
     display, _first, signed_in = user_identity()
 
-    # Wordmark: orange asterisk + serif "Mira".
+    def _on_new():
+        """v98 "New": a genuinely new conversation on
+        the greeting home. chat_sidebar._clear()
+        does the v97 Option A clearing (mira_chat_id,
+        the partial-save and attachment state, the
+        panel messages); on top of that the panel
+        CLOSES (v97's _new_chat opened it - the home
+        conversation replaces that behaviour), the
+        home conversation flag clears, and the app
+        lands on the home face of the Dashboard."""
+        _chats._clear()
+        st.session_state["panel_open"] = False
+        st.session_state["home_chat"] = False
+        st.session_state["dash_view"] = "home"
+        go("Dashboard")
+
+    # Wordmark: orange asterisk + serif "Mira" - the
+    # one accent Claude's own sidebar carries too.
     st.markdown(
         '<div class="mira-wordmark">' + _asterisk(22)
         + "<span>Mira</span></div>",
@@ -325,22 +396,14 @@ def render_sidebar(*, current_page, go, cmd_handle):
     # --- top group: New / Mira. / Search / Projects /
     # Your library / More (Lovish's order, from his
     # claude.ai sidebar). ---
-    # "New" is chat_sidebar's own new-chat action (Option
-    # A): the same callback and the same key the v96 menu
-    # used. It clears mira_chat_id, the partial-save and
-    # attachment state and the panel messages, then opens
-    # the panel - a genuinely new chat, never an append to
-    # the previously open saved chat. (The staged shell's
-    # own version cleared only the panel and kept
-    # appending to the open chat; that is why edit 3 was
-    # blocked until this wiring landed.)
     st.button("+ New", key="nav_btn_newchat",
-              on_click=_chats._new_chat,
+              on_click=_on_new,
               width="stretch")
     # "Mira." - the talk-to-Mira entry. The label is
-    # exactly "Mira." (Lovish, Jan 1 2027 - chosen over
-    # "Mira Bot"); the shell CSS paints this one button
-    # in the accent colour, dot included.
+    # exactly "Mira." (Lovish, Jan 1 2027 - chosen
+    # over "Mira Bot"). In v98 it wears the same plain
+    # row styling as every other entry - no accent
+    # fill, no accent text.
     st.button("Mira.", key="nav_mira", on_click=_open_mira,
               width="stretch")
     st.button("⌕ Search", key="nav_search",
@@ -371,12 +434,13 @@ def render_sidebar(*, current_page, go, cmd_handle):
     # Projects / Your library have no native pages in
     # Mira; they land on the closest real surfaces -
     # Client Portal (each client is a project: its own
-    # checklist and documents) and the Dashboard (the
-    # workspace file: save / restore everything).
+    # checklist and documents) and the Dashboard board
+    # (the tools and the workspace file).
     _nav_button("▤ Projects", "Client Portal", "nav_projects",
                 current_page, go, primary_never=True)
     _nav_button("▦ Your library", "Dashboard", "nav_library",
-                current_page, go, primary_never=True)
+                current_page, go, primary_never=True,
+                hook=_to_board)
     st.button("… More", key="nav_more",
               on_click=_toggle("shell_more_open"),
               width="stretch")
@@ -390,19 +454,22 @@ def render_sidebar(*, current_page, go, cmd_handle):
                   on_click=_tracked_go(go, "Settings"),
                   width="stretch")
 
-    # --- MODULES: the seven working pages, always
+    # --- Modules: the seven working pages, always
     # visible, wired to the real pages. ---
-    _section("MODULES")
+    _section("Modules")
     for _label, _dest, _key in MODULES:
-        _nav_button(_label, _dest, _key, current_page, go)
+        _nav_button(_label, _dest, _key, current_page, go,
+                    hook=(_to_board if _dest == "Dashboard"
+                          else None))
 
-    # --- PINNED + RECENTS. PINNED holds pages the user
-    # pinned from the page-recents below. RECENTS leads
-    # with the real saved chats - the Neon-backed list
-    # from chat_sidebar (Option A), with the same keys
-    # and open behaviour the v96 menu had - and follows
-    # with the last pages opened, each pinnable. ---
-    _section("PINNED")
+    # --- Pinned + Recents. Pinned holds pages the
+    # user pinned from the page-recents below.
+    # Recents leads with the real saved chats - the
+    # Neon-backed list from chat_sidebar (Option A),
+    # with the same keys and open behaviour the v96
+    # menu had - and follows with the last pages
+    # opened, each pinnable. ---
+    _section("Pinned")
     _pins = list(st.session_state.get("shell_pinned") or [])
     if _pins:
         for _dest in _pins:
@@ -411,7 +478,10 @@ def render_sidebar(*, current_page, go, cmd_handle):
                 st.button(
                     _PAGE_LABELS.get(_dest, _dest),
                     key="shell_pinned_" + _slug(_dest),
-                    on_click=_tracked_go(go, _dest),
+                    on_click=_tracked_go(
+                        go, _dest,
+                        _to_board if _dest == "Dashboard"
+                        else None),
                     width="stretch")
             with _r:
                 st.button(
@@ -421,7 +491,7 @@ def render_sidebar(*, current_page, go, cmd_handle):
     else:
         st.caption("Nothing pinned yet — pin a recent "
                    "page to keep it here.")
-    _section("RECENTS")
+    _section("Recents")
     _n_chats = _chats.recent_chat_buttons()
     _recents = list(st.session_state.get("shell_recents") or [])
     if _recents:
@@ -431,7 +501,10 @@ def render_sidebar(*, current_page, go, cmd_handle):
                 st.button(
                     _PAGE_LABELS.get(_dest, _dest),
                     key="shell_recent_" + _slug(_dest),
-                    on_click=_tracked_go(go, _dest),
+                    on_click=_tracked_go(
+                        go, _dest,
+                        _to_board if _dest == "Dashboard"
+                        else None),
                     width="stretch")
             with _r:
                 st.button(
@@ -476,18 +549,23 @@ def render_sidebar(*, current_page, go, cmd_handle):
         st.caption("Demo entry — nothing is saved.")
 
 
-# --- theme ------------------------------------------------------------
+# --- theme ------------------------------------------------
 
 SHELL_CSS = """
 <style>
-/* v97 shell theme - warm cream, Claude-style. Emitted by
-   app.py as the LAST element of the run so these rules win
-   over the v3.1 palette and tools-card blocks at equal
-   specificity (the same trick those blocks already use). */
+/* v98 shell theme - measured from Lovish's claude.ai
+   (Jan 1, 2027, 1588x1080). Emitted by app.py as the
+   LAST element of the run. The legacy end-of-file
+   blocks in app.py no longer contain ANY sidebar
+   rules (v98 removed them - they were the root cause
+   of the dark-brown v97 sidebar), so these rules own
+   the sidebar outright; specificity + !important are
+   still used where Streamlit's own Emotion styles or
+   the surviving global button rules compete. */
 
-/* Hide Streamlit's own chrome; the header stays only as a
-   transparent strip so the sidebar collapse control keeps
-   working. */
+/* Hide Streamlit's own chrome; the header stays only
+   as a transparent strip so the sidebar collapse
+   control keeps working. */
 [data-testid="stToolbar"], [data-testid="stDecoration"],
 [data-testid="stStatusWidget"], #MainMenu, footer {
     display: none !important; }
@@ -495,83 +573,126 @@ header[data-testid="stHeader"] {
     background: rgba(0, 0, 0, 0); }
 
 .stApp, [data-testid="stAppViewContainer"] {
-    background: #F7F4EC; }
-.block-container {
-    max-width: 1060px; padding-top: 2rem; }
+    background: #FAF9F5 !important; }
 
-/* Sidebar: cream, ink text (the v3.1 block painted it
-   near-black with white text - same selectors, these
-   rules come later and win). */
-[data-testid="stSidebar"] {
-    background: #F2EEE4;
-    border-right: 1px solid #E5DFCF; }
+/* Main column: 1300px cap (= the measured main area
+   at a 1588px viewport with a 288px sidebar), and a
+   modest top padding - the pre-v98 cascade left
+   ~200px of dead space above module pages. The first
+   selector ties the v67 wide rule's specificity and
+   this block is emitted after it. */
+[data-testid="stMain"] .block-container,
+[data-testid="stMainBlockContainer"] {
+    max-width: 1300px !important;
+    padding-top: 1.75rem !important; }
+
+/* === Sidebar: pale warm beige-grey on EVERY layer.
+   The visible surface is the inner
+   stSidebarContent wrapper - the element the legacy
+   blocks painted dark - so it is painted here
+   explicitly, gradient-free, along with the section
+   and the user-content wrapper. */
+section[data-testid="stSidebar"] {
+    width: 288px !important;
+    min-width: 288px !important;
+    max-width: 288px !important;
+    background: #F0EEE6 !important;
+    border-right: 1px solid #E3E0D5; }
+[data-testid="stSidebar"] [data-testid="stSidebarContent"] {
+    background: #F0EEE6 !important;
+    background-image: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    height: 100% !important; }
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+    background: transparent !important;
+    padding: 1.1rem 0.9rem 1rem 0.9rem !important; }
 [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2,
 [data-testid="stSidebar"] h3, [data-testid="stSidebar"] p,
-[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] label {
+    color: #1F1E1C !important; }
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {
-    color: #1F1E1C !important; }
+    color: #7C786D !important; }
 [data-testid="stSidebar"] hr {
-    border-color: #E5DFCF; }
+    border-color: #E3E0D5; }
 
-/* Sidebar nav buttons: flat rows, cream hover, filled
-   pill for the current page (type="primary"). */
+/* Sidebar rows: flat, LEFT-aligned, ~14.7px, at
+   least 40px tall, monochrome (glyphs inherit the
+   text colour). Hover and the current page (a
+   type="primary" button) are flat light-grey tints
+   from the same family - no colour, no shadow, no
+   gradient, anywhere. */
 [data-testid="stSidebar"] .stButton > button {
     background: transparent !important;
+    background-image: none !important;
     border: none !important;
     box-shadow: none !important;
     color: #1F1E1C !important;
+    font-size: 0.92rem;
     font-weight: 500;
-    justify-content: flex-start;
-    text-align: left;
-    border-radius: 10px;
-    padding: 0.32rem 0.6rem;
-    min-height: 0; }
+    justify-content: flex-start !important;
+    text-align: left !important;
+    border-radius: 8px;
+    padding: 0.5rem 0.6rem;
+    min-height: 40px;
+    width: 100%; }
+[data-testid="stSidebar"] .stButton > button p,
+[data-testid="stSidebar"] .stButton > button div {
+    text-align: left !important;
+    justify-content: flex-start !important; }
 [data-testid="stSidebar"] .stButton > button:hover {
-    background: #EAE3D0 !important;
+    background: #EAE7DD !important;
     color: #1F1E1C !important; }
+[data-testid="stSidebar"] .stButton > button:active,
+[data-testid="stSidebar"] .stButton > button:focus {
+    background: #EAE7DD !important;
+    color: #1F1E1C !important;
+    box-shadow: none !important; }
 [data-testid="stSidebar"] .stButton > button[kind="primary"],
 [data-testid="stSidebar"] .stButton
     > button[data-testid="stBaseButton-primary"] {
-    background: #E7DFC9 !important;
+    background: #E7E4DA !important;
+    background-image: none !important;
+    color: #1F1E1C !important;
+    font-weight: 600;
+    box-shadow: none !important; }
+[data-testid="stSidebar"] .stButton > button[kind="primary"] p,
+[data-testid="stSidebar"] .stButton
+    > button[data-testid="stBaseButton-primary"] p {
     color: #1F1E1C !important;
     font-weight: 600; }
-/* "Mira." - the talk-to-Mira entry - in the accent
-   colour (a native button label is one text run, so
-   the whole label, dot included, takes the accent). */
-[data-testid="stSidebar"] .st-key-nav_mira button {
-    color: #D97757 !important;
-    font-weight: 700; }
 /* Pin / unpin mini-buttons sit in a narrow column. */
 [data-testid="stSidebar"] [class*="st-key-shell_pin"] button,
 [data-testid="stSidebar"] [class*="st-key-shell_unpin"] button {
     padding-left: 0.1rem; padding-right: 0.1rem;
-    justify-content: center; }
+    justify-content: center !important; }
 
-/* Sidebar inputs + expander on cream. */
+/* Sidebar inputs + expanders on the pale ground. */
 [data-testid="stSidebar"] [data-testid="stTextInput"] input {
-    background: #FFFDF8 !important;
-    border: 1px solid #E5DFCF;
+    background: #FFFFFF !important;
+    border: 1px solid #E3E0D5;
     border-radius: 10px;
     color: #1F1E1C !important; }
 [data-testid="stSidebar"] [data-testid="stExpander"] {
     background: transparent;
-    border: 1px solid #E5DFCF;
+    border: 1px solid #E3E0D5;
     border-radius: 10px; }
 
 .mira-wordmark {
     display: flex; align-items: center; gap: 0.5rem;
     font-family: Georgia, 'Times New Roman', Times, serif;
     font-size: 1.55rem; font-weight: 700; color: #1F1E1C;
-    margin: 0.2rem 0 0.1rem 0; }
+    margin: 0 0 0.1rem 0; }
 .mira-side-section {
-    font-size: 0.72rem; font-weight: 700;
-    letter-spacing: 0.09em; color: #8D887B;
-    margin: 1.15rem 0 0.35rem 0; }
+    font-size: 0.75rem; font-weight: 600;
+    letter-spacing: 0.01em; color: #7C786D;
+    margin: 1.1rem 0 0.3rem 0; }
 .mira-user-chip {
     display: flex; align-items: center; gap: 0.6rem;
     margin-top: 0.9rem; padding-top: 0.8rem;
-    border-top: 1px solid #E5DFCF; }
+    border-top: 1px solid #E3E0D5; }
 .mira-user-avatar {
     background: #D97757; color: #ffffff;
     border-radius: 999px; width: 38px; height: 38px;
@@ -580,45 +701,128 @@ header[data-testid="stHeader"] {
 .mira-user-name {
     color: #1F1E1C; font-weight: 600; line-height: 1.2; }
 .mira-user-sub {
-    color: #8D887B; font-size: 0.8rem; line-height: 1.2; }
+    color: #7C786D; font-size: 0.8rem; line-height: 1.2; }
 
 /* Quiet serif page title where the v3.2 gradient
-   banner used to be (hidden on the home view). */
+   banner used to be (hidden on the Dashboard page -
+   the home greeting / board do the talking there). */
 .mira-page-title {
     font-family: Georgia, 'Times New Roman', Times, serif;
     font-size: 1.3rem; color: #1F1E1C;
     margin: 0.1rem 0 0.7rem 0; }
 .mira-page-title-home { display: none; }
 
-/* Home hero: the greeting + the big ask box. */
+/* === Home: greeting + the big ask box. The greeting
+   block is centred around ~38% of the viewport
+   height via a viewport-relative top margin (the
+   greeting renders only on the home face). */
 .mira-greeting {
     display: flex; align-items: center;
     justify-content: center; gap: 0.7rem;
     font-family: Georgia, 'Times New Roman', Times, serif;
-    font-size: 2.65rem; font-weight: 500; color: #1F1E1C;
-    text-align: center; margin: 3rem 0 1.5rem 0; }
+    font-size: 2.4rem; font-weight: 500; color: #1F1E1C;
+    text-align: center; margin: 30vh 0 1.4rem 0; }
 .st-key-home_hero {
-    background: #FFFDF8;
-    border: 1px solid #E5DFCF;
-    border-radius: 20px;
-    box-shadow: 0 12px 32px rgba(80, 55, 20, 0.07);
-    max-width: 760px;
-    margin: 0 auto 1.5rem auto;
-    padding: 0.9rem 1.1rem 0.4rem 1.1rem; }
+    background: #FFFFFF;
+    border: 1px solid #E6E2D6;
+    border-radius: 18px;
+    box-shadow: 0 10px 30px rgba(80, 55, 20, 0.06);
+    max-width: 870px;
+    margin: 0 auto;
+    padding: 0.7rem 1rem 0.55rem 1rem; }
 .st-key-home_hero textarea {
     background: transparent !important;
     border: none !important;
     box-shadow: none !important;
-    font-size: 1.05rem; color: #1F1E1C;
+    font-size: 1.02rem; color: #1F1E1C;
     resize: none; }
-.st-key-home_hero [data-testid="stFormSubmitButton"] {
-    display: flex; justify-content: flex-end; }
-.st-key-home_hero [data-testid="stFormSubmitButton"] button {
-    background: #D97757 !important;
+/* The + / mic presses in the box's bottom row are
+   quiet ghost buttons; Ask Mira is the one filled
+   (accent) control, at the row's right end. These
+   are MAIN-area rules - the sidebar stays colourless. */
+.st-key-home_hero .st-key-hero_plus button,
+.st-key-home_hero .st-key-hero_mic button {
+    background: transparent !important;
+    background-image: none !important;
     border: none !important;
+    box-shadow: none !important;
+    color: #57534A !important;
+    font-size: 1.1rem;
+    padding: 0.25rem 0.4rem; }
+.st-key-home_hero .st-key-hero_send button {
+    background: #D97757 !important;
+    background-image: none !important;
+    border: none !important;
+    box-shadow: none !important;
     color: #ffffff !important;
     border-radius: 999px;
     font-weight: 600;
-    padding: 0.35rem 1.2rem; }
+    padding: 0.35rem 1.15rem; }
+.mira-boxrow {
+    display: flex; justify-content: space-between;
+    max-width: 870px; margin: 0.55rem auto 0 auto;
+    padding: 0 0.4rem;
+    color: #8A8578; font-size: 0.85rem; }
+/* Suggestion chips, ~110px below the box row (the
+   measured gap to Claude's Recent artifacts row). */
+.st-key-home_chips {
+    max-width: 870px;
+    margin: 104px auto 0 auto; }
+.st-key-home_chips .stButton > button {
+    background: #FFFFFF !important;
+    background-image: none !important;
+    border: 1px solid #E0DCCF !important;
+    box-shadow: none !important;
+    color: #3E3B34 !important;
+    border-radius: 999px;
+    font-weight: 500;
+    padding: 0.45rem 0.8rem; }
+.st-key-home_chips .stButton > button:hover {
+    background: #F0EEE6 !important;
+    color: #1F1E1C !important; }
+
+/* === Conversation in the main area: one centred
+   column; user turns are right-aligned light-grey
+   bubbles; Mira's replies render as plain markdown
+   (no bubble, no avatar). */
+.st-key-home_convo {
+    max-width: 740px;
+    margin: 0 auto;
+    width: 100%;
+    padding-top: 0.5rem; }
+.st-key-home_convo [data-testid="stMarkdownContainer"] p {
+    line-height: 1.6; }
+.mira-urow {
+    display: flex; justify-content: flex-end;
+    margin: 0.9rem 0; }
+.mira-ububble {
+    background: #ECE9E1; color: #1F1E1C;
+    border-radius: 18px;
+    padding: 0.55rem 1rem;
+    max-width: 78%;
+    line-height: 1.5;
+    overflow-wrap: anywhere; }
+.mira-ububble p { margin: 0; }
+
+/* The docked conversation input (st.chat_input
+   renders in the bottom bar): centred ~1000px,
+   white, radius 16px, soft shadow - Claude's
+   conversation composer. */
+[data-testid="stBottom"] {
+    background: #FAF9F5 !important; }
+[data-testid="stBottom"] .block-container,
+[data-testid="stBottomBlockContainer"] {
+    max-width: 1020px !important;
+    margin: 0 auto !important;
+    padding-top: 0.4rem !important;
+    padding-bottom: 1.1rem !important; }
+[data-testid="stChatInput"] {
+    background: #FFFFFF;
+    border: 1px solid #E0DCCF;
+    border-radius: 16px;
+    box-shadow: 0 8px 24px rgba(80, 55, 20, 0.06);
+    padding: 0.3rem 0.45rem; }
+[data-testid="stChatInput"] textarea {
+    font-size: 1rem; color: #1F1E1C; }
 </style>
 """
