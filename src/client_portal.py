@@ -77,6 +77,20 @@
 #   state + CSV download / restore. No Google Sheets
 #   ledger, no external database, no server storage.
 #
+# v96 change - OPTIONAL NEON PERSISTENCE. When a user is
+# signed in (real Google login, see src/auth_gate.py) AND a
+# Neon database is configured (see src/db_store.py), the
+# portal state - clients, requests, questions, audit log -
+# is loaded from Neon on the first portal render of the
+# session and saved back whenever it changes, keyed by the
+# signed-in email under store_key "client_portal". Uploaded
+# file BYTES still live in session state only (same fence
+# as the CSV pattern); a restored request whose file is not
+# in this session shows the existing "recorded in an
+# earlier session" caption. When nobody is signed in or no
+# database is configured, behaviour is EXACTLY as before:
+# session state + CSV download / restore, unchanged.
+#
 # Integration: app.py routes here with
 #     elif _page == "Client Portal":
 #         from src.client_portal import render_client_portal
@@ -607,6 +621,75 @@ def portal_restore_requests_csv(S, csv_text, actor=ACTOR_FIRM,
     return len(clients), len(requests)
 
 
+# --- v96: Neon snapshot / restore (data layer) ------------
+# The snapshot is the JSON-safe part of the portal state:
+# clients, requests, questions, audit log and the id
+# counters. Uploaded file bytes (portal_files) are NOT in
+# the snapshot - same fence as the CSV export. Transient
+# per-record keys (anything starting with "_", e.g. the
+# upload signature the client view stamps on a request) are
+# stripped so they never reach the database.
+
+_PORTAL_SNAPSHOT_KEYS = ("portal_clients", "portal_requests",
+                         "portal_questions", "portal_audit",
+                         "portal_seq")
+
+
+def _json_safe(value):
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()
+                if not (isinstance(k, str) and k.startswith("_"))}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+def portal_snapshot(S):
+    """The portal state as one JSON-serialisable dict."""
+    return {key: _json_safe(S.get(key)) for key in
+            _PORTAL_SNAPSHOT_KEYS}
+
+
+def portal_apply_snapshot(S, snap):
+    """Replace the portal state with a snapshot loaded from
+    the database. File bytes are not restored (they were
+    never stored); portal_files starts empty, and restored
+    requests keep their file_name so the UI can show the
+    'recorded in an earlier session' caption. Malformed
+    snapshots are ignored key by key - a bad payload must
+    never break the page."""
+    if not isinstance(snap, dict):
+        return False
+    for key in ("portal_clients", "portal_requests",
+                "portal_questions", "portal_audit"):
+        value = snap.get(key)
+        if isinstance(value, list):
+            S[key] = value
+    seq = snap.get("portal_seq")
+    if isinstance(seq, dict):
+        merged = {"client": 0, "req": 0, "q": 0, "file": 0}
+        for kind in merged:
+            try:
+                merged[kind] = int(seq.get(kind, 0))
+            except Exception:
+                pass
+        # Never let restored counters fall behind the ids
+        # already present, or a new record could reuse one.
+        for kind, key, id_field in (
+                ("client", "portal_clients", "client_id"),
+                ("req", "portal_requests", "req_id"),
+                ("q", "portal_questions", "q_id")):
+            for row in S.get(key, []):
+                try:
+                    n = int(str(row.get(id_field, "")).split("-")[1])
+                    merged[kind] = max(merged[kind], n)
+                except Exception:
+                    pass
+        S["portal_seq"] = merged
+    S["portal_files"] = {}
+    return True
+
+
 # --- demo seed --------------------------------------------
 
 def portal_seed_demo(S, ts=None):
@@ -663,10 +746,88 @@ def portal_seed_demo(S, ts=None):
 # page blocks living inside app.py.
 # ==========================================================
 
+# --- v96: Neon sync (render layer) -------------------------
+# Load once per signed-in user per session, then save
+# whenever the state has moved since the last load/save.
+# Every portal mutation is followed by st.rerun(), so the
+# save check at the top of the NEXT render always sees the
+# change - no mutation site needs to know the DB exists.
+# All of it fails soft: no sign-in, no database, or Neon
+# unreachable leaves the session-only behaviour untouched.
+
+_PORTAL_DB_STORE_KEY = "client_portal"
+
+
+def _signed_in_email(st):
+    """The signed-in user's email, read the same way
+    src/auth_gate.py reads st.user - or None when nobody is
+    signed in (including the demo-entry path). Never raises."""
+    try:
+        if not bool(st.user.is_logged_in):
+            return None
+        return getattr(st.user, "email", None) or None
+    except Exception:
+        return None
+
+
+def _db_store():
+    try:
+        from src import db_store
+        return db_store
+    except Exception:
+        try:
+            import db_store
+            return db_store
+        except Exception:
+            return None
+
+
+def _portal_db_load(st, S):
+    """First portal render for a signed-in user: pull the
+    saved portal state from Neon (if any) into the session.
+    Runs once per user per session (flag in session state)."""
+    email = _signed_in_email(st)
+    if not email:
+        return
+    if st.session_state.get("portal_db_user") == email:
+        return
+    store = _db_store()
+    if store is None or not store.available():
+        return
+    snap = store.load_json(email, _PORTAL_DB_STORE_KEY)
+    if snap:
+        portal_apply_snapshot(S, snap)
+    st.session_state["portal_db_user"] = email
+
+
+def _portal_db_save_if_changed(st, S):
+    """Persist the portal state when it differs from the
+    last loaded/saved snapshot. The first call after a load
+    only sets the baseline (so the demo seed or a fresh
+    empty state is not written back unprompted); a failed
+    save leaves the baseline untouched so the next render
+    retries."""
+    email = st.session_state.get("portal_db_user")
+    if not email or _signed_in_email(st) != email:
+        return
+    store = _db_store()
+    if store is None or not store.available():
+        return
+    current = portal_snapshot(S)
+    if "portal_db_last" not in st.session_state:
+        st.session_state["portal_db_last"] = current
+        return
+    if current != st.session_state["portal_db_last"]:
+        if store.save_json(email, _PORTAL_DB_STORE_KEY, current):
+            st.session_state["portal_db_last"] = current
+
+
 def render_client_portal(st, pd):
     S = portal_init(st.session_state)
+    _portal_db_load(st, S)
     if not S["portal_clients"]:
         portal_seed_demo(S)
+    _portal_db_save_if_changed(st, S)
 
     st.subheader("Client Portal")
     st.caption("Clients submit; the firm reviews. Nothing "
