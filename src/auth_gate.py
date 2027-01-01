@@ -194,19 +194,6 @@ def _login_screen(providers):
     st.stop()
 
 
-def _sidebar_identity():
-    with st.sidebar:
-        name = _user_field("name")
-        email = _user_field("email")
-        who = name or email or "Signed in"
-        st.markdown(f"**{who}**")
-        if email and name:
-            st.caption(email)
-        if st.button("Log out", key="mira_logout",
-                     width="stretch"):
-            st.logout()
-
-
 def enforce_login():
     """Call once, immediately after st.set_page_config in app.py."""
     providers = _configured_providers()
@@ -216,7 +203,6 @@ def enforce_login():
         # visitor must use it.
         if not _is_logged_in():
             _login_screen(providers)
-        _sidebar_identity()
         return
     # Nothing configured yet: show the visible front door, but never
     # lock anyone out - the demo-entry button (or the session flag
