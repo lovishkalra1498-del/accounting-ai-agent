@@ -15,7 +15,7 @@ import src.recurring as _recurring
 from src.smart_match import smart_match
 from src.reconcile import tie_out, aging
 
-st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="centered")
+st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="wide")
 
 # --- v93: optional social-login gate (Google / Microsoft via
 # Streamlit's built-in OIDC auth). Inert - a complete no-op - until
@@ -26,6 +26,12 @@ from src import chat_sidebar as _chats
 from src.auth_gate import enforce_login as _enforce_login
 
 _enforce_login()
+
+# --- v97: Claude-style shell (theme, sidebar, home
+# greeting) - src/layout_shell.py. The sidebar and
+# greeting render through it; the theme CSS is
+# emitted at the very end of this file. ---
+from src import layout_shell as _shell
 
 # --- v3.2: the old hero banner is gone - the
 # mockup top banner below the sidebar nav is
@@ -993,104 +999,26 @@ elif "mira_call_page" in st.session_state:
 
 
 with st.sidebar:
-    st.markdown(
-        """
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <div style="background: #4D7CFE; border-radius: 10px;
-              width: 40px; height: 40px; flex: 0 0 40px;
-              display: flex; align-items: center;
-              justify-content: center;">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <path d="M12 3 L22 8 L12 13 L2 8 Z" fill="#ffffff"/>
-              <path d="M3.5 11.8 L12 16 L20.5 11.8" stroke="#ffffff"
-                  stroke-width="2" fill="none"/>
-              <path d="M3.5 15.8 L12 20 L20.5 15.8" stroke="#ffffff"
-                  stroke-width="2" fill="none"/>
-            </svg>
-          </div>
-          <div style="color: #ffffff; font-weight: 700;
-              font-size: 1.05rem; line-height: 1.15;">
-            Accounting<br/>AI Agent</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+    # --- v97: the Claude-style shell sidebar (wordmark,
+    # New / Mira. / Search / Projects / Your library /
+    # More, MODULES, PINNED, RECENTS, and the user chip
+    # with the app's one Log out button) is rendered by
+    # src/layout_shell.py. It occupies the same slot
+    # this block always did - above Part 10 - and routes
+    # through the same _nav_go / _cmd_handle machinery,
+    # so every page and every command behaves exactly
+    # as before. Option A: the v96 saved-chats system is
+    # hosted, not replaced - the shell's New button, its
+    # RECENTS chat list and its saved-data controls are
+    # chat_sidebar's own callbacks and renderers, and
+    # the _NAV_GROUPS captions (Home / Skills / More)
+    # map onto the shell's sections with identical
+    # destinations and nav keys. ---
+    _shell.render_sidebar(
+        current_page=st.session_state["_page"],
+        go=_nav_go,
+        cmd_handle=_cmd_handle,
     )
-    st.caption("AI drafts — you review and decide.")
-    # v96: new chat and saved chats first, like Claude,
-    # then the pages in three short groups.
-    _chats.menu_chats()
-    for _nav_label, _nav_dest in _NAV_PAGES:
-        if _nav_dest in _NAV_GROUPS:
-            st.caption(_NAV_GROUPS[_nav_dest])
-        st.button(
-            _nav_label,
-            key=_NAV_KEYS[_nav_dest],
-            type=("primary"
-                  if st.session_state["_page"] == _nav_dest
-                  else "secondary"),
-            on_click=_nav_go, args=(_nav_dest,),
-            width="stretch",
-        )
-    st.markdown("**⌨ Command Mira**")
-    st.caption(
-        "Say it, Mira does it - type a command and "
-        "press Enter.")
-    st.text_input(
-        "Tell Mira what to do...",
-        key="cmd_mira_input",
-        placeholder="try: open payroll",
-        on_change=_cmd_handle,
-        label_visibility="collapsed")
-    _cmd_notice = st.session_state.get("cmd_notice")
-    if _cmd_notice:
-        if st.session_state.get(
-                "cmd_notice_kind") == "success":
-            st.success(_cmd_notice)
-        else:
-            st.info(_cmd_notice)
-        # v86: show-once. Until now the notice
-        # stayed in session state and re-rendered
-        # in the sidebar on every page until the
-        # next command replaced it; it is an
-        # acknowledgement, not a banner, so it is
-        # cleared as soon as it has been shown.
-        st.session_state.pop("cmd_notice", None)
-        st.session_state.pop("cmd_notice_kind", None)
-    with st.expander("Commands Mira understands"):
-        st.markdown(
-            "- **open payroll** / **open month-end "
-            "close** / **open bank reconciliation** / "
-            "**open ap review** / **open dashboard** "
-            "- any page by name (salary also means "
-            "Payroll, bank rec also works)\n"
-            "- **run the demo** - the 60-second demo "
-            "rec, on the Dashboard\n"
-            "- **run the 3-way match** - AP Review, "
-            "run for you\n"
-            "- **apply my bank statement** / **upload "
-            "my receipts** - Mira opens the right "
-            "page; the browser still needs your one "
-            "tap on the uploader to pick the file\n"
-            "- **review this page** - where to find "
-            "the Reviewer\n"
-            "- The same commands work as a message "
-            "in Mira's chat panel, and out loud on a "
-            "call with her - say **open payroll** "
-            "and she opens the page; the call stays "
-            "connected\n"
-            "Every command is written to Mira's tool "
-            "log. AI drafts - you review and decide.")
-    st.divider()
-    st.caption(
-        "Tip: import your bank statement on the Bank "
-        "Reconciliation page first — the Receipt and "
-        "Invoice readers pair against those bank lines.")
-    st.button("ⓘ Help & Support", key="nav_help",
-              on_click=_nav_go_settings)
-    st.button("✎ Feedback", key="nav_feedback",
-              on_click=_nav_go_settings)
-    # v96: the real person, not a fixed name.
-    _chats.account_card()
 
 _page = st.session_state["_page"]
 
@@ -1101,32 +1029,18 @@ _page = st.session_state["_page"]
 # approved mockup; the strip stays a map, not a status
 # board), and decorative bell / help icons beside the
 # LK avatar chip. The icons are visual only. ---
+# --- v97: the v3.2 gradient banner is gone - a quiet
+# serif page title stands in its place. Still exactly
+# one st.markdown element in this slot, so the element
+# count above Part 10 is unchanged (the v69 rule that
+# keeps the Call Mira card mounted). On the Dashboard
+# (the home view) the title is hidden by CSS - the
+# greeting there does the job. ---
 st.markdown(
-    """
-    <div class="mk-banner">
-      <div class="mk-banner-title">""" + _page + """</div>
-      <div class="mk-stepper">
-        <span class="mk-step"><span class="mk-circle">1</span>Import</span>
-        <span class="mk-line"></span>
-        <span class="mk-step mk-active"><span class="mk-circle mk-on">2</span>Match</span>
-        <span class="mk-line"></span>
-        <span class="mk-step"><span class="mk-circle">3</span>Review</span>
-        <span class="mk-line"></span>
-        <span class="mk-step"><span class="mk-circle">4</span>Approve</span>
-        <span class="mk-line"></span>
-        <span class="mk-step"><span class="mk-circle">5</span>Report</span>
-      </div>
-      <div class="mk-banner-icons">
-        <span class="mk-icon"><svg width="16" height="16" viewBox="0 0 24 24"
-            fill="none" stroke="#ffffff" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
-          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/>
-          <path d="M13.7 20a2 2 0 0 1-3.4 0"/></svg></span>
-        <span class="mk-icon" style="font-weight: 700;">?</span>
-        <span class="mk-avatar">""" + _chats.initials() + """</span>
-      </div>
-    </div>
-    """,
+    '<div class="mira-page-title'
+    + (" mira-page-title-home" if _page == "Dashboard"
+       else "")
+    + '">' + _page + "</div>",
     unsafe_allow_html=True,
 )
 
@@ -4001,27 +3915,61 @@ if _page == "Dashboard":
     # --- v80 Design 6 hero (Lovish approved Dec 20):
     # clean light isometric look - navy/teal, proof-first.
     # Pure presentation; every tool below is unchanged.
-    st.markdown(
-        """
-        <div class="d6-hero">
-          <div class="d6-hero-text">
-            <div class="d6-eyebrow">MIRA &middot; HUMAN-APPROVED AI ACCOUNTING</div>
-            <div class="d6-title">Your close,<br/>stacked &amp; proven.</div>
-            <div class="d6-sub">Every schedule a block. Every block checked.
-            <strong>AI drafts. The accountant decides.</strong></div>
-            <div class="d6-sub2">Pick a tool in the sidebar \u2014 one page at a time,
-            so nothing is buried in a long scroll. The banner strip is a map
-            of the close: Import \u2192 Match \u2192 Review \u2192 Approve \u2192 Report.</div>
-          </div>
-          <div class="d6-cubes" aria-hidden="true">
-            <div class="d6-cube d6-c1"><span>RECONCILE</span></div>
-            <div class="d6-cube d6-c2"><span>DRAFT</span></div>
-            <div class="d6-cube d6-c3"><span>DECIDE</span></div>
-          </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+        # --- v97: Claude-style home hero - the serif
+    # greeting and one big ask box replace the v80
+    # d6 hero. The ask box runs the exact panel
+    # pipeline: a strict command is executed through
+    # _cmd_apply, anything else is answered by the
+    # tool-use brain, and the conversation continues
+    # in the Mira panel, which opens with the
+    # exchange in it. Everything the Dashboard showed
+    # below the hero is unchanged. ---
+    _shell.render_greeting()
+    with st.container(key="home_hero"):
+        with st.form("home_hero_form", clear_on_submit=True,
+                     border=False):
+            _hero_q = st.text_area(
+                "How can I help you today?",
+                label_visibility="collapsed",
+                placeholder="How can I help you today?",
+                height=104, key="home_hero_input")
+            _hero_sent = st.form_submit_button("Ask Mira")
+    if _hero_sent and _hero_q and _hero_q.strip():
+        _hero_question = _hero_q.strip()
+        _hero_cmd = None
+        if not st.session_state.get("mira_attachment"):
+            _hero_cmd = _cmd_parse_strict(_hero_question)
+        if _hero_cmd is not None:
+            _cmd_apply(_hero_cmd, _hero_question,
+                       "Chat command")
+            st.session_state["panel_msgs"].append(
+                {"role": "user", "text": _hero_question})
+            st.session_state["panel_msgs"].append(
+                {"role": "assistant",
+                 "text": _hero_cmd["message"]})
+            if st.session_state.get("mira_voice_on", True):
+                st.session_state["mira_say"] = (
+                    _hero_cmd["message"])
+        else:
+            st.session_state["panel_msgs"].append(
+                {"role": "user", "text": _hero_question})
+            with st.spinner("Thinking..."):
+                # Same lazy import the panel uses.
+                from src.chat import (
+                    ask_chat_with_tools as _hero_ask_tools)
+                _hero_reply = _hero_ask_tools(
+                    _hero_question,
+                    _panel_history_text(
+                        st.session_state["panel_msgs"][:-1]),
+                    session=st.session_state,
+                    attachment=st.session_state.get(
+                        "mira_attachment"))
+            st.session_state["panel_msgs"].append(
+                {"role": "assistant", "text": _hero_reply})
+            if st.session_state.get("mira_voice_on", True):
+                st.session_state["mira_say"] = _hero_reply
+        st.session_state["panel_open"] = True
+        st.rerun()
     _dash_cmd_notice = st.session_state.get("cmd_notice")
     if _dash_cmd_notice:
         if st.session_state.get(
@@ -11041,3 +10989,10 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+# --- v97: Claude-style shell theme
+# (src/layout_shell.py). Emitted last of all so its
+# rules win over the v3.1 palette and tools-card
+# blocks above at equal specificity - the same
+# pattern those blocks already use. ---
+st.markdown(_shell.SHELL_CSS, unsafe_allow_html=True)

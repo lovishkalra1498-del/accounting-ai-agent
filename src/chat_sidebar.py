@@ -233,6 +233,63 @@ def menu_chats():
                   on_click=_open_chat, args=(chat["id"],), width="stretch")
 
 
+def recent_chat_buttons():
+    """v97 (Option A): the saved-chats list only - no New
+    button, no heading - for the Claude-style shell
+    (src/layout_shell.py), which supplies its own RECENTS
+    heading and its own New button wired to _new_chat.
+    Same store, same button keys, same open behaviour as
+    the list inside menu_chats(). Returns how many chat
+    buttons were rendered (0 when there is no store, the
+    store is unreachable, or the user has no saved chats),
+    so the shell can decide whether to show its empty
+    caption."""
+    store, user = _start()
+    if not store:
+        return 0
+    try:
+        chats = store.recent_chats(user)
+    except _cs.StoreError:
+        _failed()
+        st.caption("Your saved chats can't be reached right now.")
+        return 0
+    current = st.session_state.get("mira_chat_id")
+    for chat in chats:
+        # Escape what Streamlit would read as formatting.
+        label = "".join("\\" + c if c in r"\`*_{}[]()#+-.!|~:$<>" else c
+                        for c in chat["title"])
+        st.button(label, key="nav_btn_chat_" + chat["id"],
+                  type=("primary" if chat["id"] == current
+                        and st.session_state.get("panel_open")
+                        else "secondary"),
+                  on_click=_open_chat, args=(chat["id"],), width="stretch")
+    return len(chats)
+
+
+def saved_data_controls():
+    """v97 (Option A): the saved-data status line and the
+    "My saved data" expander from account_card(), for the
+    Claude-style shell's user area (the shell draws its own
+    identity chip and owns the Log out button, so
+    account_card() itself is no longer rendered). Same
+    behaviour as in account_card(): nothing for a demo
+    visitor, a plain caption when chats are not saved yet,
+    otherwise the expander with Delete all my chats."""
+    if not signed_in():
+        return
+    if _store() is None:
+        st.caption("Chats aren't saved yet.")
+    elif user_key():
+        with st.expander("My saved data"):
+            st.caption("Mira saves your name, email, chat text and daily "
+                       "question count. Attached files are not saved.")
+            sure = st.checkbox("Yes, delete all my chats",
+                               key="mira_delete_all_ok")
+            st.button("Delete all my chats", key="mira_delete_all",
+                      disabled=not sure, on_click=_delete_everything,
+                      width="stretch")
+
+
 def panel_tools():
     """The status line and delete button inside the open chat."""
     if st.session_state.get("mira_save_failed"):
@@ -288,7 +345,21 @@ def account_card():
         'overflow-wrap:anywhere;">' + html.escape(second)
         + '</div></div></div>', unsafe_allow_html=True)
     if not signed_in():
-        from src.auth_gate import leave_demo, sign_in_ready
+        # OPTIONAL FIX (v97, Lovish's call - see the push
+        # manifest): live src/auth_gate.py defines neither
+        # leave_demo nor sign_in_ready, so this bare import
+        # raised ImportError in every not-signed-in session
+        # that rendered the card. Guarded: when the helpers
+        # are absent the card simply shows no Sign in
+        # button - the same thing it does when sign-in is
+        # not ready - instead of crashing the run.
+        try:
+            from src.auth_gate import leave_demo, sign_in_ready
+        except ImportError:
+            leave_demo = None
+
+            def sign_in_ready():
+                return False
 
         if sign_in_ready():
             st.button("Sign in", key="mira_demo_sign_in",
@@ -305,5 +376,8 @@ def account_card():
             st.button("Delete all my chats", key="mira_delete_all",
                       disabled=not sure, on_click=_delete_everything,
                       width="stretch")
-    if st.button("Log out", key="mira_logout", width="stretch"):
-        st.logout()
+    # v97: no Log out button here. The Claude-style shell
+    # (src/layout_shell.py) owns the app's one Log out
+    # button, key mira_logout - two buttons with that key
+    # in one run crashed the app on Jan 1, 2027
+    # (StreamlitDuplicateElementKey). See the v97 NOTES.

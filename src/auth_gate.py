@@ -1,4 +1,8 @@
 """v95 - Google-only login for Mira, clean front door.
+(v97: the login palette is aligned to the Claude-style
+shell in src/layout_shell.py. Behaviour is unchanged,
+and this module renders no sidebar element - the shell
+owns the user chip and the app's one Log out button.)
 
 Uses Streamlit's built-in OIDC auth (st.login / st.user / st.logout,
 Streamlit >= 1.42; the app pins streamlit==1.67.0).
@@ -16,8 +20,9 @@ Behaviour contract
   provider shown (v95 cleanup, Dec 30 2026, after real Google
   sign-in went live): no disabled Microsoft button, no setup note,
   no Apple note.
-- Configured + signed in: the sidebar shows who is signed in, with a
-  Log out button; the app then runs normally.
+- Configured + signed in: the app runs normally; the shell
+  sidebar (src/layout_shell.py) shows who is signed in, with
+  the app's one Log out button.
 - NOT configured (no secrets file, no [auth] block, or a block
   missing redirect_uri / cookie_secret / every provider): since v94
   the front door is VISIBLE instead of a silent no-op - the same
@@ -52,27 +57,27 @@ _DEMO_ENTRY_KEY = "mira_demo_entry"
 _DEMO_ENTRY_LABEL = "Enter Mira — demo, no sign-in yet"
 _LOGIN_CSS = """
 <style>
-/* v94 login screen - Mira cream/terracotta (matches the v89 theme
-   that app.py paints in-app; config.toml still holds the old v80
-   palette, so the login screen carries its own colours). */
-.stApp { background-color: #F5F1E8; }
+/* v97 login screen - the shell's warm cream palette
+   (src/layout_shell.py); config.toml still holds the old v80
+   palette, so the login screen carries its own colours. */
+.stApp { background-color: #F7F4EC; }
 div[data-testid="stVerticalBlockBorderWrapper"] {
     background: #FFFFFF;
-    border: 1px solid #E7DFCE;
+    border: 1px solid #E5DFCF;
     border-radius: 18px;
     box-shadow: 0 10px 30px rgba(80, 55, 20, 0.08);
     padding: 0.6rem 0.4rem;
 }
 .mira-login-card { text-align: center; }
 .mira-login-card h1 {
-    color: #3B2A1A; font-size: 1.7rem; margin: 0.4rem 0 0.2rem 0;
+    color: #1F1E1C; font-size: 1.7rem; margin: 0.4rem 0 0.2rem 0;
 }
-.mira-login-card p.tagline { color: #8A7A5F; margin: 0 0 0.4rem 0; }
+.mira-login-card p.tagline { color: #8D887B; margin: 0 0 0.4rem 0; }
 .mira-login-card p.setup-note {
-    color: #8A7A5F; font-size: 0.9rem; margin-top: 0.9rem;
+    color: #8D887B; font-size: 0.9rem; margin-top: 0.9rem;
 }
 .mira-login-card p.apple-note {
-    color: #A08E6D; font-size: 0.85rem; margin-top: 1.1rem;
+    color: #8D887B; font-size: 0.85rem; margin-top: 1.1rem;
 }
 div[data-testid="stButton"] > button {
     border-radius: 999px; font-weight: 600;
