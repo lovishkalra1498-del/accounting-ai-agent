@@ -2,10 +2,10 @@ import pandas as pd
 from src.clean import load_bank, load_gl
 from src.match import match_exact
 from src.recurring import make_journals
-from src.smart_match import smart_match
-from src.reconcile import tie_out, aging
+from src.bank_rec import reconcile_bank
+from src.reconcile import aging
 
-def make_report():
+def make_report(balances=None):
     bank = load_bank("data/bank.csv")
     gl = load_gl("data/gl_cash.csv")
     matched, unmatched = match_exact(bank, gl)
@@ -16,8 +16,9 @@ def make_report():
         {"item": "Matched lines", "value": len(matched)},
         {"item": "Unmatched lines", "value": len(unmatched)},
     ])
-    smart_matched, unmatched_bank, unmatched_gl = smart_match(bank, gl)
-    proof = tie_out(bank, gl, unmatched_bank, unmatched_gl)
+    rec = reconcile_bank(bank, gl, **(balances or {}))
+    unmatched_bank, unmatched_gl = rec["unmatched_bank"], rec["unmatched_gl"]
+    proof = rec["proof"]
     statement_date = max(bank["date"].max(), gl["date"].max())
     age = aging(unmatched_bank, unmatched_gl, statement_date)
     with pd.ExcelWriter("output/close_pack.xlsx", engine="openpyxl") as writer:
@@ -26,6 +27,7 @@ def make_report():
         unmatched.to_excel(writer, sheet_name="Unmatched", index=False)
         journals.to_excel(writer, sheet_name="Draft Journals", index=False)
         proof.to_excel(writer, sheet_name="Tie-Out", index=False)
+        rec["checks"].to_excel(writer, sheet_name="Rec Status", index=False)
         age.to_excel(writer, sheet_name="Aging", index=False)
     print("Saved: output/close_pack.xlsx")
 

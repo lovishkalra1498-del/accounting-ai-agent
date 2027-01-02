@@ -11,9 +11,10 @@ import streamlit as st
 from src.clean import load_bank, load_gl
 from src.match import match_exact
 from src.recurring import make_journals
-import src.recurring as _recurring
-from src.smart_match import smart_match
-from src.reconcile import tie_out, aging
+from src.bank_rec import (NOT_VERIFIED, OPEN_ITEMS, RECONCILED,
+                          read_prior_items, reconcile_bank,
+                          saved_status)
+from src.reconcile import aging
 
 st.set_page_config(page_title="Accounting AI Agent", page_icon="🧾", layout="wide")
 
@@ -256,34 +257,6 @@ def _file_memo(_path, _kind, _load):
     return _result
 
 
-def _file_csv_records(_path):
-    """pd.read_csv(path).to_dict("records"),
-    memoised per file version (see _file_memo).
-    Raises exactly like the un-memoised calls
-    did."""
-    return _file_memo(
-        _path, "records",
-        lambda _p: pd.read_csv(_p).to_dict("records"))
-
-
-def _file_csv_frame(_path):
-    """pd.read_csv(path), memoised per file
-    version (see _file_memo). Raises exactly like
-    the un-memoised call did."""
-    return _file_memo(_path, "frame", pd.read_csv)
-
-
-def _file_nonempty_lines(_path):
-    """Count of non-empty lines in a text file,
-    memoised per file version (see _file_memo)."""
-    def _count(_p):
-        with open(_p, encoding="utf-8") as _f:
-            return sum(1 for _line in _f
-                       if _line.strip())
-
-    return _file_memo(_path, "lines", _count)
-
-
 def _avatar_b64(_path):
     """base64 of the Mira avatar PNG, read and
     encoded once per file version this session
@@ -336,22 +309,6 @@ def _v65_toggle(_key, _show_label, _hide_label):
         st.session_state[_key] = True
         st.rerun()
     return False
-
-
-def _file_bytes(_path):
-    """Raw bytes of a data file, memoised per file
-    version through _file_memo (v65).
-
-    The Reports page re-read the whole payroll
-    ledger from disk on every pass just to offer
-    its download. The read now happens once per
-    file version; a changed file is re-read on
-    the next pass, so the download the page
-    offers is always the current file."""
-    def _load_bytes(_p):
-        with open(_p, "rb") as _f:
-            return _f.read()
-    return _file_memo(_path, "bytes", _load_bytes)
 
 
 def _top_frame(uploaded, kind):
@@ -1450,13 +1407,8 @@ def _mira_workspace_note():
             _proof = _v66_frame_records(
                 _res.get("proof"), 100)
             if _proof:
-                _diff = _v66_fmt_amount(
-                    _proof[-1].get("amount"))
-                if _diff:
-                    _sec.append(
-                        "Unexplained difference"
-                        " (must be 0): " + _diff
-                        + ".")
+                _sec.append("Bank reconciliation: "
+                            + " - ".join(saved_status(_res)))
             _un = _v66_record_lines(
                 _v66_frame_records(
                     _res.get("unmatched"), 25), 25)
@@ -3971,14 +3923,6 @@ def _render_dashboard_board():
             _mk_pay_n = len(_mk_led)
         except Exception:
             _mk_pay_n = None
-    if _mk_pay_n is None and os.path.exists(
-            "data/payroll_ledger.csv"):
-        try:
-            _mk_pay_n = max(
-                0, _file_nonempty_lines(
-                    "data/payroll_ledger.csv") - 1)
-        except Exception:
-            _mk_pay_n = None
 
     def _mk_metric(icon, label, value, cap):
         return (
@@ -4111,6 +4055,8 @@ def _render_dashboard_board():
             if _proof_unexp is not None else "—",
             "Last run's tie-out (must be $0.00)"
             if _proof_unexp is not None
+            else "Last run not verified - balances missing"
+            if _proof["recs_drafted"]
             else "No run yet this session")
         + _mk_metric(
             "◷", "Minutes saved (est.)",
@@ -4550,8 +4496,8 @@ def _render_dashboard_board():
             "**Still open, on purpose:** bank fee and "
             "interest not yet in the GL; outstanding "
             "check and deposit in transit not yet at "
-            "the bank. Every cent of the difference is "
-            "explained by these four items.")
+            "the bank. With these four items the adjusted "
+            "bank and book balances agree.")
         st.dataframe(_demo_res["unmatched_bank"])
         st.dataframe(_demo_res["unmatched_gl"])
 
@@ -5042,46 +4988,25 @@ elif _page == "Month-End Close":
 
     _ck_steps = []
 
-    # 1. Bank reconciliation - this page's own
-    # run, proven by its tie-out. The proof's
-    # last amount is the unexplained difference:
-    # the same read the sign-off frame below
-    # makes ("Unexplained difference (must
-    # be 0)").
+    # 1. Bank reconciliation - this page's own run,
+    # proven against the statement and GL balances.
     _ck_close = _ck_ss.get("result") or {}
     _ck_proof = _ck_close.get("proof")
-    _ck_unexpl = None
-    if _ck_proof is not None:
-        try:
-            _ck_unexpl = float(
-                _ck_proof["amount"].iloc[-1])
-        except Exception:
-            _ck_unexpl = None
     if _ck_proof is None:
         _ck_steps.append((
             "Bank reconciliation tied out", "open",
             "not started - run the reconciliation "
             "below on this page", []))
-    elif _ck_unexpl is None:
-        _ck_steps.append((
-            "Bank reconciliation tied out",
-            "blocked",
-            "the close ran, but its tie-out "
-            "figure could not be read - run it "
-            "again below", []))
-    elif _ck_unexpl == 0:
-        _ck_steps.append((
-            "Bank reconciliation tied out", "done",
-            "unexplained difference "
-            + _ck_money(_ck_unexpl)
-            + " (must be 0)", []))
     else:
+        # Done only when RECONCILED (src/bank_rec.py): balances
+        # agree AND nothing is left to record or look into.
+        _ck_state, _ck_why = saved_status(_ck_close)
         _ck_steps.append((
             "Bank reconciliation tied out",
-            "blocked",
-            "ran, but the unexplained difference "
-            "is " + _ck_money(_ck_unexpl)
-            + " - not tied out yet", []))
+            "done" if _ck_state == RECONCILED
+            else "open" if _ck_state == OPEN_ITEMS
+            else "blocked",
+            _ck_state + " - " + _ck_why, []))
 
     # 2. Credit card reconciliation - the card
     # page's stored run, with its tie-out when
@@ -5455,6 +5380,35 @@ elif _page == "Month-End Close":
         type=["csv", "pdf", "png", "jpg", "jpeg"])
     _top_preview(recurring_file, "recurring", "recurring tasks file")
 
+    st.markdown("**4. Balances - from the statement and the GL, "
+                "not from the files above**")
+    st.caption(
+        "Without the two ending balances and the statement date, "
+        "Mira can match lines but will not call the account "
+        "reconciled. The opening balances are optional; they show "
+        "whether any line is missing.")
+    _rec_c1, _rec_c2 = st.columns(2)
+    with _rec_c1:
+        _rec_s_end = st.number_input(
+            "Statement ending balance", value=None, step=0.01,
+            format="%.2f", key="rec_s_end")
+        _rec_s_open = st.number_input(
+            "Statement opening balance (optional)", value=None,
+            step=0.01, format="%.2f", key="rec_s_open")
+        _rec_date = st.date_input(
+            "Statement date", value=None, key="rec_date")
+    with _rec_c2:
+        _rec_g_end = st.number_input(
+            "GL cash balance at the statement date", value=None,
+            step=0.01, format="%.2f", key="rec_g_end")
+        _rec_g_open = st.number_input(
+            "GL cash opening balance (optional)", value=None,
+            step=0.01, format="%.2f", key="rec_g_open")
+    _rec_prior_file = st.file_uploader(
+        "Last month's open items (CSV: date, description, amount, "
+        "side - the file Mira gave you last month) - optional",
+        type=["csv"], key="rec_prior_file")
+
     if st.button("Run"):
         if bank_file is None or gl_file is None:
             st.warning("Please upload at least the bank file and the GL file.")
@@ -5471,20 +5425,39 @@ elif _page == "Month-End Close":
                 st.error("Sorry, I could not read one of those files. " + _top_bad)
                 st.stop()
             try:
-                import_bank(io.BytesIO(_top_bytes(bank_file, "bank"))).to_csv("data/bank.csv", index=False)
-                import_gl(io.BytesIO(_top_bytes(gl_file, "gl"))).to_csv("data/gl_cash.csv", index=False)
+                # In memory only: files on the server are shared by
+                # everyone using the app.
+                _bank_csv = import_bank(io.BytesIO(_top_bytes(bank_file, "bank"))).to_csv(index=False)
+                _gl_csv = import_gl(io.BytesIO(_top_bytes(gl_file, "gl"))).to_csv(index=False)
             except Exception as e:
                 st.error("Sorry, I could not read one of those files. " + str(e))
                 st.stop()
             if recurring_file is not None:
-                with open("data/recurring.csv", "wb") as f:
-                    f.write(_top_bytes(recurring_file, "recurring"))
+                st.session_state["recurring_csv"] = _top_bytes(
+                    recurring_file, "recurring").decode("utf-8-sig", "replace")
 
-            bank = load_bank("data/bank.csv")
-            gl = load_gl("data/gl_cash.csv")
+            bank = load_bank(io.StringIO(_bank_csv))
+            gl = load_gl(io.StringIO(_gl_csv))
+            _rec_prior = None
+            if _rec_prior_file is not None:
+                try:
+                    _rec_prior = read_prior_items(
+                        io.BytesIO(_rec_prior_file.getvalue()))
+                except Exception as _prior_err:
+                    st.error("Sorry, I could not read last month's "
+                             "open items. " + str(_prior_err))
+                    st.stop()
+            rec = reconcile_bank(
+                bank, gl, statement_ending=_rec_s_end,
+                gl_ending=_rec_g_end, statement_date=_rec_date,
+                statement_opening=_rec_s_open,
+                gl_opening=_rec_g_open, prior_items=_rec_prior)
+            bank, gl = rec["bank"], rec["gl"]
             matched, unmatched = match_exact(bank, gl)
             try:
-                journals = make_journals()
+                _rec_csv = st.session_state.get("recurring_csv")
+                journals = (make_journals(io.StringIO(_rec_csv))
+                            if _rec_csv else make_journals(None))
             except Exception as _journals_err:
                 journals = pd.DataFrame()
                 st.error(
@@ -5492,16 +5465,20 @@ elif _page == "Month-End Close":
                     + str(_journals_err)[:200]
                     + "). The rest of your close pack is unaffected - "
                     "check your Recurring tasks file and run again.")
-            if _recurring.LAST_SKIPPED:
+            if journals.attrs.get("skipped"):
                 st.warning(
-                    "\u26a0\ufe0f " + str(len(_recurring.LAST_SKIPPED))
+                    "\u26a0\ufe0f " + str(len(journals.attrs["skipped"]))
                     + " recurring task row(s) were skipped because they "
                     "are missing a debit or credit account (or the amount "
                     "could not be read). Check your Recurring tasks file "
                     "- those journals were not created.")
-            smart_matched, unmatched_bank, unmatched_gl = smart_match(bank, gl)
-            proof = tie_out(bank, gl, unmatched_bank, unmatched_gl)
-            statement_date = max(bank["date"].max(), gl["date"].max())
+            smart_matched = rec["matched"]
+            unmatched_bank = rec["unmatched_bank"]
+            unmatched_gl = rec["unmatched_gl"]
+            proof = rec["proof"]
+            statement_date = (
+                pd.Timestamp(_rec_date) if _rec_date is not None
+                else max(bank["date"].max(), gl["date"].max()))
             age = aging(unmatched_bank, unmatched_gl, statement_date)
             why = explain_unmatched(unmatched_bank, unmatched_gl)
             near = find_near_misses(unmatched_bank, unmatched_gl)
@@ -5511,7 +5488,10 @@ elif _page == "Month-End Close":
                 {"item": "GL lines", "value": len(gl)},
                 {"item": "Matched lines", "value": len(smart_matched)},
                 {"item": "Unmatched lines", "value": len(unmatched_bank) + len(unmatched_gl)},
-                {"item": "Unexplained difference (must be 0)", "value": float(proof["amount"].iloc[-1])},
+                {"item": "Reconciliation status", "value": rec["status"]},
+                {"item": "Unexplained difference (must be 0)", "value": (
+                    "Not verified" if rec["unexplained"] is None
+                    else rec["unexplained"])},
                 {"item": "Prepared by", "value": ""},
                 {"item": "Reviewed and approved by", "value": ""},
                 {"item": "Sign-off date", "value": ""},
@@ -5535,6 +5515,8 @@ elif _page == "Month-End Close":
                 unmatched.to_excel(writer, sheet_name="Unmatched", index=False)
                 journals.to_excel(writer, sheet_name="Draft Journals", index=False)
                 proof.to_excel(writer, sheet_name="Tie-Out", index=False)
+                rec["checks"].to_excel(writer, sheet_name="Rec Status", index=False)
+                rec["open_items"].to_excel(writer, sheet_name="Open Items", index=False)
                 age.to_excel(writer, sheet_name="Aging", index=False)
                 why.to_excel(writer, sheet_name="Why Unmatched", index=False)
                 near.to_excel(writer, sheet_name="Near Misses", index=False)
@@ -5544,6 +5526,12 @@ elif _page == "Month-End Close":
             st.session_state["result"] = {
                 "matched": matched, "unmatched": unmatched, "journals": journals,
                 "smart": smart_matched, "proof": proof, "age": age,
+                "rec_checks": rec["checks"],
+                "rec_open": rec["open_items"],
+                "rec_carry": rec["carry_forward"],
+                "rec_bank": bank, "rec_gl": gl,
+                "rec_bank_only": unmatched_bank,
+                "rec_book_only": unmatched_gl,
             "why": why, "near": near,
             "advisor": advisor,
                 "excel": buffer.getvalue(),
@@ -5558,14 +5546,29 @@ elif _page == "Month-End Close":
                     st.session_state, "month-end close",
                     len(smart_matched),
                     len(unmatched_bank), len(unmatched_gl),
-                    float(proof["amount"].iloc[-1]),
+                    rec["unexplained"],
                     demo=False)
             except Exception:
                 pass
 
     if "result" in st.session_state:
         r = st.session_state["result"]
-        st.success("Done - here are your results.")
+        _rec_state, _rec_why = saved_status(r)
+        {RECONCILED: st.success, OPEN_ITEMS: st.warning,
+         NOT_VERIFIED: st.warning}.get(_rec_state, st.error)(
+            "**" + _rec_state + "** - "
+            + _rec_why.replace("$", "\\$"))
+        st.dataframe(r["proof"])
+        if r.get("rec_open") is not None and len(r["rec_open"]):
+            st.write("**Open items**")
+            st.dataframe(r["rec_open"])
+        if r.get("rec_carry") is not None:
+            st.download_button(
+                "Download open items for next month",
+                data=r["rec_carry"].to_csv(
+                    index=False, date_format="%Y-%m-%d"),
+                file_name="open_items.csv",
+                mime="text/csv", key="rec_carry_dl")
         st.write("Matched lines - exact matches only:",
                  len(r["matched"]))
         st.write("Smart matches (Exact and Likely - "
@@ -5577,8 +5580,6 @@ elif _page == "Month-End Close":
                 "Hide the close pack tables"):
             st.subheader("Smart matches (Exact and Likely)")
             st.dataframe(r["smart"])
-            st.subheader("Tie-Out proof")
-            st.dataframe(r["proof"])
             st.subheader("Unmatched lines")
             st.dataframe(r["unmatched"])
             st.subheader("Aging of unmatched items")
@@ -5595,9 +5596,13 @@ elif _page == "Month-End Close":
                 st.write("No near misses found - no two unmatched items look like the same item with a small mistake.")
             st.subheader("Draft journals - please review before posting")
             st.dataframe(r["journals"])
-        st.download_button("Download the Excel close pack", data=r["excel"],
-                           file_name="close_pack.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        if r.get("excel"):
+            st.download_button("Download the Excel close pack", data=r["excel"],
+                               file_name="close_pack.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        else:
+            st.caption("This run came from a saved workspace. Run it "
+                       "again to download the Excel close pack.")
 
         # --- v55: Reviewer Agent - close pack review ---
         st.divider()
@@ -6014,14 +6019,14 @@ elif _page == "Month-End Close":
     # The accountant ticks the ones they want, fills in the
     # debit and credit accounts, and presses Approve - only
     # then are items written into the recurring list
-    # (data/recurring.csv), and the next Run drafts their
+    # (this session only), and the next Run drafts their
     # journals. Nothing is added or posted automatically.
     import io as _learn_io
 
     import pandas as _learn_pd
     import streamlit as _learn_st
 
-    from src.learn_recurring import append_to_recurring as _learn_append
+    from src.learn_recurring import merge_recurring as _learn_merge
     from src.learn_recurring import build_recurring_rows as _learn_build
     from src.learn_recurring import learn_recurring as _learn_run
 
@@ -6098,7 +6103,7 @@ elif _page == "Month-End Close":
                     "Tick the items you want to add, fill in the debit "
                     "and credit accounts for each one, then press "
                     "Approve. Approved items are written into your "
-                    "recurring list (data/recurring.csv), and the next "
+                    "recurring list for this session, and the next "
                     "Run drafts their journals into the close pack."
                 )
                 _learn_picks = []
@@ -6169,9 +6174,13 @@ elif _page == "Month-End Close":
                         )
                     else:
                         _learn_rows = _learn_build(_learn_picks)
-                        _learn_added, _learn_skipped = _learn_append(
-                            _learn_rows, "data/recurring.csv"
-                        )
+                        _learn_old = st.session_state.get("recurring_csv")
+                        _learn_all, _learn_added, _learn_skipped = _learn_merge(
+                            _learn_pd.read_csv(_learn_io.StringIO(_learn_old))
+                            if _learn_old else None, _learn_rows)
+                        if len(_learn_added):
+                            st.session_state["recurring_csv"] = (
+                                _learn_all.to_csv(index=False))
                         if len(_learn_added):
                             _learn_st.success(
                                 "Added " + str(len(_learn_added))
@@ -8095,33 +8104,8 @@ elif _page == "Payroll":
         undo_last as _led_undo_last)
     from src.payroll_ledger import w2_totals as _led_w2_totals
 
-    # The app addresses its data files as "data/..."
-    # relative paths everywhere (data/bank.csv,
-    # data/recurring.csv); the payroll ledger follows the
-    # same rule. Writes are best-effort only - see the
-    # helpers below.
-    _led_path = "data/payroll_ledger.csv"
-
-
-    def _led_load_file():
-        """The saved ledger frame, or None when there is no
-        readable ledger file. Never raises."""
-        try:
-            return _pay_pd.read_csv(_led_path, dtype=str)
-        except Exception:
-            return None
-
-
-    def _led_save_file(_frame):
-        """Best-effort write of the ledger file. Returns
-        True/False, never raises - on the cloud app the
-        write can fail, and the session ledger plus the
-        downloaded CSV are the fallback."""
-        try:
-            _frame.to_csv(_led_path, index=False)
-            return True
-        except Exception:
-            return False
+    # The ledger lives in this user's session only. A file on
+    # the server would show one user's payroll to the next.
 
     _pay_state_options = [
         _pay_code + " - " + _pay_STATES[_pay_code]
@@ -8473,21 +8457,12 @@ elif _page == "Payroll":
                 _pay_st.session_state["pay_ledger"] = (
                     _pay_ledger_now)
                 _pay_st.session_state["pay_ledger_loaded"] = True
-                if _led_save_file(_pay_ledger_now):
-                    _pay_st.success(
-                        "Saved to the payroll ledger - and "
-                        "written to data/payroll_ledger.csv on "
-                        "this computer.")
-                else:
-                    _pay_st.success(
-                        "Saved to the payroll ledger for this "
-                        "session. (The ledger file could not be "
-                        "written here - download the ledger CSV "
-                        "below to keep your permanent record.)")
+                _pay_st.success(
+                    "Saved to the payroll ledger for this session. "
+                    "Download the ledger CSV below to keep it.")
 
     # --- Payroll ledger + W-2 draft (v2.9 steps 3+4) ---
-    # Saved paychecks live in session state and, where the
-    # app can write files, in data/payroll_ledger.csv. The
+    # Saved paychecks live in session state only. The
     # downloaded ledger CSV is the permanent record: the
     # copy inside the app can reset when the app restarts,
     # so a downloaded ledger can be uploaded below to
@@ -8498,12 +8473,6 @@ elif _page == "Payroll":
     with _pay_tab_ledger:
         if "pay_ledger" not in _pay_st.session_state:
             _pay_st.session_state["pay_ledger"] = _led_empty()
-        if not _pay_st.session_state.get("pay_ledger_loaded"):
-            _pay_loaded_file = _led_load_file()
-            if _pay_loaded_file is not None:
-                _pay_st.session_state["pay_ledger"] = (
-                    _pay_loaded_file)
-            _pay_st.session_state["pay_ledger_loaded"] = True
         _pay_ledger = _pay_st.session_state["pay_ledger"]
 
         _pay_st.subheader("Payroll ledger")
@@ -8529,7 +8498,6 @@ elif _page == "Payroll":
                         "pay_ledger_loaded"] = True
                     _pay_st.session_state[
                         "pay_ledger_upload_sig"] = _pay_restore_sig
-                    _led_save_file(_pay_restored)
                     _pay_ledger = _pay_restored
                     _pay_st.success(
                         "Ledger restored from the uploaded CSV.")
@@ -8588,7 +8556,6 @@ elif _page == "Payroll":
                         _pay_undone)
                     _pay_st.session_state[
                         "pay_ledger_loaded"] = True
-                    _led_save_file(_pay_undone)
                     _pay_ledger = _pay_undone
                     _pay_st.success(
                         "Removed the most recent saved paycheck "
@@ -8880,24 +8847,24 @@ elif _page == "Reports":
         "**Payroll** (ledger tab).\n"
         "- **w2_draft.csv** \u2014 the draft W-2 boxes for one "
         "employee and year. From **Payroll** (W-2 draft tab).")
-    if "result" in st.session_state:
+    if (st.session_state.get("result") or {}).get("excel"):
         st.download_button(
             "Download the Excel close pack",
             data=st.session_state["result"]["excel"],
             file_name="close_pack.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="reports_close_pack")
-    if "apar_result" in st.session_state:
+    if (st.session_state.get("apar_result") or {}).get("xlsx"):
         st.download_button(
             "Download AP/AR reconciliation (Excel)",
             data=st.session_state["apar_result"]["xlsx"],
             file_name="ap_ar_reconciliation.xlsx",
             key="reports_apar")
-    import os as _rep_os
-    if _rep_os.path.exists("data/payroll_ledger.csv"):
+    _rep_led = st.session_state.get("pay_ledger")
+    if _rep_led is not None and len(_rep_led):
         st.download_button(
             "Download the payroll ledger CSV",
-            data=_file_bytes("data/payroll_ledger.csv"),
+            data=_rep_led.to_csv(index=False).encode("utf-8"),
             file_name="payroll_ledger.csv",
             key="reports_ledger")
 
@@ -8915,7 +8882,6 @@ elif _page == "Cash-Flow Lookahead":
     # given dates - no business-day shifting). Nothing
     # here posts, pays or changes anything.
     import datetime as _cf_dtm
-    import os as _cf_os
 
     import pandas as _cf_pd
 
@@ -9026,13 +8992,13 @@ elif _page == "Cash-Flow Lookahead":
             "page and its open items can feed this "
             "projection.")
 
-    # Recurring list (data/recurring.csv). Off by
+    # Recurring list (this session). Off by
     # default: many recurring journals are non-cash.
     _cf_rec_rows = None
-    if _cf_os.path.exists("data/recurring.csv"):
+    if st.session_state.get("recurring_csv"):
         try:
-            _cf_rec_rows = _file_csv_records(
-                "data/recurring.csv")
+            _cf_rec_rows = _cf_pd.read_csv(io.StringIO(
+                st.session_state["recurring_csv"])).to_dict("records")
         except Exception:
             _cf_rec_rows = None
     _cf_use_rec = False
@@ -9050,18 +9016,11 @@ elif _page == "Cash-Flow Lookahead":
             "1st of each month.")
     else:
         st.caption(
-            "Recurring list: no data/recurring.csv "
-            "found, so nothing to include.")
+            "Recurring list: none in this session yet, "
+            "so nothing to include.")
 
     # Payroll pattern from the saved ledger.
     _cf_led_frame = st.session_state.get("pay_ledger")
-    if _cf_led_frame is None and _cf_os.path.exists(
-            "data/payroll_ledger.csv"):
-        try:
-            _cf_led_frame = _file_csv_frame(
-                "data/payroll_ledger.csv")
-        except Exception:
-            _cf_led_frame = None
     _cf_use_pay = False
     _cf_freq_days = 14
     if _cf_led_frame is not None and len(_cf_led_frame):
@@ -9322,8 +9281,9 @@ elif _page == "AP Review":
         "nothing on this page pays or posts anything.")
     st.caption(
         "Tolerances: unit price within ±2% of the PO "
-        "price; billed quantity must not exceed the "
-        "quantity received; invoice totals re-added and "
+        "price; everything billed on a PO so far must not "
+        "exceed what was ordered or received; the vendor "
+        "must be the one on the PO; invoice totals re-added and "
         "must agree within $0.02.")
 
     # --- demo dataset (synthetic, with planted traps)
@@ -9348,6 +9308,10 @@ elif _page == "AP Review":
         {"invoice_id": "AP-011", "invoice_number": "INV-2011", "vendor": "MetroPrint Co", "invoice_date": "2026-12-11", "po_number": "", "item": "Flyer Design", "qty_billed": 1, "unit_price": 300.00, "tax_pct": 0, "stated_total": 300.00},
         # trap (e): tax left off the stated total (22.50 + 8% tax = 24.30, invoice says 22.50)
         {"invoice_id": "AP-012", "invoice_number": "INV-2012", "vendor": "BlueRidge Packaging", "invoice_date": "2026-12-12", "po_number": "PO-1008", "item": "Packing Tape Roll", "qty_billed": 10, "unit_price": 2.25, "tax_pct": 8, "stated_total": 22.50},
+        # trap (f): the same 5 docks billed again under a new number
+        {"invoice_id": "AP-013", "invoice_number": "INV-2013", "vendor": "NorthPeak IT", "invoice_date": "2026-12-14", "po_number": "PO-1002", "item": "Laptop Dock", "qty_billed": 5, "unit_price": 180.00, "tax_pct": 0, "stated_total": 900.00},
+        # trap (g): another vendor billing against Summit's PO
+        {"invoice_id": "AP-014", "invoice_number": "INV-2014", "vendor": "QuickFix Services", "invoice_date": "2026-12-15", "po_number": "PO-1004", "item": "Cleaning Service - Dec", "qty_billed": 1, "unit_price": 850.00, "tax_pct": 0, "stated_total": 850.00},
     ])
     _ap_demo_pos = pd.DataFrame([
         {"po_number": "PO-1001", "vendor": "Acme Office Supplies", "item": "Copy Paper Case", "qty_ordered": 20, "unit_price": 42.00},
@@ -9378,235 +9342,26 @@ elif _page == "AP Review":
         "AP-010": "quantity billed above quantity received",
         "AP-011": "invoice with no purchase order",
         "AP-012": "invoice total / tax math error",
+        "AP-013": "same goods billed twice on two invoices",
+        "AP-014": "invoice from a vendor not on the PO",
     }
 
-    # --- the match engine: pure deterministic Python.
-    # No LLM, no randomness - same input, same verdict.
-    def _ap_run_match(_inv, _pos, _grns):
-        _po_lookup = {}
-        for _r in _pos.to_dict("records"):
-            _po_lookup[(str(_r["po_number"]).strip(),
-                        str(_r["item"]).strip())] = _r
-        _po_numbers = set(
-            str(_p).strip() for _p in _pos["po_number"].tolist())
-        _grn_lookup = {}
-        for _r in _grns.to_dict("records"):
-            _k = (str(_r["po_number"]).strip(),
-                  str(_r["item"]).strip())
-            _grn_lookup[_k] = (_grn_lookup.get(_k, 0)
-                                + float(_r["qty_received"]))
-        _inv_groups = {}
-        for _r in _inv.to_dict("records"):
-            _inv_groups.setdefault(
-                str(_r["invoice_id"]), []).append(_r)
-        # duplicate maps across the whole batch
-        _by_number = {}
-        _by_amount_date = {}
-        for _iid, _lines in _inv_groups.items():
-            _h = _lines[0]
-            _by_number.setdefault(
-                (str(_h["vendor"]).strip(),
-                 str(_h["invoice_number"]).strip()),
-                []).append(_iid)
-            _by_amount_date.setdefault(
-                (str(_h["vendor"]).strip(),
-                 round(float(_h["stated_total"]), 2),
-                 str(_h["invoice_date"]).strip()),
-                []).append(_iid)
-        # the first submission of a bill is the original;
-        # later copies of it are the duplicates. Groups
-        # are in first-seen (file) order.
-        _dup_ids = set()
-        for _group in _by_number.values():
-            if len(_group) > 1:
-                _dup_ids.update(_group[1:])
-        for _group in _by_amount_date.values():
-            if len(_group) > 1:
-                _first_number = str(
-                    _inv_groups[_group[0]][0][
-                        "invoice_number"]).strip()
-                for _o in _group[1:]:
-                    if str(_inv_groups[_o][0][
-                            "invoice_number"]).strip() \
-                            != _first_number:
-                        _dup_ids.add(_o)
-        _results = []
-        for _iid in _inv_groups:
-            _lines = _inv_groups[_iid]
-            _h = _lines[0]
-            _vendor = str(_h["vendor"]).strip()
-            _number = str(_h["invoice_number"]).strip()
-            _po = str(_h.get("po_number") or "").strip()
-            _stated = float(_h["stated_total"])
-            _reasons = []
-            _details = []
-            _is_dup = _iid in _dup_ids
-            if _is_dup and len(
-                    _by_number.get((_vendor, _number),
-                                   [])) > 1:
-                _reasons.append(
-                    "Duplicate invoice number — this vendor "
-                    "already submitted invoice " + _number
-                    + " in this batch.")
-                _details.append(
-                    "Invoice number " + _number + " from "
-                    + _vendor + " appears more than once "
-                    "(same vendor + invoice number). The "
-                    "first copy proceeds through matching; "
-                    "this later copy is the duplicate — "
-                    "paying both would pay the same bill "
-                    "twice.")
-            elif _is_dup:
-                _amt_key = (_vendor, round(_stated, 2),
-                            str(_h["invoice_date"]).strip())
-                _first_of_amt = _by_amount_date[
-                    _amt_key][0]
-                _reasons.append(
-                    "Possible duplicate — same vendor, "
-                    "same amount and same date as invoice "
-                    + str(_inv_groups[_first_of_amt][0][
-                        "invoice_number"]).strip() + ".")
-                _details.append(
-                    "A different invoice number from "
-                    + _vendor + " carries the identical "
-                    "amount ($%.2f) and date (%s) — a "
-                    "classic duplicate-billing pattern."
-                    % (_stated,
-                       str(_h["invoice_date"]).strip()))
-            # recompute the invoice from its own lines
-            _subtotal = 0.0
-            _tax_total = 0.0
-            for _ln in _lines:
-                _amt = (float(_ln["qty_billed"])
-                        * float(_ln["unit_price"]))
-                _subtotal += _amt
-                _tax_total += (_amt
-                               * float(_ln["tax_pct"]) / 100.0)
-            _computed = round(_subtotal + _tax_total, 2)
-            if abs(_computed - _stated) > 0.02:
-                _reasons.append(
-                    "Invoice total does not re-add — the "
-                    "lines plus tax come to $%.2f, but the "
-                    "invoice states $%.2f (difference "
-                    "$%.2f)." % (_computed, _stated,
-                                 abs(_computed - _stated)))
-                _details.append(
-                    "Recomputed from the invoice's own "
-                    "lines: subtotal $%.2f + tax $%.2f = "
-                    "$%.2f; stated total $%.2f."
-                    % (_subtotal, _tax_total, _computed,
-                       _stated))
-            # purchase order + line-by-line 3-way match
-            if not _po or _po not in _po_numbers:
-                _reasons.append(
-                    "No purchase order — this invoice "
-                    "references "
-                    + ("PO " + _po + ", which is not in "
-                       "the purchase order list."
-                       if _po else "no PO at all.")
-                    + " There is nothing to match it "
-                    "against.")
-                _details.append(
-                    "3-way match needs invoice + PO + "
-                    "goods receipt. With no matching PO, "
-                    "price and quantity cannot be verified "
-                    "— hold until a PO or an approved "
-                    "exception exists.")
-            else:
-                for _ln in _lines:
-                    _item = str(_ln["item"]).strip()
-                    _po_line = _po_lookup.get((_po, _item))
-                    if _po_line is None:
-                        _reasons.append(
-                            "Item not on the PO — '" + _item
-                            + "' does not appear on " + _po
-                            + ".")
-                        _details.append(
-                            "Line '" + _item + "': billed "
-                            "%.0f × $%.2f, but %s has no "
-                            "line for this item."
-                            % (float(_ln["qty_billed"]),
-                               float(_ln["unit_price"]), _po))
-                        continue
-                    _po_price = float(_po_line["unit_price"])
-                    _inv_price = float(_ln["unit_price"])
-                    if _po_price > 0:
-                        _var = ((_inv_price - _po_price)
-                                / _po_price * 100.0)
-                    else:
-                        _var = 0.0
-                    if abs(_var) > 2.0:
-                        _reasons.append(
-                            "Price above the PO — '" + _item
-                            + "' billed at $%.2f, PO price "
-                            "$%.2f (%+.1f%%, outside the "
-                            "±2%% tolerance)."
-                            % (_inv_price, _po_price, _var))
-                        _details.append(
-                            "Line '" + _item + "': billed "
-                            "%.0f × $%.2f = $%.2f; at the PO "
-                            "price $%.2f the line would be "
-                            "$%.2f — a $%.2f difference."
-                            % (float(_ln["qty_billed"]),
-                               _inv_price,
-                               float(_ln["qty_billed"])
-                               * _inv_price,
-                               _po_price,
-                               float(_ln["qty_billed"])
-                               * _po_price,
-                               abs(float(_ln["qty_billed"])
-                                   * (_inv_price
-                                      - _po_price))))
-                    _received = _grn_lookup.get(
-                        (_po, _item), 0.0)
-                    if float(_ln["qty_billed"]) > _received:
-                        _reasons.append(
-                            "Billed for more than was "
-                            "received — '" + _item
-                            + "': billed %.0f, goods receipt "
-                            "shows %.0f received."
-                            % (float(_ln["qty_billed"]),
-                               _received))
-                        _details.append(
-                            "Line '" + _item + "': billed "
-                            "%.0f units but the goods "
-                            "receipt for %s records only "
-                            "%.0f received — %.0f unit(s) "
-                            "billed and not received "
-                            "($%.2f)."
-                            % (float(_ln["qty_billed"]), _po,
-                               _received,
-                               float(_ln["qty_billed"])
-                               - _received,
-                               (float(_ln["qty_billed"])
-                                - _received) * _inv_price))
-            if _is_dup:
-                _verdict = "REJECT"
-            elif _reasons:
-                _verdict = "HOLD"
-            else:
-                _verdict = "PAY"
-            _results.append({
-                "invoice_id": _iid,
-                "invoice_number": _number,
-                "vendor": _vendor,
-                "invoice_date": str(_h["invoice_date"]),
-                "po_number": _po or "—",
-                "stated_total": _stated,
-                "computed_total": _computed,
-                "verdict": _verdict,
-                "reasons": _reasons,
-                "details": _details,
-            })
-        return _results
+    # The engine lives in src/three_way_match.py, where it is
+    # tested on its own.
+    from src.three_way_match import (
+        INVOICE_COLUMNS as _AP_INV_COLS,
+        PO_COLUMNS as _AP_PO_COLS,
+        RECEIPT_COLUMNS as _AP_GRN_COLS,
+        missing_columns as _ap_missing_columns,
+        run_match as _ap_run_match)
 
     # --- source: demo dataset or the user's own CSVs
     _ap_source = st.radio(
         "Data source",
-        ["Demo data (12 synthetic invoices, traps planted)",
+        ["Demo data (14 synthetic invoices, traps planted)",
          "Upload my own CSVs"],
         key="ap_source", horizontal=True)
-    _ap_inv = _ap_pos = _ap_grn = None
+    _ap_inv = _ap_pos = _ap_grn = _ap_hist = None
     _ap_using_demo = True
     if _ap_source.startswith("Upload"):
         _ap_using_demo = False
@@ -9648,42 +9403,41 @@ elif _page == "AP Review":
             _ap_f_grn = st.file_uploader(
                 "Goods receipts CSV", type=["csv"],
                 key="ap_up_grn")
+        _ap_f_hist = st.file_uploader(
+            "Invoices already entered or paid (CSV, same columns "
+            "as the invoice file) - optional, recommended",
+            type=["csv"], key="ap_up_hist")
         if _ap_f_inv is not None and _ap_f_po is not None \
                 and _ap_f_grn is not None:
             try:
-                _ap_inv = pd.read_csv(_ap_f_inv)
-                _ap_pos = pd.read_csv(_ap_f_po)
-                _ap_grn = pd.read_csv(_ap_f_grn)
-                _ap_need = {
-                    "invoices": {"invoice_id",
-                                 "invoice_number", "vendor",
-                                 "invoice_date", "po_number",
-                                 "item", "qty_billed",
-                                 "unit_price", "tax_pct",
-                                 "stated_total"},
-                    "purchase orders": {"po_number",
-                                        "vendor", "item",
-                                        "qty_ordered",
-                                        "unit_price"},
-                    "goods receipts": {"po_number", "item",
-                                       "qty_received"},
-                }
-                _ap_have = {
-                    "invoices": set(_ap_inv.columns),
-                    "purchase orders": set(_ap_pos.columns),
-                    "goods receipts": set(_ap_grn.columns),
-                }
+                # Text, so invoice 00123 keeps its zeros.
+                _ap_inv = pd.read_csv(_ap_f_inv, dtype=str)
+                _ap_pos = pd.read_csv(_ap_f_po, dtype=str)
+                _ap_grn = pd.read_csv(_ap_f_grn, dtype=str)
+                _ap_sets = [
+                    ("invoices", _ap_inv, _AP_INV_COLS),
+                    ("purchase orders", _ap_pos, _AP_PO_COLS),
+                    ("goods receipts", _ap_grn, _AP_GRN_COLS)]
+                if _ap_f_hist is not None:
+                    _ap_hist = pd.read_csv(_ap_f_hist, dtype=str)
+                    _ap_sets.append(
+                        ("earlier invoices", _ap_hist, _AP_INV_COLS))
                 _ap_missing = [
-                    _k + ": " + ", ".join(sorted(
-                        _ap_need[_k] - _ap_have[_k]))
-                    for _k in _ap_need
-                    if _ap_need[_k] - _ap_have[_k]]
+                    _n + ": " + ", ".join(_gone)
+                    for _n, _f, _c in _ap_sets
+                    for _gone in [_ap_missing_columns(_f, _c)]
+                    if _gone]
                 if _ap_missing:
                     st.error(
                         "Some columns are missing — "
                         + "; ".join(_ap_missing)
                         + ". Use the templates above.")
                     _ap_inv = _ap_pos = _ap_grn = None
+                elif _ap_f_hist is None:
+                    st.warning(
+                        "No earlier invoices uploaded. Mira can only "
+                        "spot duplicates and over-billing inside this "
+                        "file, not against past months.")
             except Exception as _ap_exc:
                 st.error("Could not read those CSVs: "
                          + str(_ap_exc))
@@ -9701,7 +9455,8 @@ elif _page == "AP Review":
     if st.session_state.pop("cmd_ap_autorun", False) \
             and _ap_inv is not None:
         st.session_state["ap_review_results"] = (
-            _ap_run_match(_ap_inv, _ap_pos, _ap_grn))
+            _ap_run_match(
+                    _ap_inv, _ap_pos, _ap_grn, _ap_hist))
         st.session_state["ap_review_demo"] = (
             _ap_using_demo)
 
@@ -9709,7 +9464,8 @@ elif _page == "AP Review":
         if st.button("Run the 3-way match",
                      key="ap_run_btn", type="primary"):
             st.session_state["ap_review_results"] = (
-                _ap_run_match(_ap_inv, _ap_pos, _ap_grn))
+                _ap_run_match(
+                    _ap_inv, _ap_pos, _ap_grn, _ap_hist))
             st.session_state["ap_review_demo"] = (
                 _ap_using_demo)
 
@@ -9739,7 +9495,7 @@ elif _page == "AP Review":
             "Vendor": r["vendor"],
             "Date": r["invoice_date"],
             "PO": r["po_number"],
-            "Amount": "$%.2f" % r["stated_total"],
+            "Amount": r["amount_text"],
             "Verdict": r["verdict"],
             "Reason": ("; ".join(r["reasons"])
                        if r["reasons"]
@@ -9771,13 +9527,15 @@ elif _page == "AP Review":
             if _r["verdict"] == "PAY":
                 continue
             with st.expander(
-                    "%s — invoice %s (%s, $%.2f): %s"
+                    "%s — invoice %s (%s, %s): %s"
                     % (_r["verdict"], _r["invoice_number"],
-                       _r["vendor"], _r["stated_total"],
+                       _r["vendor"], _r["amount_text"].replace("$", "\\$"),
                        _r["reasons"][0] if _r["reasons"]
                        else "")):
-                for _d in _r["details"]:
-                    st.write("• " + _d)
+                for _d in _r["reasons"] + [
+                        _x for _x in _r["details"]
+                        if _x not in _r["reasons"]]:
+                    st.write("• " + _d.replace("$", "\\$"))
                 if not _r["details"]:
                     for _rsn in _r["reasons"]:
                         st.write("• " + _rsn)
@@ -9810,11 +9568,11 @@ elif _page == "AP Review":
                     _ap_findings.append({
                         "level": "problem",
                         "message": (
-                            "%s — invoice %s (%s, $%.2f): "
+                            "%s — invoice %s (%s, %s): "
                             "%s" % (_r["verdict"],
                                     _r["invoice_number"],
                                     _r["vendor"],
-                                    _r["stated_total"],
+                                    _r["amount_text"],
                                     "; ".join(_r["reasons"]))),
                     })
             if not _ap_findings:
