@@ -75,6 +75,31 @@ def _store():
     return None
 
 
+def _recent_chats(store, user):
+    """v100 (smoothness): the sidebar renders on
+    EVERY rerun, and recent_chats() is a live Neon
+    round-trip - so an unrelated click anywhere in
+    the app used to cost a database query just to
+    redraw the same Recents list. The list is now
+    cached in the session after the first read and
+    re-read only after something that can change it:
+    add() (a send creates a chat or moves it to the
+    top) and the two delete paths drop the cache.
+    A StoreError propagates uncached, exactly as
+    before, so the callers' failure handling is
+    unchanged."""
+    cached = st.session_state.get("mira_recents_cache")
+    if cached is not None and cached[0] == user:
+        return cached[1]
+    chats = store.recent_chats(user)
+    st.session_state["mira_recents_cache"] = (user, chats)
+    return chats
+
+
+def _drop_recents_cache():
+    st.session_state.pop("mira_recents_cache", None)
+
+
 def _failed():
     st.session_state["mira_save_failed"] = True
 
@@ -101,6 +126,10 @@ def add(role, text):
     store, user = _start()
     if not store:
         return
+    # v100: a send can create a chat or move it to
+    # the top of Recents - drop the cached list so
+    # this run's sidebar render re-reads it once.
+    _drop_recents_cache()
     try:
         chat = st.session_state.get("mira_chat_id")
         if chat and store.add_message(user, chat, role, text):
@@ -158,6 +187,11 @@ def _clear():
                 "mira_say", "mira_save_failed", "mira_delete_ask"):
         st.session_state.pop(key, None)
     st.session_state["panel_msgs"] = []
+    # v100: every path that clears the open chat can
+    # also have changed the saved list (delete does;
+    # open/new merely cost one fresh read) - drop the
+    # Recents cache so the sidebar re-reads once.
+    _drop_recents_cache()
 
 
 def begin_new_chat():
@@ -245,7 +279,7 @@ def menu_chats():
     if not store:
         return
     try:
-        chats = store.recent_chats(user)
+        chats = _recent_chats(store, user)
     except _cs.StoreError:
         _failed()
         st.caption("Your saved chats can't be reached right now.")
@@ -280,7 +314,7 @@ def recent_chat_buttons():
     if not store:
         return 0
     try:
-        chats = store.recent_chats(user)
+        chats = _recent_chats(store, user)
     except _cs.StoreError:
         _failed()
         st.caption("Your saved chats can't be reached right now.")

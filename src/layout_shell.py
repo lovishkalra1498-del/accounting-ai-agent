@@ -54,9 +54,11 @@ Jan 1, 2027, viewport 1588x1080)
 - Conversation (started from the home box): messages
   in a ~740px centred column (user = right-aligned
   grey bubble, Mira = plain text), input docked at the
-  bottom via st.chat_input (~1000px). The Ask Mira
-  panel NEVER opens from the home box or the docked
-  input; it opens only from the sidebar "Mira." entry.
+  bottom via st.chat_input (~1000px). The Mira
+  chat view NEVER opens from the home box or the
+  docked input; it opens only from the sidebar
+  "Mira." entry (since v100 it opens full-screen
+  over the main area, not as the old right panel).
 - "New" returns to the greeting home and clears the
   conversation; the sidebar Dashboard entry (and
   "Your library") land on the Dashboard BOARD face
@@ -271,12 +273,17 @@ def render_greeting():
 # --- sidebar ----------------------------------------------
 
 def _open_mira():
-    """The "Mira." entry: open the assistant panel -
+    """The "Mira." entry: open the assistant chat -
     the app's existing talk-to-Mira surface (chat +
-    Call Mira), rendered by Part 10 of app.py. This
-    is the ONLY sidebar route to the panel in v98;
-    the home box and the conversation input never
-    open it."""
+    Call Mira), rendered by Part 10 of app.py. Since
+    v100 it opens as a FULL-SCREEN view over the main
+    area (Lovish, Jan 1 2027 evening: "not like just
+    on the right - it will show the entire screen");
+    in v98/v99 the same surface was the right-side
+    panel. The state is the same panel_open flag -
+    only the container's CSS geometry changed. This
+    is the ONLY sidebar route to it; the home box and
+    the conversation input never open it."""
     st.session_state["panel_open"] = True
 
 
@@ -737,9 +744,10 @@ section[data-testid="stSidebar"] {
     font-size: 1.02rem; color: #1F1E1C;
     resize: none; }
 /* The + / mic presses in the box's bottom row are
-   quiet ghost buttons; Ask Mira is the one filled
-   (accent) control, at the row's right end. These
-   are MAIN-area rules - the sidebar stays colourless. */
+   quiet ghost buttons; the send is Claude's round
+   up-arrow button at the row's right end (accent
+   fill, white arrow) - v100, previously a wide
+   "Ask Mira" pill. */
 .st-key-home_hero .st-key-hero_plus button,
 .st-key-home_hero .st-key-hero_mic button {
     background: transparent !important;
@@ -749,15 +757,19 @@ section[data-testid="stSidebar"] {
     color: #57534A !important;
     font-size: 1.1rem;
     padding: 0.25rem 0.4rem; }
+.st-key-home_hero .st-key-hero_send {
+    display: flex; justify-content: flex-end; }
 .st-key-home_hero .st-key-hero_send button {
     background: #D97757 !important;
     background-image: none !important;
     border: none !important;
     box-shadow: none !important;
     color: #ffffff !important;
-    border-radius: 999px;
-    font-weight: 600;
-    padding: 0.35rem 1.15rem; }
+    border-radius: 50%;
+    width: 38px; height: 38px; min-height: 38px;
+    padding: 0;
+    font-size: 1.05rem; font-weight: 600;
+    line-height: 1; }
 .mira-boxrow {
     display: flex; justify-content: space-between;
     max-width: 870px; margin: 0.55rem auto 0 auto;

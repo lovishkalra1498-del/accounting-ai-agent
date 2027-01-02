@@ -2390,14 +2390,14 @@ st.markdown(
         padding: 0.7rem 1.25rem;
         background-color: #101014; color: #ffffff; border: none;
         box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
-    .st-key-assistant_panel { position: fixed; top: 3.6rem;
-        right: 0; z-index: 1000; width: min(380px, 94vw);
-        height: calc(100vh - 3.6rem);
-        height: calc(100dvh - 3.6rem); overflow-y: auto;
-        background-color: #ffffff; color: #1a1a1a;
-        border-left: 1px solid #dddddd;
-        box-shadow: -6px 0 18px rgba(0, 0, 0, 0.18);
-        padding: 0.8rem 1.25rem 1rem 1rem; }
+    .st-key-assistant_panel { position: fixed; top: 0;
+        left: 288px; right: 0; z-index: 1000;
+        height: 100vh; height: 100dvh; overflow-y: auto;
+        background-color: #FAF9F5; color: #1F1E1C;
+        padding: 1rem max(1.25rem, calc((100% - 880px) / 2))
+            2rem; }
+    @media (max-width: 768px) {
+        .st-key-assistant_panel { left: 0; } }
     </style>
     """,
     unsafe_allow_html=True,
@@ -2478,13 +2478,26 @@ st.markdown(
             inset 0 1px 0 rgba(255, 255, 255, 0.35); }
     .st-key-panel_close_btn button {
         font-size: 0.9rem; padding: 0.3rem 0.9rem; }
-    .st-key-assistant_panel { background-color: #e9f0ec;
+    .st-key-assistant_panel { background-color: #FAF9F5;
         border-left: none;
-        box-shadow: -14px 0 34px rgba(16, 16, 20, 0.28); }
+        box-shadow: none; }
     .st-key-assistant_panel [data-testid="stChatMessage"] {
         background: #eef4f0; border-radius: 16px;
         box-shadow: 4px 4px 9px #c2d2ca, -4px -4px 9px #ffffff; }
     .st-key-assistant_panel [data-testid="stForm"] { border: none; }
+    /* v100: the chat form's send is Claude's round
+       up-arrow button, bottom-right of the input row. */
+    .st-key-assistant_panel [data-testid="stFormSubmitButton"]
+        > button {
+        background: #D97757 !important;
+        background-image: none !important;
+        color: #ffffff !important; border: none !important;
+        border-radius: 50% !important;
+        width: 38px; height: 38px; min-height: 38px;
+        padding: 0 !important; font-size: 1.05rem;
+        line-height: 1; box-shadow: none !important; }
+    .st-key-assistant_panel [data-testid="stFormSubmitButton"]
+        > button:hover { color: #ffffff !important; }
     </style>
     """,
     unsafe_allow_html=True,
@@ -3249,32 +3262,14 @@ _V67_WIDE_CSS = (
 st.markdown(_V67_WIDE_CSS, unsafe_allow_html=True)
 
 # --- v66: room for the open panel -------------------
-# The assistant panel is position:fixed at the
-# right edge (width min(380px, 94vw) in the panel
-# CSS above), so it floats OVER the page and
-# hides whatever sits beneath it - on the Credit
-# Card page that was the amount column of the
-# statement and books preview tables, so the user
-# could not see what a line cost while talking to
-# Mira about it. While the panel is open, this
-# one extra rule gives the main block container
-# right padding equal to the panel's width plus
-# a gutter, so the whole page reflows to the
-# left of the panel and every column is visible.
-# Panel closed: the rule is not emitted and the
-# layout is exactly the v65 layout.
-_V66_PANEL_OPEN_CSS = (
-    "<style>"
-    "[data-testid=\"stMain\"] .block-container, "
-    "[data-testid=\"stMainBlockContainer\"], "
-    "section.main > .block-container { "
-    "padding-right: calc(min(380px, 94vw) + 1.5rem)"
-    " !important; }"
-    "</style>")
-
-if st.session_state["panel_open"]:
-    st.markdown(_V66_PANEL_OPEN_CSS,
-                unsafe_allow_html=True)
+# REMOVED in v100. The v66 rule padded the main
+# container right by the old right-strip panel's
+# width (380px) so the page reflowed beside the
+# strip. The v100 chat view covers the whole main
+# area, so there is nothing to reflow beside it -
+# and dropping the emission also drops one <style>
+# element and one full-page reflow from every run
+# while the chat view is open.
 
 
 def _panel_history_text(_msgs):
@@ -3347,6 +3342,20 @@ if not st.session_state["panel_open"]:
                   on_click=_mira_open_panel,
                   help="Chat with Mira, your AI assistant")
 else:
+    # v100: this container is the FULL-SCREEN chat
+    # view. The state machine is unchanged since the
+    # panel era (panel_open, panel_msgs, Part 10's
+    # position before the page branches - the v69
+    # rule that keeps the Call Mira card mounted
+    # across page changes, voice bridge included);
+    # only the container's CSS geometry changed: the
+    # .st-key-assistant_panel rules above now stretch
+    # it over the whole main area (left: 288px, the
+    # sidebar keeps its place) instead of the old
+    # 380px right strip. Everything the panel carried
+    # renders here exactly as before: header, speaks
+    # toggle, call language, Call Mira, attach,
+    # Delete this chat, the messages, the input.
     with st.container(key="assistant_panel"):
         _head_l, _head_r = st.columns([5, 1])
         with _head_r:
@@ -3688,10 +3697,18 @@ else:
             elif _speak_err:
                 st.caption("\U0001F507 " + _speak_err)
         with st.form("panel_form", clear_on_submit=True):
-            _typed = st.text_input(
-                "Message", label_visibility="collapsed",
-                placeholder="Type your question...")
-            _sent = st.form_submit_button("Send")
+            # v100: input + Claude's round up-arrow
+            # send on one row (the arrow's round
+            # accent styling is in the panel CSS
+            # above). Enter in the text input submits
+            # the form natively, as before.
+            _in_col, _send_col = st.columns([5, 1])
+            with _in_col:
+                _typed = st.text_input(
+                    "Message", label_visibility="collapsed",
+                    placeholder="Type your question...")
+            with _send_col:
+                _sent = st.form_submit_button("↑")
         _mira_att_now = st.session_state.get("mira_attachment")
         if _sent and ((_typed and _typed.strip())
                       or _mira_att_now):
@@ -4732,6 +4749,18 @@ if _page == "Dashboard":
 
     if _dash_view == "board":
         _render_dashboard_board()
+    elif st.session_state.get("panel_open"):
+        # v100: the full-screen chat view is open
+        # over this page and already renders the
+        # conversation (Part 10). Rendering the home
+        # conversation here too was the double render
+        # in Lovish's Jan 1 screenshot - the same
+        # messages twice on one screen - so the home
+        # face renders nothing while the view is
+        # open. Closing the view (panel_open False)
+        # brings the home face back, conversation
+        # included, from the same state.
+        pass
     elif st.session_state.get("home_chat") \
             and st.session_state.get("panel_msgs"):
         # --- the conversation, in the main area:
@@ -4787,8 +4816,55 @@ if _page == "Dashboard":
                         "🎤", key="hero_mic",
                         help="Ask with your voice")
                 with _send_c:
+                    # v100: Claude's round up-arrow
+                    # send (round accent styling in
+                    # SHELL_CSS); Enter also sends - see
+                    # the keydown script under the form.
                     _hero_sent = st.form_submit_button(
-                        "Ask Mira", key="hero_send")
+                        "↑", key="hero_send")
+        # v100: Enter sends from the hero box, Claude
+        # convention (Shift+Enter = new line). A plain
+        # st.text_area in a form does NOT submit on
+        # Enter (Streamlit submits a form's text_input
+        # on Enter, and st.chat_input on Enter, but a
+        # text_area only takes Ctrl+Enter) - so this
+        # one delegated keydown listener on the parent
+        # document clicks the hero send button when
+        # Enter (no Shift) is pressed inside the hero
+        # textarea. Same parent-document pattern as
+        # the panel's scroll helper and the v76 voice
+        # bridge. The window-level guard keeps exactly
+        # one listener across reruns; delegation means
+        # it survives Streamlit replacing the textarea
+        # node. Emitted only on the greeting face.
+        try:
+            import streamlit.components.v1 as _hero_components
+            _hero_components.html(
+                "<script>"
+                "(function () {"
+                "  var w = window.parent;"
+                "  if (w.__miraHeroEnter) return;"
+                "  w.__miraHeroEnter = true;"
+                "  w.document.addEventListener('keydown',"
+                "    function (e) {"
+                "      if (e.key !== 'Enter' || e.shiftKey"
+                "          || e.isComposing) return;"
+                "      var t = e.target;"
+                "      if (!t || t.tagName !== 'TEXTAREA')"
+                "        return;"
+                "      if (!t.closest('.st-key-home_hero'))"
+                "        return;"
+                "      e.preventDefault();"
+                "      var b = w.document.querySelector("
+                "        '.st-key-hero_send button');"
+                "      if (b) b.click();"
+                "    });"
+                "})();"
+                "</script>",
+                height=0,
+            )
+        except Exception:
+            pass
         # The + / mic presses only toggle their
         # picker (rendered under the box below);
         # Ask Mira sends the question.
