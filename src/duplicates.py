@@ -24,7 +24,7 @@ WINDOW_DAYS = 7
 
 
 def _parse_date(value):
-    if value is None:
+    if value is None or value != value:  # NaN / NaT
         return None
     if isinstance(value, datetime):
         return value.date()
@@ -41,13 +41,31 @@ def _parse_date(value):
 
 def _amount(value):
     try:
-        return round(float(str(value).replace("$", "").replace(",", "").strip()), 2)
+        amount = round(float(str(value).replace("$", "").replace(",", "").strip()), 2)
     except (TypeError, ValueError):
         return None
+    return amount if amount == amount else None  # NaN -> None
+
+
+def _text(value):
+    """Stripped text; a blank spreadsheet cell (NaN) is ""."""
+    if value is None or value != value:
+        return ""
+    text = str(value).strip()
+    return "" if text.lower() in ("nan", "nat", "none") else text
+
+
+def _invoice_text(value):
+    """Invoice number as text. A number column with a blank in it
+    is read as decimals, so 1001.0 means invoice 1001."""
+    text = _text(value)
+    if text.endswith(".0") and text[:-2].isdigit():
+        text = text[:-2]
+    return text
 
 
 def _vendor_key(value):
-    return " ".join(str(value or "").lower().split())
+    return " ".join(_text(value).lower().split())
 
 
 def find_duplicate_warnings(records):
@@ -55,11 +73,12 @@ def find_duplicate_warnings(records):
     for i, r in enumerate(records):
         rows.append({
             "idx": i,
-            "vendor": str(r.get("vendor", "")).strip(),
+            "vendor": _text(r.get("vendor")),
             "vendor_key": _vendor_key(r.get("vendor")),
             "amount": _amount(r.get("amount")),
             "date": _parse_date(r.get("date")),
-            "invoice": str(r.get("invoice_no") or r.get("invoice") or "").strip(),
+            "invoice": (_invoice_text(r.get("invoice_no"))
+                        or _invoice_text(r.get("invoice"))),
             "ref": str(r.get("ref") or "Row %d" % (i + 1)),
         })
 

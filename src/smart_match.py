@@ -53,7 +53,9 @@ def smart_match(bank, gl, day_tolerance=3, min_score=70):
                 "reason": f"Same amount, dates {days} day(s) apart, descriptions {round(best_score)}% similar",
             })
 
-    matched = pd.DataFrame(results)
+    matched = pd.DataFrame(results, columns=[
+        "date_bank", "description_bank", "amount", "date_gl",
+        "description_gl", "match_type", "confidence", "reason"])
     unmatched_bank = bank.drop(index=list(matched_bank))
     unmatched_gl = gl.drop(index=list(gl_used))
     return matched, unmatched_bank, unmatched_gl

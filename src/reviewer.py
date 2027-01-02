@@ -12,7 +12,7 @@ never hallucinates a number.
 Checks in this module:
 - Payroll ledger rows: gross - every deduction = net, to
   the cent; Social Security recomputed at 6.2% up to the
-  $176,100 wage base (tracked per employee, year to date);
+  year's wage base (tracked per employee, year to date);
   Medicare recomputed at 1.45% plus the 0.9% additional
   tax on year-to-date wages above $200,000.
 - Journal entries: debits = credits, exactly; no line with
@@ -46,8 +46,12 @@ Every function returns a list of findings:
 An empty list means the reviewer found nothing to flag.
 """
 
+import math
+from datetime import datetime
+
+from src.payroll_tables import SOCIAL_SECURITY_WAGE_BASES
+
 SS_RATE = 0.062
-SS_WAGE_BASE = 176100.0
 MEDICARE_RATE = 0.0145
 MEDICARE_ADDL_RATE = 0.009
 MEDICARE_ADDL_THRESHOLD = 200000.0
@@ -60,20 +64,37 @@ def _num(value):
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     text = str(value).strip().replace("$", "").replace(",", "")
-    if not text:
-        return None
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1].strip()
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def _pick(row, names):
+    """First readable number among the column names. A column
+    that holds text is passed over: the payroll ledger's
+    "state" is the state code (PA), the tax is "state_tax"."""
     for name in names:
-        if name in row and row.get(name) not in (None, ""):
-            return _num(row.get(name))
+        number = _num(row.get(name))
+        if number is not None:
+            return number
+    return None
+
+
+def _pay_day(row):
+    """The row's pay date, or None when missing/unreadable."""
+    text = str(row.get("pay_date") or row.get("date") or "").strip()
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y"):
+        try:
+            return datetime.strptime(text[:10], fmt)
+        except ValueError:
+            continue
     return None
 
 
@@ -90,9 +111,17 @@ def review_payroll_ledger(rows):
     payroll ledger CSV). Column names are matched flexibly
     (gross / gross_pay, ss / social_security, ...)."""
     findings = []
-    ytd_gross = {}  # employee -> gross paid before this row
+    ytd_gross = {}  # (employee, year) -> gross paid before this row
 
-    for idx, row in enumerate(rows, start=1):
+    # Year-to-date caps depend on the order checks were PAID, which
+    # is not always the order they were saved. Rows keep their own
+    # number in the messages; undated rows stay last, in file order.
+    days = [_pay_day(row) for row in rows]
+    order = sorted(range(len(rows)), key=lambda i: (
+        days[i] is None, days[i] or datetime.min, i))
+
+    for pos in order:
+        idx, row = pos + 1, rows[pos]
         label = str(row.get("employee") or row.get("name") or "").strip()
         where = "Paycheck %d" % idx + ((" (%s)" % label) if label else "")
 
@@ -111,7 +140,7 @@ def review_payroll_ledger(rows):
         addl_med = _pick(row, ["additional_medicare"]) or 0.0
         if medicare is not None:
             medicare = medicare + addl_med
-        state = _pick(row, ["state", "state_tax", "state_withholding"]) or 0.0
+        state = _pick(row, ["state_tax", "state_withholding", "state"]) or 0.0
         local = _pick(row, ["local", "local_tax"]) or 0.0
         pa_uc = _pick(row, ["pa_uc", "pa_employee_uc"]) or 0.0
         emp_taxes = _pick(row, ["employee_taxes", "employee_tax_total"]) or 0.0
@@ -134,14 +163,19 @@ def review_payroll_ledger(rows):
                 })
 
         # 2 + 3. FICA recomputed independently, with YTD caps.
-        before = ytd_gross.get(label, 0.0)
+        year = days[pos].year if days[pos] else None
+        before = ytd_gross.get((label, year), 0.0)
         if ss is not None:
-            taxable = max(0.0, min(gross, SS_WAGE_BASE - before))
+            # An undated check is held to the newest base we know.
+            wage_base = SOCIAL_SECURITY_WAGE_BASES.get(
+                year, max(SOCIAL_SECURITY_WAGE_BASES.values()))
+            taxable = max(0.0, min(gross, wage_base - before))
             expected_ss = round(SS_RATE * taxable, 2)
             if abs(ss - expected_ss) > _CENT:
-                if before + gross > SS_WAGE_BASE and taxable < gross:
-                    why = ("the $176,100 Social Security wage base is "
-                           "reached during this check")
+                if before + gross > wage_base and taxable < gross:
+                    why = ("the $%s Social Security wage base is "
+                           "reached during this check"
+                           % format(wage_base, ",.0f"))
                 else:
                     why = "6.2% of the taxable wages"
                 findings.append({
@@ -166,7 +200,7 @@ def review_payroll_ledger(rows):
                         % (where, _money(medicare), _money(expected_med))),
                 })
 
-        ytd_gross[label] = before + gross
+        ytd_gross[(label, year)] = before + gross
 
     return findings
 

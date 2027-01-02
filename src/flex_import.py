@@ -21,6 +21,10 @@ import pandas as pd
 import pdfplumber
 from dotenv import load_dotenv
 
+from src.ai_reply import READER_MAX_TOKENS, reply_text, sniff_media_type
+from src.pdf_import import (has_balance_heading, line_amount, page_lines,
+                            sign_from_balances, split_money_tail)
+
 load_dotenv()
 
 
@@ -48,6 +52,7 @@ _MEDIA_TYPES = {
 def _read_image(source):
     """Accept bytes, a path, or an uploaded file; return (bytes, media_type)."""
     name = ""
+    mime = ""
     data = None
     if isinstance(source, (bytes, bytearray)):
         data = bytes(source)
@@ -58,27 +63,22 @@ def _read_image(source):
     else:
         name = getattr(source, "name", "") or ""
         mime = getattr(source, "type", "") or ""
-        if mime in _MEDIA_TYPES.values():
-            if hasattr(source, "getvalue"):
-                return source.getvalue(), mime
-            return source.read(), mime
         if hasattr(source, "getvalue"):
             data = source.getvalue()
         elif hasattr(source, "read"):
             data = source.read()
     if data is None:
         raise ValueError("Could not read the uploaded photo.")
+    # The bytes decide; the reported type and the file name are
+    # only fallbacks for formats with no signature.
+    sniffed = sniff_media_type(data)
+    if sniffed in _MEDIA_TYPES.values():
+        return data, sniffed
+    if mime in _MEDIA_TYPES.values():
+        return data, mime
     ext = os.path.splitext(name)[1].lower()
     if ext in _MEDIA_TYPES:
         return data, _MEDIA_TYPES[ext]
-    if data[:8] == b"\x89PNG\r\n\x1a\n":
-        return data, "image/png"
-    if data[:3] == b"\xff\xd8\xff":
-        return data, "image/jpeg"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return data, "image/gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return data, "image/webp"
     raise ValueError("That file is not a photo I can read - please use a PNG or JPG image.")
 
 
@@ -93,7 +93,7 @@ def _vision_reply(source, prompt):
     client = anthropic.Anthropic(api_key=key)
     resp = client.messages.create(
         model="claude-sonnet-5-5",
-        max_tokens=2000,
+        max_tokens=READER_MAX_TOKENS,
         messages=[{
             "role": "user",
             "content": [
@@ -104,10 +104,7 @@ def _vision_reply(source, prompt):
             ],
         }],
     )
-    for block in resp.content:
-        if hasattr(block, "text"):
-            return block.text
-    return ""
+    return reply_text(resp)
 
 
 def _csv_block(text, header_words):
@@ -346,44 +343,34 @@ _MONEY_TAIL_RE = re.compile(r"\(?\$?\s*\d[\d,]*\.\d{2}\)?\s*(?:DR|CR)?\s*$", re.
 
 
 def _gl_records_from_lines(pdf):
-    records = []
-    for page in pdf.pages:
-        for line in (page.extract_text() or "").splitlines():
-            m = _GL_LINE_RE.match(line)
-            if not m:
-                continue
-            date = _parse_date(m.group(1))
-            rest = m.group(2).strip()
-            if date is None or not rest:
-                continue
-            monies = []
-            while True:
-                tail = _MONEY_TAIL_RE.search(rest)
-                if not tail:
-                    break
-                monies.insert(0, tail.group(0))
-                rest = rest[:tail.start()].rstrip(" |")
-            if not monies:
-                continue
-            desc = rest.strip()
-            low = desc.lower()
-            if not desc or any(w in low for w in ("opening balance", "closing balance", "total")):
-                continue
-            values = [_parse_money(x) for x in monies]
-            values = [v for v in values if v is not None]
-            if not values:
-                continue
-            if len(values) >= 2:
-                debit, credit = abs(values[-2]), abs(values[-1])
-            else:
-                v = values[0]
-                debit, credit = (v, 0.0) if v >= 0 else (0.0, -v)
-            if debit == 0 and credit == 0:
-                continue
-            records.append({"date": date, "description": desc,
-                            "debit": debit, "credit": credit,
-                            "account": "Cash"})
-    return records
+    lines = page_lines(pdf)
+    has_balance = has_balance_heading(lines)
+    rows = []
+    for line in lines:
+        text, monies = split_money_tail(line)
+        m = _GL_LINE_RE.match(text)
+        if not m or not monies:
+            continue
+        date = _parse_date(m.group(1))
+        desc = m.group(2).strip()
+        low = desc.lower()
+        if date is None or any(w in low for w in ("opening balance", "closing balance", "total")):
+            continue
+        # One entry is never both a debit and a credit, so two filled
+        # values are an amount and a running balance. line_amount is
+        # credit - debit (a bank line); a cash book is the other way.
+        amount, sign, balance = line_amount(monies, has_balance)
+        if sign == "columns":
+            amount = -amount
+        if not amount:
+            continue
+        rows.append({"date": date, "description": desc, "amount": amount,
+                     "sign": sign, "balance": balance})
+    sign_from_balances(rows)
+    return [{"date": r["date"], "description": r["description"],
+             "debit": round(max(r["amount"], 0.0), 2),
+             "credit": round(max(-r["amount"], 0.0), 2),
+             "account": "Cash"} for r in rows]
 
 
 def extract_gl_pdf(source):
@@ -599,7 +586,11 @@ _PAYMENTS_PROMPT = (
 def _clean_no(value):
     """Invoice numbers read from a PDF table can arrive as 1001.0 -
     hand back the plain number. Letters and dashes are kept."""
-    text = str(value or "").strip()
+    if value is None or (isinstance(value, float) and pd.isna(value)):
+        return ""
+    text = str(value).strip()
+    if text.lower() == "nan":
+        return ""
     if re.fullmatch(r"\d+\.0", text):
         text = text[:-2]
     return text

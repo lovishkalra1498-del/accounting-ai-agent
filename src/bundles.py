@@ -129,6 +129,7 @@ Firm-grade layer (v57, Deloitte-standard pass):
 """
 
 import itertools
+import math
 import re
 from collections import Counter
 from datetime import date, datetime
@@ -157,14 +158,16 @@ def _num(value):
     if value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value)
+        number = float(value)
+        return number if math.isfinite(number) else None
     text = str(value).strip().replace("$", "").replace(",", "")
-    if not text:
-        return None
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1].strip()
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def _pick(row, names):
@@ -180,7 +183,7 @@ def _money(x):
 
 def _date(value):
     """Best-effort date; None when the value is unusable."""
-    if value is None:
+    if value is None or value != value:  # NaN / NaT
         return None
     if isinstance(value, datetime):
         return value.date()

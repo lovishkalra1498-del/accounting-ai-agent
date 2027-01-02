@@ -26,7 +26,7 @@ load_dotenv()
 
 
 def _api_key():
-    key = _api_key()
+    key = os.getenv("ANTHROPIC_API_KEY")
     if key:
         return key
     try:
@@ -120,7 +120,7 @@ def advise(unmatched, why=None):
     items = _items(unmatched, why)
     if not items:
         return pd.DataFrame(columns=cols)
-    key = os.getenv("ANTHROPIC_API_KEY")
+    key = _api_key()
     if not key:
         return pd.DataFrame(
             [{
@@ -136,7 +136,7 @@ def advise(unmatched, why=None):
     client = Anthropic(api_key=key)
     msg = client.messages.create(
         model="claude-sonnet-5-5",
-        max_tokens=1200,
+        max_tokens=8000,
         system=ADVISOR_RULES,
         messages=[{"role": "user",
                    "content": "Unmatched items:\n" + _items_text(items)}],

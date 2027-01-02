@@ -9,16 +9,16 @@ Design: states are added in BATCHES. Each implemented
 state has a spec in STATE_SPECS below; every other state
 reports status "pending" and amount 0.0 with a loud note
 - a pending state's tax is NEVER silently presented as
-really $0. All values are tax year 2025 and, like
-payroll_tables.py, this file is the one to refresh each
-January.
+really $0. Values are kept per tax year (the year of the
+pay date) and, like payroll_tables.py, this file gets a
+new year each January.
 
 Batch 1 (this build):
   - No wage income tax: AK, FL, NV, NH, SD, TN, TX, WA,
     WY (status "no_tax").
   - PA: flat 3.07% of gross compensation.
-  - NC: annualized percentage method, 2025 flat rate
-    4.25% over the NC standard deduction.
+  - NC: annualized percentage method, the NC-30
+    withholding rate over the NC-30 standard deduction.
 
 v3.5 addition - two further paycheck deductions that
 sit alongside state withholding, both validated against
@@ -41,7 +41,7 @@ intermediates are carried unrounded.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
-TAX_YEAR = 2025
+from src.payroll_tables import check_year
 
 # All 50 states + DC, code -> name, in name order (this
 # is the order the app's dropdown shows).
@@ -117,24 +117,24 @@ NO_TAX_STATES = ("AK", "FL", "NV", "NH", "SD", "TN",
 #   allowances for withholding purposes).
 # kind "annualized_std": annualized percentage method -
 #   tax = max(0, gross x periods - standard deduction
-#   for the filing status) x rate / periods (NC: flat
-#   4.25% for 2025 - N.C. Gen. Stat. 105-163.2 and the
-#   NC-30 / withholding tables published by the NC
-#   Department of Revenue; 2025 standard deductions per
-#   N.C. Gen. Stat. 105-153.5 as updated for 2025:
-#   Single 12,750, MFJ 25,500, Head of Household
-#   19,125).
+#   for the filing status) x rate / periods. NC: the
+#   NC-30 employer tables, which are NOT the tax-return
+#   figures: the withholding rate is the income tax
+#   rate plus 0.1% (4.25%, 3.99% and 3.49% for 2025, 2026
+#   and 2027), and a married
+#   employee gets the Single 12,750 deduction, not the
+#   25,500 joint one. Head of Household is 19,125.
 STATE_SPECS = {
     "PA": {
         "kind": "flat_rate",
-        "rate": 0.0307,
+        "rate": {2025: 0.0307, 2026: 0.0307, 2027: 0.0307},
     },
     "NC": {
         "kind": "annualized_std",
-        "rate": 0.0425,
+        "rate": {2025: 0.0435, 2026: 0.0409, 2027: 0.0359},
         "standard_deduction": {
             "single": 12750.0,
-            "mfj": 25500.0,
+            "mfj": 12750.0,
             "hoh": 19125.0,
         },
     },
@@ -145,7 +145,8 @@ STATE_SPECS = {
 # charges employees a share of the unemployment
 # compensation tax - 0.07% of gross wages, with NO wage
 # base on the employee share (PA Department of Labor &
-# Industry; the rate has been 0.07% for many years).
+# Industry, "Yearly Tax Highlights": 0.07% in 2025, 2026
+# and 2027).
 # Real-world check (December 2026): a Scranton, PA pay
 # stub shows "St_Unemp" of $0.28 on $396.00 of gross -
 # exactly 0.07%. Refresh each January with the rest of
@@ -217,7 +218,7 @@ def pending_note(state_code):
 
 
 def state_withholding(state_code, gross_period, periods_per_year,
-                      filing_status="single"):
+                      filing_status="single", *, tax_year):
     """State income tax withholding for one paycheck.
 
     Returns (amount, steps, status):
@@ -230,6 +231,7 @@ def state_withholding(state_code, gross_period, periods_per_year,
         calculator yet - amount 0.0 is a placeholder,
         never a real answer).
     """
+    year = check_year(tax_year)
     code = str(state_code).strip().upper()
     if code not in STATES:
         raise ValueError("unknown state code: %r" % (state_code,))
@@ -256,7 +258,7 @@ def state_withholding(state_code, gross_period, periods_per_year,
         return 0.0, [pending_note(code)], "pending"
 
     if spec["kind"] == "flat_rate":
-        rate = spec["rate"]
+        rate = spec["rate"][year]
         amount = _money(gross * rate)
         steps = [
             "%s taxes compensation at a flat %.2f%% - no "
@@ -271,7 +273,7 @@ def state_withholding(state_code, gross_period, periods_per_year,
 
     if spec["kind"] == "annualized_std":
         status = _status_key(filing_status)
-        rate = spec["rate"]
+        rate = spec["rate"][year]
         deduction = spec["standard_deduction"][status]
         annualized = gross * periods
         taxable = max(0.0, annualized - deduction)
@@ -281,7 +283,7 @@ def state_withholding(state_code, gross_period, periods_per_year,
             "Annualized wages (gross x %d pay periods): %s"
             % (periods, _fmt(annualized)),
             "Less %s standard deduction (%s, %d): %s"
-            % (name, _STATUS_LABELS[status], TAX_YEAR,
+            % (name, _STATUS_LABELS[status], year,
                _fmt(deduction)),
             "Taxable wages: %s" % _fmt(taxable),
             "Annual tax at the flat %.2f%% rate: %s"
